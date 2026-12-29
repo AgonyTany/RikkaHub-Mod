@@ -15,13 +15,13 @@ sub(a+'openai/ResponseAPI.kt',('internal data class ResponseProviderCapabilities
                                     reasoningParts.none { it.reasoningType == ReasoningType.SUMMARY_TEXT && it.reasoning.isNotBlank() }) return@forEach
                                 add(buildJsonObject {
                                     put("type", "reasoning")'''),('if (encryptedContent == null && content.isNotEmpty())','if (allowPlain && encryptedContent == null && content.isNotEmpty())'))
-sub('app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt',('https://updates.rikka-ai.com/',f'https://github.com/{repo}/releases/latest/download/update.json'),('json.decodeFromString<UpdateInfo>(response.body.string())','''json.decodeFromString<UpdateInfo>(response.body.string()).also { info ->
+sub('app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt',('https://updates.rikka-ai.com/',f'https://github.com/{repo}/releases/latest/download/original.json'),('json.decodeFromString<UpdateInfo>(response.body.string())','''json.decodeFromString<UpdateInfo>(response.body.string()).also { info ->
                             val file = "RikkaHub-Mod-${info.version}-arm64-v8a.apk"
                             require(info.version.matches(Regex("[0-9]+([.][0-9]+){3}")))
                             require(info.downloads.single().name == file && info.downloads.single().url ==
                                 "https://github.com/REPO/releases/download/v${info.version}/$file")
                         }'''.replace('REPO',repo)))
-g=Path('app/build.gradle.kts');code=int(re.search(r'versionCode = (\d+)',g.read_text())[1]);sub(g,('applicationId = "me.rerere.rikkahub"','applicationId = "me.rerere.rikkahub.zifei"'),(f'versionName = "{v}"',f'versionName = "{v}.3"'),(f'versionCode = {code}',f'versionCode = {100*code+3}'),('signingConfig = signingConfigs.getByName("release")','signingConfig = null'),('alias(libs.plugins.google.services)','// no upstream Firebase credentials'),('alias(libs.plugins.firebase.crashlytics)','// no mapping uploads'))
+g=Path('app/build.gradle.kts');code=int(re.search(r'versionCode = (\d+)',g.read_text())[1]);sub(g,(f'versionName = "{v}"',f'versionName = "{v}.4"'),(f'versionCode = {code}',f'versionCode = {100*code+4}'),('signingConfig = signingConfigs.getByName("release")','signingConfig = null'),('alias(libs.plugins.google.services)','// no upstream Firebase credentials'),('alias(libs.plugins.firebase.crashlytics)','// no mapping uploads'))
 # This build has no Firebase project. Do not resolve telemetry when creating ChatVM.
 root=Path('app/src/main/java/me/rerere/rikkahub')
 vm=root/'ui/pages/chat/ChatVM.kt'
