@@ -5,7 +5,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import me.rerere.mod.plugins.*
 import java.security.MessageDigest
-import kotlinx.serialization.json.*
 import java.util.concurrent.ConcurrentHashMap
 
 /** A caller may approve only one invocation. No prompt handler means deny. */

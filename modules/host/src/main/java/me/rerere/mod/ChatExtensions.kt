@@ -69,6 +69,8 @@ object ChatExtensions {
                 tool.name == "use_skill" -> Port.SKILL
                 tool.name.startsWith("mcp__") -> Port.MCP
                 tool.name == "workspace_read_file" -> Port.FILE_READ
+                tool.name in setOf("recent_chats","conversation_search") -> Port.HISTORY
+                tool.name in setOf("memory_list","memory_read") -> Port.MEMORY
                 else -> null
             }
         }

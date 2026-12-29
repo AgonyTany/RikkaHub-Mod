@@ -47,7 +47,7 @@ class NativeBridge(
             val required = mutableSetOf(Access.RUN,port.access)
             if (port == Port.MCP || port == Port.SEARCH) required.add(Access.NETWORK)
             if (port == Port.SEARCH) required.add(Access.TOOLS)
-            if (port == Port.FILE_READ) required.add(Access.TOOLS)
+            if (port in setOf(Port.FILE_READ,Port.HISTORY,Port.MEMORY)) required.add(Access.TOOLS)
             if (!runtime.allowed(entry,required,approval)) return failure(Fault.DENIED)
             if (runtime.identity(entry) != caller || runtime.permissions.revision() != rev) return failure(Fault.INACTIVE)
             val value = withTimeoutOrNull(15000L) { adapter.call(NativeCall(caller,scope,body)) }
