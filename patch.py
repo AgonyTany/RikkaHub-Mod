@@ -21,4 +21,11 @@ sub('app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt',('https://upda
                             require(info.downloads.single().name == file && info.downloads.single().url ==
                                 "https://github.com/REPO/releases/download/v${info.version}/$file")
                         }'''.replace('REPO',repo)))
-g=Path('app/build.gradle.kts');code=int(re.search(r'versionCode = (\d+)',g.read_text())[1]);sub(g,('applicationId = "me.rerere.rikkahub"','applicationId = "me.rerere.rikkahub.zifei"'),(f'versionName = "{v}"',f'versionName = "{v}.2"'),(f'versionCode = {code}',f'versionCode = {100*code+2}'),('signingConfig = signingConfigs.getByName("release")','signingConfig = null'),('alias(libs.plugins.google.services)','// no upstream Firebase credentials'),('alias(libs.plugins.firebase.crashlytics)','// no mapping uploads'))
+g=Path('app/build.gradle.kts');code=int(re.search(r'versionCode = (\d+)',g.read_text())[1]);sub(g,('applicationId = "me.rerere.rikkahub"','applicationId = "me.rerere.rikkahub.zifei"'),(f'versionName = "{v}"',f'versionName = "{v}.3"'),(f'versionCode = {code}',f'versionCode = {100*code+3}'),('signingConfig = signingConfigs.getByName("release")','signingConfig = null'),('alias(libs.plugins.google.services)','// no upstream Firebase credentials'),('alias(libs.plugins.firebase.crashlytics)','// no mapping uploads'))
+# This build has no Firebase project. Do not resolve telemetry when creating ChatVM.
+root=Path('app/src/main/java/me/rerere/rikkahub')
+vm=root/'ui/pages/chat/ChatVM.kt'
+sub(vm,('private val analytics: FirebaseAnalytics,','private val analytics: FirebaseAnalytics?,'))
+if not vm.read_text().count('analytics.logEvent('): raise RuntimeError('Review analytics integration')
+vm.write_text(vm.read_text().replace('analytics.logEvent(', 'analytics?.logEvent('))
+sub(root/'di/ViewModelModule.kt',('analytics = get(),','analytics = null,'))
