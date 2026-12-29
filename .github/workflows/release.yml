@@ -1,0 +1,101 @@
+name: RikkaHub Mod
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency: mod-release
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.latest.outputs.v }}
+    steps:
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(gh api repos/rikkahub/rikkahub/releases/latest --jq .tag_name)
+          [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if ! gh release view "v$v.1" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "v=$v" >> "$GITHUB_OUTPUT"; fi
+  build:
+    needs: check
+    if: needs.check.outputs.v != ''
+    runs-on: ubuntu-latest
+    env:
+      V: ${{ needs.check.outputs.v }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rikkahub/rikkahub
+          ref: refs/tags/${{ env.V }}
+          path: src
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - working-directory: src
+        run: |
+          python3 ../patch.py "$GITHUB_REPOSITORY" "$V"
+          tar --exclude=.git -czf ../source.tar.gz .
+          (cd web-ui && pnpm install --frozen-lockfile)
+          chmod +x gradlew
+          ./gradlew assembleGithubRelease
+          cp app/build/outputs/apk/github/release/*-arm64-v8a-release*.apk ../unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: |
+            unsigned.apk
+            source.tar.gz
+          retention-days: 2
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      V: ${{ needs.check.outputs.v }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+      - name: Sign and verify
+        env:
+          KEY: ${{ secrets.MOD_KEY_BASE64 }}
+          PASS: ${{ secrets.MOD_KEY_PASSWORD }}
+        run: |
+          set -eu
+          umask 077
+          k="$RUNNER_TEMP/mod.p12"
+          trap 'rm -f "$k"' EXIT
+          printf %s "$KEY" | base64 -d > "$k"
+          tool=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          apk="RikkaHub-Mod-$V.1-arm64-v8a.apk"
+          "$tool" sign --ks-type PKCS12 --ks "$k" --ks-pass env:PASS --out "$apk" unsigned.apk
+          "$tool" verify --verbose --print-certs "$apk"
+      - name: Publish complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/rikkahub/rikkahub/releases/tags/$V" > upstream.json
+          python3 manifest.py "$V" "$GITHUB_REPOSITORY"
+          tag="v$V.1"
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "RikkaHub Mod $V.1" --notes-file notes.md "RikkaHub-Mod-$V.1-arm64-v8a.apk" source.tar.gz update.json
+          gh release edit "$tag" --draft=false --latest
