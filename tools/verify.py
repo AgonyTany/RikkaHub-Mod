@@ -1,0 +1,29 @@
+"""Regression gates for the original four integrations, applied to the generated tree."""
+import sys
+from pathlib import Path
+from prepare import BASE, require
+
+
+def verify(target, version):
+    ai = target / 'ai/src/main/java/me/rerere/ai/provider/providers'
+    app = target / 'app/src/main/java/me/rerere/rikkahub'
+    def check(path, *markers):
+        text = path.read_text()
+        for marker in markers:
+            require(marker in text, f'{path}: missing {marker}')
+        return text
+    check(ai/'chatgpt/ChatGPTProvider.kt', 'allowPlainReasoning = false')
+    check(ai/'openai/ResponseAPI.kt', 'allowPlainReasoning: Boolean = true',
+          'buildMessages(messages, capabilities.allowPlainReasoning)', 'if (allowPlain && encryptedContent == null',
+          'if (!allowPlain && reasoningMetadata?.encryptedContent.isNullOrBlank()')
+    check(app/'di/ViewModelModule.kt', 'analytics = null,')
+    vm=check(app/'ui/pages/chat/ChatVM.kt','analytics?.logEvent(')
+    require('analytics.logEvent(' not in vm, 'unprotected Firebase access')
+    check(app/'utils/UpdateChecker.kt','me.rerere.mod.UpdateChannel.validate(', 'me.rerere.mod.UpdateChannel.feed')
+    check(target/'app/build.gradle.kts', 'signingConfig = null', 'implementation(project(":mod:host"))',
+          f'applicationId = "{BASE["package"]}"', f'versionName = "{version}"')
+    check(target/'settings.gradle.kts','include(":mod:host")')
+    print('Source integration gates passed:',version)
+
+if __name__ == '__main__':
+    verify(Path(sys.argv[1]),sys.argv[2])

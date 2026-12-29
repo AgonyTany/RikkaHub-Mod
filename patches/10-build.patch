@@ -1,0 +1,44 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 70e50bb..6370f9e 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -9,8 +9,8 @@ plugins {
+     alias(libs.plugins.kotlin.compose)
+     alias(libs.plugins.kotlin.serialization)
+     alias(libs.plugins.ksp)
+-    alias(libs.plugins.google.services)
+-    alias(libs.plugins.firebase.crashlytics)
++    // no upstream Firebase credentials
++    // no mapping uploads
+     alias(libs.plugins.baselineprofile)
+ }
+ 
+@@ -75,7 +75,7 @@ android {
+ 
+     buildTypes {
+         release {
+-            signingConfig = signingConfigs.getByName("release")
++            signingConfig = null
+             optimization {
+                 enable = true
+             }
+@@ -335,6 +335,7 @@ dependencies {
+     implementation(libs.sqlite.android)
+ 
+     // modules
++    implementation(project(":mod:host"))
+     implementation(project(":ai"))
+     implementation(project(":web"))
+     implementation(project(":document"))
+diff --git a/settings.gradle.kts b/settings.gradle.kts
+index 65cce72..913e4e8 100644
+--- a/settings.gradle.kts
++++ b/settings.gradle.kts
+@@ -33,6 +33,7 @@ dependencyResolutionManagement {
+ 
+ rootProject.name = "rikkahub"
+ include(":app")
++include(":mod:host")
+ include(":ai")
+ include(":search")
+ include(":speech")

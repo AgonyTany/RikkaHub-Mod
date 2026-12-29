@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.p12
+*.jks
+*.keystore
+*.apk
+*.tar.gz
+local.properties
+.gradle/
+build/
+src-upstream/

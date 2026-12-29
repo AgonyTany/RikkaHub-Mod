@@ -1,0 +1,25 @@
+diff --git a/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt b/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
+index 42e4e4e..03811ba 100644
+--- a/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
++++ b/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
+@@ -26,7 +26,7 @@ import me.rerere.rikkahub.data.datastore.Settings
+ import okhttp3.OkHttpClient
+ import okhttp3.Request
+ 
+-private const val API_URL = "https://updates.rikka-ai.com/"
++private const val API_URL = me.rerere.mod.UpdateChannel.feed
+ 
+ class UpdateChecker(
+     private val client: OkHttpClient,
+@@ -70,7 +70,10 @@ class UpdateChecker(
+                             .build()
+                     ).await()
+                     if (response.isSuccessful) {
+-                        json.decodeFromString<UpdateInfo>(response.body.string())
++                        json.decodeFromString<UpdateInfo>(response.body.string()).also { info ->
++                            val download = info.downloads.single()
++                            me.rerere.mod.UpdateChannel.validate(info.version, download.name, download.url)
++                        }
+                     } else {
+                         throw Exception("Failed to fetch update info")
+                     }
