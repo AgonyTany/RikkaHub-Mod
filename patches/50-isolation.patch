@@ -1,0 +1,12 @@
+diff --git a/app/src/main/java/me/rerere/rikkahub/RikkaHubApp.kt b/app/src/main/java/me/rerere/rikkahub/RikkaHubApp.kt
+--- a/app/src/main/java/me/rerere/rikkahub/RikkaHubApp.kt
++++ b/app/src/main/java/me/rerere/rikkahub/RikkaHubApp.kt
+@@ -64,6 +64,8 @@
+ class RikkaHubApp : Application() {
+     override fun onCreate() {
+         super.onCreate()
++        // The isolated plugin worker must not initialize Koin, accounts, databases or restore jobs.
++        if (android.os.Process.myUid() != applicationInfo.uid) return
+         // Restore files and settings before eager Koin singletons or workers can access them.
+         try {
+             val restored = runBlocking(Dispatchers.IO) {

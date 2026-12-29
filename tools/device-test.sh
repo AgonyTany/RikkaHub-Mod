@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+test -e /dev/kvm
+sudo setfacl -m "u:$(id -un):rw" /dev/kvm || sudo chown "$(id -u)" /dev/kvm
+image='system-images;android-34;google_apis;x86_64'
+sdkmanager --install 'emulator' "$image" >/dev/null
+echo no | avdmanager create avd --force --name modtest --package "$image"
+emulator -avd modtest -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+pid=$!
+trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+for i in {1..120}; do
+  kill -0 "$pid" || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
+  if [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then
+    ./gradlew :mod:plugin-runtime:connectedDebugAndroidTest --stacktrace
+    grep -r --include='*.xml' 'isolatedAndRecoverable' mod/plugin-runtime/build/outputs/androidTest-results
+    exit 0
+  fi
+  sleep 3
+done
+tail -40 "$RUNNER_TEMP/emulator.log"; exit 1

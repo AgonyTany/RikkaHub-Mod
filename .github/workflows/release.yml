@@ -62,7 +62,7 @@ jobs:
         run: |
           (cd web-ui && pnpm install --frozen-lockfile)
           chmod +x gradlew
-          ./gradlew :mod:plugin-api:testDebugUnitTest :mod:plugin-core:testDebugUnitTest :mod:host:testDebugUnitTest assembleGithubRelease
+          ./gradlew :mod:plugin-api:testDebugUnitTest :mod:plugin-core:testDebugUnitTest :mod:plugin-runtime:testDebugUnitTest :mod:host:testDebugUnitTest assembleGithubRelease
           python3 ../tools/test_reports.py .
           cp app/build/outputs/apk/github/release/*-arm64-v8a-release*.apk ../unsigned.apk
       - name: Verify package and release identity
@@ -79,9 +79,40 @@ jobs:
             unsigned.apk
             source.tar.gz
           retention-days: 2
+  device:
+    timeout-minutes: 25
+    needs: check
+    if: needs.check.outputs.v != ''
+    runs-on: ubuntu-latest
+    env:
+      V: ${{ needs.check.outputs.v }}
+      VERSION: ${{ needs.check.outputs.version }}
+      UPSTREAM_SHA: ${{ needs.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rikkahub/rikkahub
+          ref: ${{ needs.check.outputs.sha }}
+          path: src
+          persist-credentials: false
+      - name: Test integration contracts and assemble source tree
+        run: |
+          python3 -m unittest discover -s tests -v
+          python3 tools/prepare.py src "$V" "$UPSTREAM_SHA"
+          python3 tools/verify.py src "$VERSION"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run isolated worker on Android emulator
+        working-directory: src
+        run: chmod +x gradlew && bash ../tools/device-test.sh
   publish:
     if: github.ref == 'refs/heads/main' && github.repository == 'AgonyTany/RikkaHub-Mod' && needs.check.outputs.publish == 'true'
-    needs: [check, build]
+    needs: [check, build, device]
     runs-on: ubuntu-latest
     permissions:
       contents: write

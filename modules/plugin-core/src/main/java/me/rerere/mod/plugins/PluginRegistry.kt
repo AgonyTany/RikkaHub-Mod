@@ -80,6 +80,7 @@ class PluginRegistry {
 
     // Internal lookup only. A previous enable cycle's handle can never select a replacement binding.
     internal fun resolve(entry: Registration): Binding? = published.bindings[entry]
+    fun owns(entry: Registration, binding: Binding): Boolean = published.bindings[entry] === binding
 
     private fun publish() {
         val bindings = mutableMapOf<Registration, Binding>()
