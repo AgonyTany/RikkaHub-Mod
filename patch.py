@@ -21,6 +21,4 @@ sub('app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt',('https://upda
                             require(info.downloads.single().name == file && info.downloads.single().url ==
                                 "https://github.com/REPO/releases/download/v${info.version}/$file")
                         }'''.replace('REPO',repo)))
-g=Path('app/build.gradle.kts');code=int(re.search(r'versionCode = (\d+)',g.read_text())[1]);sub(g,('applicationId = "me.rerere.rikkahub"','applicationId = "me.rerere.rikkahub.zifei"'),(f'versionName = "{v}"',f'versionName = "{v}.1"'),(f'versionCode = {code}',f'versionCode = {100*code+1}'),('signingConfig = signingConfigs.getByName("release")','signingConfig = null'),('alias(libs.plugins.google.services)','// no upstream Firebase credentials'),('alias(libs.plugins.firebase.crashlytics)','// no mapping uploads'))
-for p in Path('app/src/main/res').glob('values*/strings.xml'):
- if 'name="app_name">RikkaHub<' in p.read_text():sub(p,('name="app_name">RikkaHub<','name="app_name">RikkaHub Mod<'))
+g=Path('app/build.gradle.kts');code=int(re.search(r'versionCode = (\d+)',g.read_text())[1]);sub(g,('applicationId = "me.rerere.rikkahub"','applicationId = "me.rerere.rikkahub.zifei"'),(f'versionName = "{v}"',f'versionName = "{v}.2"'),(f'versionCode = {code}',f'versionCode = {100*code+2}'),('signingConfig = signingConfigs.getByName("release")','signingConfig = null'),('alias(libs.plugins.google.services)','// no upstream Firebase credentials'),('alias(libs.plugins.firebase.crashlytics)','// no mapping uploads'))
