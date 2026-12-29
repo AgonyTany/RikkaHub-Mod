@@ -1,0 +1,99 @@
+package me.rerere.mod
+
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.mod.plugins.HookPoint
+import me.rerere.mod.runtime.*
+
+/** Keep model metadata, reasoning, media and tool-call IDs out of third-party text hooks. */
+object ChatExtensions {
+    suspend fun transform(plan: ExtensionPlan?, messages: List<UIMessage>, point: HookPoint): List<UIMessage> {
+        if (plan == null) return messages
+        val role = when (point) {
+            HookPoint.USER_TEXT -> MessageRole.USER
+            HookPoint.ASSISTANT_TEXT -> MessageRole.ASSISTANT
+            else -> return messages
+        }
+        val index = messages.indexOfLast { it.role == role && !it.isSynthetic }
+        if (index < 0) return messages
+        val item = messages[index]
+        var edited = false
+        val parts = item.parts.map { part ->
+            if (part !is UIMessagePart.Text) return@map part
+            val value = plan.transform(point,part.text)
+            if (value == part.text) part else part.copy(text=value).also { edited = true }
+        }
+        if (!edited) return messages
+        return messages.toMutableList().apply { this[index] = item.copy(parts=parts) }
+    }
+
+    fun appendTools(plan: ExtensionPlan?, native: List<Tool>): List<Tool> {
+        if (plan == null) return native
+        val bridge = PluginHost.bridge(plan.scope, nativePorts(native))
+        val extra = plan.tools(native.mapTo(mutableSetOf()) { it.name }).map { item ->
+            Tool(
+                name=item.wireName,
+                description=item.description,
+                parameters={ InputSchema.Obj(properties=buildJsonObject {
+                    put("input",buildJsonObject { put("type","string") })
+                },required=listOf("input")) },
+                needsApproval={ true },
+                execute={ args ->
+                    val field = args.jsonObject["input"] as? JsonPrimitive
+                    require(field != null && field.isString) { "Expected a text input" }
+                    val input = plan.transform(HookPoint.TOOL_INPUT,field.content)
+                    val payload = buildJsonObject { put("input",input) }
+                    val result = when (val answer = plan.run(item.entry,payload.toString())) {
+                        is Outcome.Success -> {
+                            val output = resolveOutput(bridge,item,answer.json)
+                            plan.transform(HookPoint.TOOL_OUTPUT,output)
+                        }
+                        is Outcome.Failure -> error("Plugin failed: ${answer.reason}")
+                    }
+                    listOf(UIMessagePart.Text(result))
+                }
+            )
+        }
+        return if (extra.isEmpty()) native else native + extra
+    }
+
+    // Do not expose generic shell, device, account or background tools via this adapter.
+    internal fun nativePorts(native: List<Tool>): Map<Port,NativeAdapter> {
+        val grouped = native.groupBy { tool ->
+            when {
+                tool.name == "search_web" -> Port.SEARCH
+                tool.name == "use_skill" -> Port.SKILL
+                tool.name.startsWith("mcp__") -> Port.MCP
+                tool.name == "workspace_read_file" -> Port.FILE_READ
+                else -> null
+            }
+        }
+        return grouped.keys.filterNotNull().associateWith { port ->
+            NativeAdapter { call ->
+                val payload = Json.parseToJsonElement(call.body).jsonObject
+                val name = payload.getValue("name").jsonPrimitive.content
+                val params = payload.getValue("args").jsonObject
+                val tool = grouped.getValue(port).single { it.name == name }
+                check(!tool.needsApproval(params)) { "Use the original approval flow" }
+                val parts = tool.execute(params)
+                require(parts.all { it is UIMessagePart.Text })
+                JsonPrimitive(parts.joinToString("\n") { (it as UIMessagePart.Text).text }).toString()
+            }
+        }
+    }
+
+    // Only an explicitly selected chat tool can delegate once. Never recurse into a returned payload.
+    private suspend fun resolveOutput(bridge: NativeBridge?, item: ToolDescriptor, result: String): String {
+        val parsed = Json.parseToJsonElement(result)
+        if (parsed is JsonPrimitive && parsed.isString) return parsed.content
+        val request = (parsed as? JsonObject)?.get("nativeCall")?.jsonObject ?: return result
+        val port = Port.valueOf(request.getValue("port").jsonPrimitive.content)
+        val reply = checkNotNull(bridge).dispatch(item.entry,port,request.toString())
+        check(reply is Outcome.Success) { "Native action not available or denied" }
+        return Json.parseToJsonElement(reply.json).jsonPrimitive.content
+    }
+}

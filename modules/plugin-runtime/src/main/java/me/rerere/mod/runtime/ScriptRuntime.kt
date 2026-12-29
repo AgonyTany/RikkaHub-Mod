@@ -5,6 +5,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import me.rerere.mod.plugins.*
 import java.security.MessageDigest
+import kotlinx.serialization.json.*
 import java.util.concurrent.ConcurrentHashMap
 
 /** A caller may approve only one invocation. No prompt handler means deny. */
@@ -52,6 +53,22 @@ class ScriptRuntime internal constructor(
         return who
     }
 
+    internal fun identity(entry: Registration): Identity? = live[entry.owner]?.takeIf { registry.owns(entry,it) }?.who
+
+    internal suspend fun allowed(entry: Registration, required: Set<Access>, approval: Approval): Boolean {
+        val session = live[entry.owner] ?: return false
+        if (!registry.owns(entry,session) || session.failures >= 3) return false
+        val revision = permissions.revision()
+        for (permission in required) {
+            when (permissions.decide(session.who,session.spec,permission.key)) {
+                Choice.ALLOW -> Unit
+                Choice.ASK -> if (!approval.ask(session.who,permission)) return false
+                else -> return false
+            }
+        }
+        return revision == permissions.revision() && registry.owns(entry,session)
+    }
+
     suspend fun invoke(entry: Registration, inputJson: String, timeout: Long = MAX_TIME,
                        approval: Approval = Approval { _, _ -> false }): Outcome {
         val session = live[entry.owner] ?: return failure(Fault.INACTIVE)
@@ -59,19 +76,22 @@ class ScriptRuntime internal constructor(
         if (inputJson.length > MAX_INPUT || timeout !in 1..MAX_TIME) return failure(Fault.TOO_LARGE)
         if (session.failures >= 3) return failure(Fault.SUSPENDED)
         val revision = permissions.revision()
-        val access = when (entry.spec.kind) {
-            Kind.UI -> Access.UI
-            Kind.HOOK -> Access.HOOK
-            Kind.SERVICE -> Access.SERVICE
-            Kind.PROVIDER,Kind.SEARCH,Kind.MCP -> Access.NETWORK
-            else -> Access.RUN
-        }
-        for (required in setOf(Access.RUN,access)) {
-            val choice = permissions.decide(session.who,session.spec,required.key)
-            if (choice != Choice.ALLOW && !(choice == Choice.ASK && approval.ask(session.who,required))) {
-                return failure(Fault.DENIED)
+        val required = linkedSetOf(Access.RUN)
+        when (entry.spec.kind) {
+            Kind.UI -> required.add(Access.UI)
+            Kind.HOOK -> {
+                required.add(Access.HOOK)
+                required.add(Access.CHAT)
+                required.add(when (entry.spec.hook) {
+                    HookPoint.USER_TEXT,HookPoint.TOOL_INPUT -> Access.REQUEST
+                    else -> Access.RESPONSE
+                })
             }
+            Kind.SERVICE -> required.add(Access.SERVICE)
+            Kind.PROVIDER,Kind.SEARCH,Kind.MCP -> required.add(Access.NETWORK)
+            else -> Unit
         }
+        if (!allowed(entry,required,approval)) return failure(Fault.DENIED)
         if (!slot.tryLock()) return failure(Fault.BUSY)
         try {
             if (!registry.owns(entry,session)) return failure(Fault.INACTIVE)

@@ -8,6 +8,8 @@ const val PLUGIN_API = 1
 
 @Serializable enum class Category { TOOL, FUNCTION, APPEARANCE }
 @Serializable enum class Kind { CHAT_TOOL, SERVICE, HOOK, UI, SEARCH, PROVIDER, SKILL, MCP, COMMAND }
+@Serializable enum class HookPoint { USER_TEXT, ASSISTANT_TEXT, TOOL_INPUT, TOOL_OUTPUT }
+@Serializable enum class UiSlot { INPUT, PLUS, EXTENSIONS, DRAWER, SETTINGS, MESSAGE, THEME }
 @Serializable enum class Invocation { LOAD, DIRECT, WORKFLOW }
 
 @Serializable
@@ -16,6 +18,9 @@ data class Contribution(
     val kind: Kind,
     val invocation: Invocation? = null,
     val priority: Int = 0,
+    val hook: HookPoint? = null,
+    val slot: UiSlot? = null,
+    val description: String? = null,
 )
 
 @Serializable
@@ -48,6 +53,9 @@ data class PluginManifest(
         require(permissions.distinct().size == permissions.size && permissions.all(::validId))
         require(contributions.distinctBy { it.key }.size == contributions.size)
         contributions.forEach {
+            require((it.kind == Kind.HOOK) == (it.hook != null))
+            require((it.kind == Kind.UI) == (it.slot != null))
+            require((it.description?.length ?: 0) <= 1024)
             require(validId(it.key) && it.priority in -1000..1000)
             require((it.kind == Kind.CHAT_TOOL) == (it.invocation != null)) {
                 "Invocation mode belongs to explicit chat tools only"

@@ -10,7 +10,7 @@ class RegistryTest {
     private val registry = PluginRegistry()
     private val log = mutableListOf<String>()
     private val tool = Contribution("run",Kind.CHAT_TOOL,Invocation.LOAD)
-    private val ui = Contribution("view",Kind.UI)
+    private val ui = Contribution("view",Kind.UI,slot=UiSlot.INPUT)
     private fun spec(id: String, vararg deps: String) = PluginManifest(
         id, "Same Name", "1.0.0", Category.TOOL, PLUGIN_API,
         dependencies = deps.associateWith { "1.0.0" }, contributions = listOf(tool)

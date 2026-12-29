@@ -1,0 +1,68 @@
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
+index 45df3c8..76fee65 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
+@@ -2,6 +2,11 @@ package me.rerere.rikkahub.data.ai
+
+ import android.content.Context
+ import android.util.Log
++import me.rerere.mod.ChatExtensions
++import me.rerere.mod.PluginHost
++import me.rerere.mod.plugins.HookPoint
++import me.rerere.mod.runtime.CallScope
++import me.rerere.mod.runtime.ExtensionPlan
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.async
+@@ -72,6 +77,7 @@ class ChatTurnContext(
+     val workspaceCwd: String?,
+     val memories: List<MemoryFile>,
+     val tools: List<Tool>,
++    val extensions: ExtensionPlan? = null,
+ )
+
+ /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
+@@ -107,6 +113,7 @@ class ChatRequestFactory(
+         val model = settings.getChatModelOf(conversation)
+             ?: throw IllegalStateException("No chat model selected")
+         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
++        val extensions = PluginHost.plan(CallScope(assistant.id.toString(), conversation.id.toString(), assistant.workspaceId?.toString()))
+         return ChatTurnContext(
+             settings = settings,
+             assistant = assistant,
+@@ -116,13 +123,14 @@ class ChatRequestFactory(
+             conversationSystemPrompt = conversation.customSystemPrompt,
+             workspaceCwd = conversation.workspaceCwd,
+             memories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList(),
+-            tools = chatToolFactory.createTools(
++            extensions = extensions,
++            tools = ChatExtensions.appendTools(extensions, chatToolFactory.createTools(
+                 settings = settings,
+                 assistant = assistant,
+                 model = model,
+                 conversationId = conversation.id,
+                 workspaceCwd = conversation.workspaceCwd,
+-            ),
++            )),
+         )
+     }
+
+@@ -152,7 +160,7 @@ class ChatRequestFactory(
+         val hooks = object : AgentHooks {
+             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
+                 Log.i(TAG, "prepareStep: ${turn.model.id}")
+-                return buildStep(turn, messages, processingStatus)
++                return buildStep(turn, ChatExtensions.transform(turn.extensions, messages, HookPoint.USER_TEXT), processingStatus)
+             }
+
+             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
+@@ -162,7 +170,8 @@ class ChatRequestFactory(
+
+             override suspend fun finishStep(message: UIMessage, newPartsFrom: Int) =
+                 message.transformNewParts(newPartsFrom) {
+-                    it.transforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
++                    ChatExtensions.transform(turn.extensions, it, HookPoint.ASSISTANT_TEXT)
++                        .transforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                         .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                         .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                 }

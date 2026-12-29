@@ -28,6 +28,7 @@ def verify(target, version):
         check(target/"mod"/module/"build.gradle.kts", "rikkahub.android.library")
     check(app/"RikkaHubApp.kt", "android.os.Process.myUid() != applicationInfo.uid")
     check(target/"mod/plugin-runtime/src/main/AndroidManifest.xml", 'android:isolatedProcess="true"', 'android:exported="false"')
+    check(app/"data/ai/ChatRequestFactory.kt", "ChatExtensions.appendTools(", "HookPoint.USER_TEXT", "HookPoint.ASSISTANT_TEXT")
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':
