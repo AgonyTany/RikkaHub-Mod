@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+export ANDROID_USER_HOME="$HOME/.android" ANDROID_EMULATOR_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 test -e /dev/kvm
 sudo setfacl -m "u:$(id -un):rw" /dev/kvm || sudo chown "$(id -u)" /dev/kvm
 image='system-images;android-34;google_apis;x86_64'
 sdkmanager --install 'emulator' "$image" >/dev/null
-echo no | avdmanager create avd --force --name modtest --package "$image"
+avdmanager create avd --force --name modtest --device pixel_6 --package "$image" --path "$ANDROID_AVD_HOME/modtest.avd" </dev/null
+test -s "$ANDROID_AVD_HOME/modtest.ini"
+emulator -list-avds | grep -x modtest
 emulator -avd modtest -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
 trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
