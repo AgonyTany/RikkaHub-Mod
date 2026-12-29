@@ -34,11 +34,13 @@ diff --git a/settings.gradle.kts b/settings.gradle.kts
 index 65cce72..913e4e8 100644
 --- a/settings.gradle.kts
 +++ b/settings.gradle.kts
-@@ -33,6 +33,7 @@ dependencyResolutionManagement {
+@@ -33,6 +33,9 @@ dependencyResolutionManagement {
  
  rootProject.name = "rikkahub"
  include(":app")
 +include(":mod:host")
++include(":mod:plugin-api")
++include(":mod:plugin-core")
  include(":ai")
  include(":search")
  include(":speech")

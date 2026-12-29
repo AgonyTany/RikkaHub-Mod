@@ -23,6 +23,9 @@ def verify(target, version):
     check(target/'app/build.gradle.kts', 'signingConfig = null', 'implementation(project(":mod:host"))',
           f'applicationId = "{BASE["package"]}"', f'versionName = "{version}"')
     check(target/'settings.gradle.kts','include(":mod:host")')
+    for module in ("plugin-api", "plugin-core"):
+        check(target/"settings.gradle.kts", f'include(":mod:{module}")')
+        check(target/"mod"/module/"build.gradle.kts", "rikkahub.android.library")
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':

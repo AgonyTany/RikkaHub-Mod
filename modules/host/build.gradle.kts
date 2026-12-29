@@ -1,3 +1,6 @@
 plugins { id("rikkahub.android.library") }
 android { namespace = "me.rerere.mod" }
-dependencies { testImplementation(libs.junit) }
+dependencies {
+    api(project(":mod:plugin-core"))
+    testImplementation(libs.junit)
+}

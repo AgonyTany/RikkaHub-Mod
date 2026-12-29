@@ -62,7 +62,8 @@ jobs:
         run: |
           (cd web-ui && pnpm install --frozen-lockfile)
           chmod +x gradlew
-          ./gradlew :mod:host:testDebugUnitTest assembleGithubRelease
+          ./gradlew :mod:plugin-api:testDebugUnitTest :mod:plugin-core:testDebugUnitTest :mod:host:testDebugUnitTest assembleGithubRelease
+          python3 ../tools/test_reports.py .
           cp app/build/outputs/apk/github/release/*-arm64-v8a-release*.apk ../unsigned.apk
       - name: Verify package and release identity
         run: |
