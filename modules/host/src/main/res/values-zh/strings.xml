@@ -70,4 +70,5 @@
     <string name="mod_access_hook">监听事件</string>
     <string name="mod_access_settings">修改设置</string>
     <string name="mod_access_service">提供服务</string>
+    <string name="mod_no_match">没有匹配的插件</string>
 </resources>

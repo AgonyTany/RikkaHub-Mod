@@ -36,11 +36,20 @@ class ManagerTest {
         affected.install(original);assertFalse(affected.state.value.error);assertEquals(1,affected.state.value.rows.size)
         lib.pin("fixture",true);assertTrue(runCatching { lib.install(bundle(2),updateOf="fixture") }.isFailure)
         ui.setContent { MaterialTheme(colorScheme=darkColorScheme()) { PluginManager(lib) {} } }
-        ui.onNodeWithTag("toggle:fixture").assertIsDisplayed().performClick()
+        ui.onNodeWithTag("toggle:fixture").performScrollTo().assertIsDisplayed().performClick()
         ui.waitUntil(5000) { lib.state.value.rows.single().version.enabled }
         ui.onNodeWithTag("permissions").performClick();ui.onNodeWithText(app.getString(R.string.mod_apply)).performClick();ui.waitForIdle()
-        ui.onNodeWithTag("row:fixture").performClick();ui.onNodeWithTag("remove").performScrollTo().performClick()
+        ui.onNodeWithTag("row:fixture").performScrollTo().performClick()
+        val digest=lib.state.value.rows.single().version.hash
+        ui.onNodeWithText(digest).assertDoesNotExist()
+        ui.onNodeWithTag("digest").performClick();ui.onNodeWithText(digest).assertExists()
+        ui.onNodeWithTag("digest").performClick();ui.onNodeWithText(digest).assertDoesNotExist()
+        ui.onNodeWithTag("remove").performScrollTo().performClick()
         ui.onNodeWithText(app.getString(R.string.mod_confirm)).performClick();ui.waitUntil(5000) { lib.state.value.rows.isEmpty() }
-        assertTrue(fresh().state.value.rows.isEmpty());root.deleteRecursively()
+        assertTrue(fresh().state.value.rows.isEmpty())
+        ui.onNodeWithTag("install").performScrollTo().performClick()
+        ui.onNodeWithText(app.getString(R.string.mod_zip)).assertIsDisplayed()
+        ui.onNodeWithText(app.getString(R.string.mod_github)).assertIsDisplayed()
+        root.deleteRecursively()
     }
 }

@@ -1,4 +1,10 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package me.rerere.mod
+
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextOverflow
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowLeft01
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -60,13 +66,28 @@ fun PluginPage(back:()->Unit) {
     val library=lib
     if (library==null) {
         Column(Modifier.systemBarsPadding().padding(20.dp)) {
-            TextButton(onClick=back) { Text(stringResource(R.string.mod_back)) }
+            PluginBack(back)
             if (failed) Text(stringResource(R.string.mod_unsafe)) else CircularProgressIndicator()
         }
     } else PluginManager(library,back)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PluginBack(back:()->Unit) {
+    FilledTonalIconButton(onClick=back,shapes=IconButtonDefaults.shapes(),
+        colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHighest)) {
+        Icon(HugeIcons.ArrowLeft01,contentDescription=stringResource(R.string.mod_back))
+    }
+}
+
+@Composable
+private fun Option(text:String,enabled:Boolean=true,destructive:Boolean=false,modifier:Modifier=Modifier,action:()->Unit) {
+    val foreground=if(destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Row(modifier.fillMaxWidth().clickable(enabled=enabled,onClick=action).padding(horizontal=16.dp,vertical=17.dp)) {
+        Text(text,color=if(enabled) foreground else foreground.copy(alpha=0.38f),style=MaterialTheme.typography.bodyLarge)
+    }
+}
+
 @Composable
 internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
     val context=LocalContext.current
@@ -110,30 +131,46 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if(uri!=null) inspect(null,null) { requireNotNull(context.contentResolver.openInputStream(uri)).use { it.bounded(PluginPackage.MAX) } }
     }
+    if (modal=="permissions") {
+        PermissionPage(lib,row,{modal=""}) { next->modify { lib.runtime.permissions.replace(next) } }
+        return
+    }
     BackHandler(enabled=row!=null) { selected=null }
-    Scaffold(topBar={ TopAppBar(title={ Text(row?.spec?.name ?: stringResource(R.string.mod_plugins),maxLines=1) },
-        navigationIcon={ TextButton(onClick={ if(row==null) back() else selected=null }) { Text(stringResource(R.string.mod_back)) } },
-        actions={ TextButton(onClick={modal="permissions"},modifier=Modifier.testTag("permissions")) { Text(stringResource(R.string.mod_permissions)) } }) },
+    val scroll=TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val installLabel=stringResource(R.string.mod_install)
+    Scaffold(modifier=Modifier.nestedScroll(scroll.nestedScrollConnection),topBar={
+        LargeFlexibleTopAppBar(title={Text(row?.spec?.name ?: stringResource(R.string.mod_plugins),maxLines=1,overflow=TextOverflow.Ellipsis)},
+            navigationIcon={PluginBack { if(row==null) back() else selected=null }},
+            scrollBehavior=scroll,
+            actions={TextButton(onClick={modal="permissions"},enabled=!busy,modifier=Modifier.testTag("permissions")) { Text(stringResource(R.string.mod_permissions)) }})
+    },
         snackbarHost={ SnackbarHost(snack) }) { pad ->
-        LazyColumn(Modifier.padding(pad).fillMaxSize().testTag("plugins"),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        key(selected) { LazyColumn(Modifier.padding(pad).fillMaxSize().testTag("plugins"),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (state.error) item { Text(stringResource(R.string.mod_unsafe),color=MaterialTheme.colorScheme.error) }
             if (row==null) {
                 item { ListItem(headlineContent={ Text(stringResource(R.string.mod_master)) },trailingContent={
                     Switch(!state.paused,{ enabled -> modify { lib.pause(!enabled) } },Modifier.testTag("master"),enabled=!busy)
                 }) }
-                item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Button(onClick={picker.launch(arrayOf("application/zip","application/octet-stream","application/x-zip-compressed"))},enabled=!busy) { Text(stringResource(R.string.mod_zip)) }
-                    OutlinedButton(onClick={modal="github"},enabled=!busy) { Text("GitHub") }
-                } }
+                if (state.rows.isNotEmpty()) {
+                item { FilledTonalButton(onClick={modal="install"},enabled=!busy,modifier=Modifier.testTag("install")) {Text(installLabel)} }
                 item { OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().testTag("filter"),singleLine=true,placeholder={Text(stringResource(R.string.mod_search))}) }
                 item { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     for ((type,label) in listOf(null to R.string.mod_all,Category.TOOL to R.string.mod_tool,Category.FUNCTION to R.string.mod_function,Category.APPEARANCE to R.string.mod_appearance)) {
                         FilterChip(category==type,{category=type},label={ Text(stringResource(label)) })
                     }
                 } }
+                }
                 val shown=state.rows.filter { (category==null || category==it.spec.category) && (it.spec.name.contains(query,true) || it.spec.id.contains(query,true)) }
-                if(shown.isEmpty()) item { Text(stringResource(R.string.mod_empty),Modifier.padding(16.dp)) }
+                if(shown.isEmpty()) item {
+                    Column(Modifier.fillMaxWidth().padding(vertical=36.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp)) {
+                        Surface(shape=MaterialTheme.shapes.extraLarge,color=MaterialTheme.colorScheme.surfaceContainerHighest) {
+                            Icon(PluginIcon,null,Modifier.padding(22.dp).size(44.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(stringResource(if(state.rows.isEmpty()) R.string.mod_empty else R.string.mod_no_match),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        if(state.rows.isEmpty()) FilledTonalButton(onClick={modal="install"},enabled=!busy,modifier=Modifier.testTag("install")) { Text(installLabel) }
+                    }
+                }
                 items(shown,key={it.spec.id}) { entry ->
                     val id=entry.spec.id
                     Card(onClick={selected=id},modifier=Modifier.fillMaxWidth().testTag("row:$id")) {
@@ -148,18 +185,40 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
                 }
             } else {
                 val spec=row.spec;val v=row.version;val id=spec.id
-                item { Text("$id · ${spec.version}"); spec.description?.let { Text(it) }
-                    Text(stringResource(R.string.mod_origin)+": "+(v.origin ?: stringResource(R.string.mod_local)))
-                    Text(stringResource(R.string.mod_requires)+": "+spec.dependencies.keys.joinToString().ifBlank { "—" })
-                    Text("SHA-256: ${v.hash}",style=MaterialTheme.typography.bodySmall)
-                }
-                item { ListItem(headlineContent={Text(stringResource(R.string.mod_pinned))},trailingContent={Switch(v.pinned,{on -> modify {lib.pin(id,on)}},enabled=!busy)}) }
-                item { Row { TextButton(onClick={modify{lib.move(id,-1)}},enabled=!busy){Text(stringResource(R.string.mod_up))}; TextButton(onClick={modify{lib.move(id,1)}},enabled=!busy){Text(stringResource(R.string.mod_down))} } }
-                if(v.origin!=null) item { Button(onClick={inspect(v.origin,id){GitHubSource.download(v.origin)}},enabled=!busy && !v.pinned) {Text(stringResource(R.string.mod_update))} }
-                if(v.previous!=null) item { OutlinedButton(onClick={modal="rollback"},enabled=!busy){Text(stringResource(R.string.mod_rollback))} }
-                item { TextButton(onClick={modal="remove"},modifier=Modifier.testTag("remove"),enabled=!busy){Text(stringResource(R.string.mod_remove),color=MaterialTheme.colorScheme.error)} }
+                item { Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text("$id · ${spec.version}",style=MaterialTheme.typography.titleMedium)
+                        spec.description?.let { Text(it) }
+                        Text(stringResource(R.string.mod_origin)+": "+(v.origin ?: stringResource(R.string.mod_local)))
+                        if(spec.dependencies.isNotEmpty()) Text(stringResource(R.string.mod_requires)+": "+spec.dependencies.keys.joinToString())
+                        var expanded by remember(v.hash) { mutableStateOf(false) }
+                        TextButton(onClick={expanded=!expanded},modifier=Modifier.testTag("digest")) { Text("SHA-256") }
+                        if(expanded) Text(v.hash,style=MaterialTheme.typography.bodySmall)
+                    }
+                } }
+                item { Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Text(stringResource(R.string.mod_pinned),Modifier.weight(1f))
+                        Switch(v.pinned,{on -> modify {lib.pin(id,on)}},enabled=!busy)
+                    }
+                    if(v.origin!=null) Option(stringResource(R.string.mod_update),!busy && !v.pinned) { inspect(v.origin,id){GitHubSource.download(v.origin)} }
+                    if(v.previous!=null) Option(stringResource(R.string.mod_rollback),!busy) {modal="rollback"}
+                    if(state.rows.size>1) {
+                        Option(stringResource(R.string.mod_up),!busy && row!=state.rows.first()){modify{lib.move(id,-1)}}
+                        Option(stringResource(R.string.mod_down),!busy && row!=state.rows.last()){modify{lib.move(id,1)}}
+                    }
+                    Option(stringResource(R.string.mod_remove),!busy,true,Modifier.testTag("remove")){modal="remove"}
+                } }
             }
+        } }
+    }
+    if (modal=="install") ModalBottomSheet(onDismissRequest={modal=""}) {
+        Text(installLabel,Modifier.padding(horizontal=20.dp),style=MaterialTheme.typography.titleLarge)
+        Option(stringResource(R.string.mod_zip)) {
+            modal="";picker.launch(arrayOf("application/zip","application/octet-stream","application/x-zip-compressed"))
         }
+        Option(stringResource(R.string.mod_github)) { modal="github" }
+        Spacer(Modifier.height(12.dp))
     }
     val candidate=pending
     if (candidate != null) me.rerere.ui.components.RikkaConfirmDialog(
@@ -181,7 +240,6 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
             if (expanded) Text(candidate.bytes.digest(),style=MaterialTheme.typography.bodySmall)
         }
     }
-    if (modal=="permissions") PermissionDialog(lib,row,{modal=""}) { next->modify { lib.runtime.permissions.replace(next) } }
     if (modal in listOf("remove","rollback","github")) me.rerere.ui.components.RikkaConfirmDialog(
         show = true,
         title = stringResource(when(modal){"github"->R.string.mod_github;"rollback"->R.string.mod_rollback;else->R.string.mod_remove}),
@@ -202,23 +260,21 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
 }
 
 @Composable
-private fun PermissionDialog(lib:PluginLibrary,row:PluginRow?,close:()->Unit,save:(Policy)->Unit) {
+private fun PermissionPage(lib:PluginLibrary,row:PluginRow?,close:()->Unit,save:(Policy)->Unit) {
     val base=remember { lib.runtime.permissions.snapshot() }
     val key=row?.subject?.key
     var rule by remember { mutableStateOf(if(key==null) Rule(base.mode,base.defaults) else base.plugins[key] ?: Rule()) }
     val names=mapOf(Choice.INHERIT to R.string.mod_inherit,Choice.ASK to R.string.mod_ask,Choice.ALLOW to R.string.mod_allow,Choice.DENY to R.string.mod_deny)
-    me.rerere.ui.components.RikkaConfirmDialog(
-        show = true,
-        title = stringResource(R.string.mod_permissions),
-        confirmText = stringResource(R.string.mod_apply),
-        dismissText = stringResource(R.string.mod_cancel),
-        onDismiss = close,
-        onConfirm = {
-            save(if(key==null) base.copy(mode=checkNotNull(rule.mode),defaults=rule.choices) else base.copy(plugins=base.plugins+(key to rule)))
-            close()
-        },
-    ) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+    BackHandler(onBack=close)
+    val scroll=TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Scaffold(modifier=Modifier.nestedScroll(scroll.nestedScrollConnection),topBar={
+        LargeFlexibleTopAppBar(title={ Text(stringResource(R.string.mod_permissions)) },navigationIcon={PluginBack(close)},scrollBehavior=scroll,
+            actions={TextButton(onClick={
+                save(if(key==null) base.copy(mode=checkNotNull(rule.mode),defaults=rule.choices) else base.copy(plugins=base.plugins+(key to rule)));close()
+            }) {Text(stringResource(R.string.mod_apply))}})
+    }) { pad ->
+        Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
+            row?.let { Text(it.spec.name,style=MaterialTheme.typography.titleMedium) }
             val modes=if(row==null) Mode.entries.toList() else listOf(null)+Mode.entries
             modes.forEach { mode ->
                 Row(Modifier.fillMaxWidth().clickable { rule=rule.copy(mode=mode) },verticalAlignment=Alignment.CenterVertically) {

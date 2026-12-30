@@ -70,4 +70,5 @@
     <string name="mod_access_hook">Handle events</string>
     <string name="mod_access_settings">Change settings</string>
     <string name="mod_access_service">Publish services</string>
+    <string name="mod_no_match">No matching plugins</string>
 </resources>
