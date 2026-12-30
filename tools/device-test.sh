@@ -20,6 +20,7 @@ for i in {1..120}; do
     grep -r --include='*.xml' 'isolatedAndRecoverable' mod/plugin-runtime/build/outputs/androidTest-results
     grep -r --include='*.xml' 'pluginRoundTrip' mod/host/build/outputs/androidTest-results
     grep -r --include='*.xml' 'managerLifecycle' mod/host/build/outputs/androidTest-results
+    grep -r --include='*.xml' 'askAgainAfterGrant' mod/host/build/outputs/androidTest-results
     exit 0
   fi
   sleep 3

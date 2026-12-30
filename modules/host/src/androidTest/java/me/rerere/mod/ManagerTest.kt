@@ -30,6 +30,10 @@ class ManagerTest {
         val lib=fresh();assertTrue(lib.state.value.rows.single().version.enabled)
         lib.install(bundle(1),updateOf="fixture");assertFalse(lib.state.value.rows.single().version.enabled)
         lib.rollback("fixture");assertEquals("1.0.0",lib.state.value.rows.single().spec.version)
+        val blob=File(root,"packages/${lib.state.value.rows.single().version.hash}.zip")
+        val original=blob.readBytes();blob.writeText("corrupt")
+        val affected=fresh();assertTrue(affected.state.value.error);assertTrue(affected.state.value.rows.isEmpty())
+        affected.install(original);assertFalse(affected.state.value.error);assertEquals(1,affected.state.value.rows.size)
         lib.pin("fixture",true);assertTrue(runCatching { lib.install(bundle(2),updateOf="fixture") }.isFailure)
         ui.setContent { MaterialTheme(colorScheme=darkColorScheme()) { PluginManager(lib) {} } }
         ui.onNodeWithTag("toggle:fixture").assertIsDisplayed().performClick()

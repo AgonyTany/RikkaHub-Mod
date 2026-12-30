@@ -11,7 +11,7 @@ object PluginHost {
     val registry: PluginRegistry by lazy { PluginRegistry() }
 
     internal fun bridge(scope: CallScope, ports: Map<Port,NativeAdapter>) =
-        worker?.let { NativeBridge(it,scope,ports) }
+        worker?.let { NativeBridge(it,scope,ports,PluginApprovals) }
 
     /** Only active hooks are automatic at this layer. Tool selection is explicit. */
     fun plan(scope: CallScope, selected: Set<String> = emptySet()): ExtensionPlan? {
@@ -19,6 +19,6 @@ object PluginHost {
         val snapshot = registry.catalog()
         val ids = snapshot.entries.filter { it.spec.kind == Kind.HOOK || it.id in selected }.map { it.id }.toSet()
         if (ids.isEmpty()) return null
-        return ExtensionPlan(snapshot,scope,ids) { entry, json -> runtime.invoke(entry,json) }
+        return ExtensionPlan(snapshot,scope,ids) { entry, json -> runtime.invoke(entry,json,approval=PluginApprovals) }
     }
 }

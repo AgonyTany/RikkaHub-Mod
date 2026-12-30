@@ -10,7 +10,15 @@ index 05514f1..1905200 100644
          if (savedInstanceState == null) {
              handleIntent(intent)
          }
-@@ -631,6 +632,10 @@ class RouteActivity : ComponentActivity() {
+@@ -365,6 +366,7 @@
+                 LocalTTSState provides tts,
+                 LocalASRState provides asr,
+             ) {
++                me.rerere.mod.PluginApprovalHost()
+                 Box(
+                     modifier = Modifier
+                         .fillMaxSize()
+@@ -631,6 +633,10 @@ class RouteActivity : ComponentActivity() {
                                  SkillsPage()
                              }
 

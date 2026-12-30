@@ -24,6 +24,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
     private var loaded=false
     private var rows=linkedMapOf<String,PluginRow>()
     private var paused=false
+    private val quarantine=mutableListOf<JsonElement>()
     private fun blob(hash:String):File {
         require(hash.matches(Regex("[0-9a-f]{64}")))
         return File(blobs,"$hash.zip")
@@ -44,7 +45,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
     private fun write() {
         val data=buildJsonObject {
             put("schema",1);put("paused",paused)
-            putJsonArray("items") { rows.forEach { (id,row) -> addJsonObject {
+            putJsonArray("items") { quarantine.forEach { add(it) }; rows.forEach { (id,row) -> addJsonObject {
                 val v=row.version
                 put("id",id);put("hash",v.hash);put("enabled",v.enabled);put("pinned",v.pinned)
                 v.previous?.let { put("previous",it) };v.origin?.let { put("origin",it) }
@@ -52,7 +53,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
         }
         atomic(index,data.toString().toByteArray())
     }
-    private fun announce(error:Boolean=false) { mutable.value=LibraryState(rows.values.toList(),paused,error) }
+    private fun announce(error:Boolean=false) { mutable.value=LibraryState(rows.values.toList(),paused,error || quarantine.isNotEmpty()) }
     private fun attach(info:BundleInfo,v:Installed): PluginRow {
         val identity=runtime.install(info.source,info.handlers)
         return PluginRow(info.spec,v,identity)
@@ -69,7 +70,8 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
             paused=data.getValue("paused").jsonPrimitive.boolean
             val items=data.getValue("items").jsonArray
             require(items.size<=128)
-            for (item in items) {
+            quarantine.clear()
+            for (item in items) try {
                 val obj=item.jsonObject
                 fun field(key:String)=obj[key]?.jsonPrimitive?.contentOrNull
                 val id=requireNotNull(field("id"))
@@ -77,7 +79,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
                 val info=read(v.hash)
                 require(id==info.spec.id && id !in rows)
                 rows[id]=attach(info,v)
-            }
+            } catch (_: Exception) { quarantine.add(item) }
             loaded=true
             try { activate();announce() } catch (_: Exception) { paused=true;announce(true) }
         } catch (e:Exception) {
@@ -86,12 +88,12 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
     }
     private fun transaction(action:()->Unit) {
         load()
-        val old=LinkedHashMap(rows);val oldPaused=paused
+        val old=LinkedHashMap(rows);val oldPaused=paused; val broken=quarantine.toList()
         try { action();write();announce() }
         catch (e:Exception) {
             registry.disableAll()
             (rows.keys+old.keys).distinct().forEach { id -> if(registry.catalog().plugins.any { it.manifest.id==id }) registry.uninstall(id) }
-            rows.clear();paused=oldPaused
+            rows.clear();paused=oldPaused;quarantine.clear();quarantine.addAll(broken)
             for ((id,row) in old) rows[id]=attach(read(row.version.hash),row.version)
             activate();announce();throw e
         }
@@ -102,7 +104,8 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
         load()
         val bytes=payload.copyOf();val info=PluginPackage.read(bytes);val id=info.spec.id
         val old=rows[id]
-        require(if (old==null) updateOf==null && rows.size<128 else updateOf==id)
+        val repair=quarantine.firstOrNull { (it as? JsonObject)?.get("id")==JsonPrimitive(id) }
+        require(if (old==null) updateOf==null && (repair!=null || rows.size+quarantine.size<128) else updateOf==id)
         val origin=source?.let(GitHubSource::normalize)?.substringBefore("/releases/")
         if (old!=null) {
             require(!old.version.pinned && old.version.origin==origin)
@@ -113,6 +116,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
         try { transaction {
             if (old!=null) { registry.uninstall(id);syncDisabled(id) }
             rows[id]=attach(info,Installed(hash,old?.version?.hash,origin=origin))
+            if(repair!=null) quarantine.remove(repair)
         } } catch(e:Exception) { if(rows.values.none { it.version.hash==hash || it.version.previous==hash }) blob(hash).delete();throw e }
     }
     private fun syncDisabled(id:String) {

@@ -46,4 +46,5 @@
     <string name="mod_stopped">未启用</string>
     <string name="mod_suspended">异常暂停</string>
     <string name="mod_reset">重置权限</string>
+    <string name="mod_once">仅允许这次</string>
 </resources>

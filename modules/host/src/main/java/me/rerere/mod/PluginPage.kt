@@ -52,14 +52,16 @@ private data class Candidate(val bytes:ByteArray,val origin:String?,val spec:Plu
 @Composable
 fun PluginPage(back:()->Unit) {
     val context=LocalContext.current
+    var failed by remember { mutableStateOf(false) }
     val lib by produceState<PluginLibrary?>(null,context) {
         value=withContext(Dispatchers.IO) { runCatching { Libraries.get(context).also { it.load() } }.getOrNull() }
+        failed = value == null
     }
     val library=lib
     if (library==null) {
         Column(Modifier.systemBarsPadding().padding(20.dp)) {
             TextButton(onClick=back) { Text(stringResource(R.string.mod_back)) }
-            Text(stringResource(R.string.mod_unsafe))
+            if (failed) Text(stringResource(R.string.mod_unsafe)) else CircularProgressIndicator()
         }
     } else PluginManager(library,back)
 }
