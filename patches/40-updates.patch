@@ -1,25 +1,119 @@
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/UpdateCard.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/UpdateCard.kt
+index 9a805f4..be4b4fb 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/UpdateCard.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/UpdateCard.kt
+@@ -58,26 +58,13 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
+     val updateChecker = koinInject<UpdateChecker>()
+     val context = LocalContext.current
+     val toaster = LocalToaster.current
+-    state.onError {
+-        Card {
+-            Column(
+-                modifier = Modifier
+-                    .padding(8.dp)
+-                    .fillMaxWidth(),
+-                verticalArrangement = Arrangement.spacedBy(8.dp)
+-            ) {
+-                Text(
+-                    text = stringResource(R.string.update_card_check_failed),
+-                    style = MaterialTheme.typography.titleMedium,
+-                    color = MaterialTheme.colorScheme.error
+-                )
+-                Text(
+-                    text = it.message ?: stringResource(R.string.update_card_unknown_error),
+-                    style = MaterialTheme.typography.bodyMedium,
+-                    color = MaterialTheme.colorScheme.error
+-                )
+-            }
+-        }
++    state.onError { error ->
++        me.rerere.mod.UpdateFailureCard(
++            title = stringResource(R.string.update_card_check_failed),
++            detail = error.message ?: stringResource(R.string.update_card_unknown_error),
++            close = stringResource(R.string.update_card_close),
++            dismiss = { updateChecker.dismissFailure(error) },
++        )
+     }
+     state.onSuccess { info ->
+         var showDetail by remember { mutableStateOf(false) }
 diff --git a/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt b/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
-index 42e4e4e..03811ba 100644
+index 42e4e4e..53e25e7 100644
 --- a/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
 @@ -26,7 +26,7 @@ import me.rerere.rikkahub.data.datastore.Settings
  import okhttp3.OkHttpClient
  import okhttp3.Request
- 
+
 -private const val API_URL = "https://updates.rikka-ai.com/"
-+private const val API_URL = me.rerere.mod.UpdateChannel.feed
- 
++
+
  class UpdateChecker(
      private val client: OkHttpClient,
-@@ -70,7 +70,10 @@ class UpdateChecker(
-                             .build()
-                     ).await()
-                     if (response.isSuccessful) {
+@@ -34,7 +34,9 @@ class UpdateChecker(
+ ) {
+     private val json = Json { ignoreUnknownKeys = true }
+
+-    val updateState: StateFlow<UiState<UpdateInfo>> = checkUpdate().stateIn(
++    val updateState: StateFlow<UiState<UpdateInfo>> = kotlinx.coroutines.flow.combine(checkUpdate(), muted) { result, hidden ->
++        if (result is UiState.Error && result.error === hidden) UiState.Idle else result
++    }.stateIn(
+         scope = appScope,
+         started = SharingStarted.Lazily,
+         initialValue = UiState.Loading,
+@@ -54,34 +56,29 @@ class UpdateChecker(
+             if (enabled) updateState else flowOf(UiState.Loading)
+         }
+
+-    private fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow {
++    private val muted = kotlinx.coroutines.flow.MutableStateFlow<Throwable?>(null)
++    fun dismissFailure(error: Throwable) { muted.value = error }
++
++    private fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow<UiState<UpdateInfo>> {
+         emit(UiState.Loading)
+-        emit(
+-            UiState.Success(
+-                data = try {
+-                    val response = client.newCall(
+-                        Request.Builder()
+-                            .url(API_URL)
+-                            .get()
+-                            .addHeader(
+-                                "User-Agent",
+-                                "RikkaHub ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}"
+-                            )
+-                            .build()
+-                    ).await()
+-                    if (response.isSuccessful) {
 -                        json.decodeFromString<UpdateInfo>(response.body.string())
-+                        json.decodeFromString<UpdateInfo>(response.body.string()).also { info ->
-+                            val download = info.downloads.single()
-+                            me.rerere.mod.UpdateChannel.validate(info.version, download.name, download.url)
-+                        }
-                     } else {
-                         throw Exception("Failed to fetch update info")
-                     }
+-                    } else {
+-                        throw Exception("Failed to fetch update info")
+-                    }
+-                } catch (e: Exception) {
+-                    throw Exception("Failed to fetch update info", e)
+-                }
+-            )
+-        )
+-    }.catch {
+-        emit(UiState.Error(it))
+-    }.flowOn(Dispatchers.IO)
++        val network = client.newBuilder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build()
++        val info = me.rerere.mod.UpdateSources.read(fetch = { url ->
++            val request = Request.Builder().url(url)
++                .header("User-Agent", "RikkaHub/${BuildConfig.VERSION_NAME}").build()
++            network.newCall(request).await().use { response ->
++                if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
++                val source = response.body.source()
++                require(!source.request(524289L)) { "Update metadata too large" }
++                source.readUtf8()
++            }
++        }) { text ->
++            json.decodeFromString<UpdateInfo>(text).also { result ->
++                val download = result.downloads.single()
++                me.rerere.mod.UpdateChannel.validate(result.version, download.name, download.url)
++            }
++        }
++        emit(UiState.Success(info))
++    }.catch { emit(UiState.Error(it)) }.flowOn(Dispatchers.IO)
+
+     fun downloadUpdate(context: Context, download: UpdateDownload) {
+         runCatching {

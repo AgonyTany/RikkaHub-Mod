@@ -19,7 +19,7 @@ def verify(target, version):
     check(app/'di/ViewModelModule.kt', 'analytics = null,')
     vm=check(app/'ui/pages/chat/ChatVM.kt','analytics?.logEvent(')
     require('analytics.logEvent(' not in vm, 'unprotected Firebase access')
-    check(app/'utils/UpdateChecker.kt','me.rerere.mod.UpdateChannel.validate(', 'me.rerere.mod.UpdateChannel.feed')
+    check(app/'utils/UpdateChecker.kt','me.rerere.mod.UpdateChannel.validate(', 'me.rerere.mod.UpdateSources.read')
     check(target/'app/build.gradle.kts', 'signingConfig = null', 'implementation(project(":mod:host"))',
           f'applicationId = "{BASE["package"]}"', f'versionName = "{version}"')
     check(target/'settings.gradle.kts','include(":mod:host")')
