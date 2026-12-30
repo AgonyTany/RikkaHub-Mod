@@ -4,7 +4,7 @@ import kotlinx.serialization.json.*
 import me.rerere.mod.runtime.*
 
 /** Resolve only the host-selected primary, never the first available fallback. */
-data class WorkspaceRoute(val id:String,val label:String,val directory:String,val remote:Boolean, val current:suspend ()->Boolean = { true }) {
+data class WorkspaceRoute(val id:String,val label:String,val directory:String,val remote:Boolean, val resources:ResourceSync?=null, val current:suspend ()->Boolean = { true }) {
     init { require(id.isNotBlank() && label.isNotBlank() && directory.startsWith('/')) }
     fun bind(scope:CallScope,port:Port,input:JsonObject):JsonObject {
         require(scope.workspace==id)

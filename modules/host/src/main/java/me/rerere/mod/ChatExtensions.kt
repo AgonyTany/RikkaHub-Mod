@@ -76,7 +76,7 @@ object ChatExtensions {
                 else -> null
             }
         }
-        return grouped.keys.filterNotNull().associateWith { port ->
+        val ports = grouped.keys.filterNotNull().associateWith { port ->
             NativeAdapter { call ->
                 val payload = Json.parseToJsonElement(call.body).jsonObject
                 val name = payload.getValue("name").jsonPrimitive.content
@@ -97,7 +97,18 @@ object ChatExtensions {
                 require(parts.all { it is UIMessagePart.Text })
                 JsonPrimitive(parts.joinToString("\n") { (it as UIMessagePart.Text).text }).toString()
             }
+        }.toMutableMap()
+        if (route?.resources != null) ports[Port.SYNC] = NativeAdapter { call ->
+            require(call.scope.workspace==route.id)
+            val request=Json.parseToJsonElement(call.body).jsonObject
+            val files=request.getValue("files").jsonArray.map { it.jsonPrimitive.content }
+            val assets=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Libraries.assets(call.caller) }
+            require(files.size in 1..16 && files.all { it in assets })
+            check(PluginApprovals.confirm(call.caller,Access.FILE_WRITE,route.label+"\n"+files.joinToString("\n")))
+            val paths=route.resources.sync(call.caller,assets,files) { route.current() && call.valid() }
+            JsonPrimitive(paths).toString()
         }
+        return ports
     }
 
     // Only an explicitly selected chat tool can delegate once. Never recurse into a returned payload.

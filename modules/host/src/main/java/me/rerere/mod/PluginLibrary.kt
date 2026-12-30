@@ -55,7 +55,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
     }
     private fun announce(error:Boolean=false) { mutable.value=LibraryState(rows.values.toList(),paused,error || quarantine.isNotEmpty()) }
     private fun attach(info:BundleInfo,v:Installed): PluginRow {
-        val identity=runtime.install(info.source,info.handlers)
+        val identity=runtime.install(info.source,info.handlers,info.resources)
         return PluginRow(info.spec,v,identity)
     }
     private fun activate() {
@@ -153,11 +153,17 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
         val list=rows.values.toMutableList();val from=list.indexOfFirst { it.spec.id==id };require(from>=0)
         val dest=(from+offset).coerceIn(0,list.lastIndex);list.add(dest,list.removeAt(from));rows=list.associateByTo(linkedMapOf()){it.spec.id}
     }
+    @Synchronized fun assets(actor:Identity):Map<String,String> {
+        val row=rows.getValue(actor.id)
+        check(row.subject==actor && row.version.enabled && !paused)
+        return read(row.version.hash).resources
+    }
     @Synchronized fun icon(id:String)=read(rows.getValue(id).version.hash).icon
 }
 
 internal object Libraries {
     @Volatile private var library: PluginLibrary?=null
+    fun assets(actor:Identity) = checkNotNull(library).assets(actor)
     @Synchronized fun get(context:Context): PluginLibrary = library ?: PluginLibrary(
         File(context.applicationContext.filesDir,"plugins"),PluginHost.registry,PluginHost.scripts(context)
     ).also { library=it }

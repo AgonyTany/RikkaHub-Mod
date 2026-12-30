@@ -23,7 +23,7 @@ internal fun InputStream.bounded(limit: Int): ByteArray {
     return result.toByteArray()
 }
 
-internal data class BundleInfo(val spec: PluginManifest, val source: String, val handlers: Map<String,String>, val icon: ByteArray?)
+internal data class BundleInfo(val spec: PluginManifest, val source: String, val handlers: Map<String,String>, val icon: ByteArray?, val resources:Map<String,String>)
 internal object PluginPackage {
     const val MAX = 4 * 1024 * 1024
     fun read(bytes: ByteArray): BundleInfo {
@@ -62,7 +62,12 @@ internal object PluginPackage {
             item.key to script
         }
         val icon = spec.icon?.let { require(it.endsWith(".png")); data.getValue(it) }
-        return BundleInfo(spec,raw,scripts,icon)
+        val resources=data.filterKeys { it.startsWith("workspace/") && !it.endsWith('/') }.map { (path,content) ->
+            val name=path.removePrefix("workspace/")
+            require(name.matches(Regex("[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,96}")))
+            name to content.decodeToString(throwOnInvalidSequence=true)
+        }.toMap()
+        return BundleInfo(spec,raw,scripts,icon,resources)
     }
 }
 

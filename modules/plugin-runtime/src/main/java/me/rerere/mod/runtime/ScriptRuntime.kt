@@ -26,7 +26,7 @@ class ScriptRuntime internal constructor(
     private val slot = Mutex()
 
     /** Digest covers both the exact declaration and the code. Installed packages must also verify their origin. */
-    fun install(manifestJson: String, scripts: Map<String,String>): Identity {
+    fun install(manifestJson: String, scripts: Map<String,String>, assets:Map<String,String> = emptyMap()): Identity {
         val spec = PluginManifest.parse(manifestJson)
         val entries = scripts.toSortedMap()
         require(entries.isNotEmpty() && entries.keys == spec.contributions.map { it.key }.toSet())
@@ -38,6 +38,10 @@ class ScriptRuntime internal constructor(
             digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array()); digest.update(bytes)
         }
         add(manifestJson);entries.forEach { (k,v) -> add(k);add(v) }
+        if(assets.isNotEmpty()) {
+            add("/workspace-assets/v1")
+            assets.toSortedMap().forEach { (k,v) -> add(k);add(v) }
+        }
         val who = Identity(spec.id, digest.digest().joinToString("") { "%02x".format(it) })
         registry.install(spec) {
             object : Plugin {

@@ -15,7 +15,7 @@ enum class Port(val access: Access) {
     MCP(Access.TOOLS), SEARCH(Access.NETWORK), MEMORY(Access.MEMORY), FILE_READ(Access.FILE_READ),
     FILE_WRITE(Access.FILE_WRITE), TERMINAL(Access.SHELL), NETWORK(Access.NETWORK), STORAGE(Access.STORE),
     SETTINGS(Access.SETTINGS), SERVICE(Access.SERVICE), SCHEDULE(Access.BACKGROUND), NOTIFY(Access.NOTIFY),
-    BACKUP(Access.STORE), RENDER(Access.UI)
+    BACKUP(Access.STORE), RENDER(Access.UI), SYNC(Access.FILE_WRITE)
 }
 
 data class CallScope(val assistant: String, val conversation: String, val workspace: String?)
@@ -37,7 +37,7 @@ class NativeBridge(
         val caller = runtime.identity(entry) ?: return failure(Fault.INACTIVE)
         val adapter = routes[port] ?: return failure(Fault.DENIED)
         if (body.length > MAX_INPUT) return failure(Fault.TOO_LARGE)
-        if (port in setOf(Port.TERMINAL,Port.FILE_READ,Port.FILE_WRITE) && scope.workspace.isNullOrBlank()) {
+        if (port in setOf(Port.SYNC,Port.TERMINAL,Port.FILE_READ,Port.FILE_WRITE) && scope.workspace.isNullOrBlank()) {
             return failure(Fault.DENIED)
         }
         val key = entry.owner to port
@@ -45,6 +45,7 @@ class NativeBridge(
         return try {
             val rev = runtime.permissions.revision()
             val required = mutableSetOf(Access.RUN,port.access)
+            if (port == Port.SYNC) required.addAll(setOf(Access.TOOLS,Access.FILE_READ))
             if (port == Port.MCP || port == Port.SEARCH) required.add(Access.NETWORK)
             if (port == Port.SEARCH) required.add(Access.TOOLS)
             if (port in setOf(Port.FILE_READ,Port.FILE_WRITE,Port.TERMINAL,Port.HISTORY,Port.MEMORY)) required.add(Access.TOOLS)
