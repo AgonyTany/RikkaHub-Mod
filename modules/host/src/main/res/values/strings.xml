@@ -71,4 +71,8 @@
     <string name="mod_access_settings">Change settings</string>
     <string name="mod_access_service">Publish services</string>
     <string name="mod_no_match">No matching plugins</string>
+    <string name="mod_auto">Auto</string>
+    <string name="mod_manual">Manual</string>
+    <string name="mod_mixed">Mixed</string>
+    <string name="mod_disabled">Off</string>
 </resources>

@@ -1,0 +1,85 @@
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
+index bbfe2bd..8f23dc1 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
+@@ -50,6 +50,13 @@ class ChatToolFactory(
+     private val backgroundShellManager: BackgroundShellManager,
+     private val documentReader: DocumentReader,
+ ) {
++    suspend fun loadSelectedSkill(name: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++        val skill = requireNotNull(skillManager.findSkill(name)) { "Skill unavailable: $name" }
++        val file = skill.skillFile.canonicalFile
++        require(file.parentFile == skill.skillDir.canonicalFile && file.isFile && file.length() <= 1024 * 1024) { "Invalid skill: $name" }
++        me.rerere.rikkahub.data.skills.SkillFrontmatterParser.extractBody(file.readText())
++    }
++
+     suspend fun createTools(
+         settings: Settings,
+         assistant: Assistant,
+@@ -57,6 +64,7 @@ class ChatToolFactory(
+         conversationId: Uuid,
+         workspaceCwd: String? = null,
+         documents: List<UIMessagePart.Document> = emptyList(),
++        allowMcpSkills: Boolean = true,
+     ): List<Tool> {
+         val workspaces = workspaceRepository.readyWorkspacesOf(assistant, workspaceCwd)
+         val tools = buildList {
+@@ -79,7 +87,7 @@ class ChatToolFactory(
+                 createSkillTools(
+                     enabledSkills = assistant.enabledSkills,
+                     allSkills = if (assistant.enabledSkills.isEmpty()) emptyList() else skillManager.listSkills(),
+-                    mcpSkills = mcpManager.getAvailableSkills(assistant),
++                    mcpSkills = if (allowMcpSkills) mcpManager.getAvailableSkills(assistant) else emptyList(),
+                     readMcpSkill = mcpManager::readSkill,
+                 )
+             )
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt b/app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt
+index 795d183..35999cc 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt
+@@ -26,6 +26,9 @@ data class ConversationConfig(
+     val mcpServers: Set<Uuid> = emptySet(),
+     val workspaceId: Uuid? = null,
+     val extraWorkspaceIds: Set<Uuid> = emptySet(),
++    val enabledPlugins: Set<String>? = null,
++    val pluginMode: String? = null,
++    val skillMode: String? = null,
+     val enabledSkills: Set<String> = emptySet(),
+ )
+
+@@ -37,6 +40,9 @@ private fun Assistant.toConversationConfig() = ConversationConfig(
+     mcpServers = mcpServers,
+     workspaceId = workspaceId,
+     extraWorkspaceIds = extraWorkspaceIds,
++    enabledPlugins = enabledPlugins,
++    pluginMode = pluginMode,
++    skillMode = skillMode,
+     enabledSkills = enabledSkills,
+ )
+
+@@ -47,6 +53,9 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
+     mcpServers = config.mcpServers,
+     workspaceId = config.workspaceId,
+     extraWorkspaceIds = config.extraWorkspaceIds,
++    enabledPlugins = config.enabledPlugins ?: enabledPlugins,
++    pluginMode = config.pluginMode ?: pluginMode,
++    skillMode = config.skillMode ?: skillMode,
+     enabledSkills = config.enabledSkills,
+ )
+
+diff --git a/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt b/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
+index 189f05e..290aa9f 100644
+--- a/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
++++ b/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
+@@ -753,7 +753,10 @@ class ChatService(
+             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
+             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
+
+-            val turn = requestFactory.createContext(settings, conversation, target.history)
++            val turn = requestFactory.createContext(settings, conversation, target.history,
++                activeTurn = true,
++                freshInput = regenerateNodeId == null && target.history.lastOrNull()?.role == MessageRole.USER,
++            )
+             senderName = if (turn.assistant.useAssistantAvatar) {
+                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
+             } else {

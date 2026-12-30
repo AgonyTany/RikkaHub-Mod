@@ -38,6 +38,7 @@ fun extensionQuery(text:String,cursor:Int):Query? {
 class InlineRefs {
     private val known=mutableStateMapOf<Char,Mention>()
     private var cursor=MARKERS.first.code
+    fun withoutTags(raw:String) = raw.filterNot { it in known }
     fun ids(raw:CharSequence)=raw.mapNotNull { known[it]?.key }.toSet()
     fun clear() { known.clear() }
     fun plain(s:String):String = if(s.none { it in known }) s else export(s).first

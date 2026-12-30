@@ -31,10 +31,10 @@ object ChatExtensions {
         return messages.toMutableList().apply { this[index] = item.copy(parts=parts) }
     }
 
-    fun appendTools(plan: ExtensionPlan?, native: List<Tool>): List<Tool> {
+    fun appendTools(plan: ExtensionPlan?, native: List<Tool>, completed: Set<String> = emptySet()): List<Tool> {
         if (plan == null) return native
         val bridge = PluginHost.bridge(plan.scope, nativePorts(native))
-        val extra = plan.tools(native.mapTo(mutableSetOf()) { it.name }).map { item ->
+        val extra = plan.tools(native.mapTo(mutableSetOf()) { it.name }).filterNot { it.entry.id in completed }.map { item ->
             Tool(
                 name=item.wireName,
                 description=item.description,

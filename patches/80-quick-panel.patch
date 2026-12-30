@@ -11,13 +11,15 @@ index bb11bd3..2b92add 100644
      val userNickname: String = "",
      val showUserAvatar: Boolean = true,
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/model/Assistant.kt b/app/src/main/java/me/rerere/rikkahub/data/model/Assistant.kt
-index d8aa181..19623d6 100644
+index d8aa181..008f75f 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/model/Assistant.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/model/Assistant.kt
-@@ -49,6 +49,7 @@ data class Assistant(
+@@ -49,6 +49,9 @@ data class Assistant(
      val useGradientBackground: Boolean = false, // 开启后聊天页使用动态渐变背景
      val modeInjectionIds: Set<Uuid> = emptySet(), // 关联的模式注入 ID
      val lorebookIds: Set<Uuid> = emptySet(), // 关联的 Lorebook ID
++    val pluginMode: String = "MIXED",
++    val skillMode: String = "MIXED",
 +    val enabledPlugins: Set<String> = emptySet(),
      val enabledSkills: Set<String> = emptySet(), // 启用的 skill 名称列表
      val enableTimeReminder: Boolean = false, // 时间间隔提醒注入
@@ -68,7 +70,7 @@ index 47b4f41..0499a95 100644
                  onDismissAll()
                  navController.navigate(Screen.Skills)
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt
-index 211ce18..fe9a944 100644
+index 211ce18..960ecf4 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt
 @@ -32,6 +32,13 @@ import me.rerere.rikkahub.ui.components.ai.ModeInjectionsContent
@@ -216,7 +218,7 @@ index a2dd8a1..8bab8b0 100644
                      .semantics { role = Role.Tab },
                  colors = ToggleButtonDefaults.colors(
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/AssistantExtensionsPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/AssistantExtensionsPage.kt
-index d613f08..72b718f 100644
+index d613f08..fcd946d 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/AssistantExtensionsPage.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/AssistantExtensionsPage.kt
 @@ -43,7 +43,8 @@ fun AssistantExtensionsPage(id: String) {
@@ -229,8 +231,13 @@ index d613f08..72b718f 100644
      val listPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
      // 页面背景比 sheet 深，列表项用更亮的容器色才分得开
      val listColors = ListItemDefaults.segmentedColors(
-@@ -69,7 +70,7 @@ fun AssistantExtensionsPage(id: String) {
+@@ -67,9 +68,12 @@ fun AssistantExtensionsPage(id: String) {
+                 .fillMaxSize()
+                 .padding(innerPadding)
          ) {
++            me.rerere.mod.ModeSelectors(assistant.skillMode, assistant.pluginMode) { skill, plugin ->
++                vm.update(assistant.copy(skillMode = skill, pluginMode = plugin))
++            }
              PagerTabs(
                  pagerState = pagerState,
 -                tabs = ExtensionTab.entries,

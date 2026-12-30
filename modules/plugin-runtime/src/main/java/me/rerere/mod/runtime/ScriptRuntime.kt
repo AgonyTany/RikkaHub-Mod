@@ -76,6 +76,7 @@ class ScriptRuntime internal constructor(
         if (session.failures >= 3) return failure(Fault.SUSPENDED)
         val revision = permissions.revision()
         val required = linkedSetOf(Access.RUN)
+        if (entry.spec.kind == Kind.CHAT_TOOL && entry.spec.invocation != Invocation.LOAD) required.add(Access.CHAT)
         when (entry.spec.kind) {
             Kind.UI -> required.add(Access.UI)
             Kind.HOOK -> {

@@ -10,6 +10,13 @@ object PluginHost {
         worker ?: me.rerere.mod.runtime.ScriptRuntime(context.applicationContext, registry).also { worker = it }
     val registry: PluginRegistry by lazy { PluginRegistry() }
 
+    suspend fun ready(context:android.content.Context) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if(java.io.File(context.filesDir,"plugins/index.json").isFile) {
+                try { Libraries.get(context).load() } catch (_:Exception) { /* broken index must not block ordinary chat */ }
+            }
+        }
+    }
     internal fun bridge(scope: CallScope, ports: Map<Port,NativeAdapter>) =
         worker?.let { NativeBridge(it,scope,ports,PluginApprovals) }
 

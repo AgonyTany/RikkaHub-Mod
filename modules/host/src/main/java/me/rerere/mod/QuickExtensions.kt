@@ -1,5 +1,6 @@
 package me.rerere.mod
 
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -84,5 +85,30 @@ fun Modifier.reorderExtension(index:Int,count:Int,onMove:(Int,Int)->Unit,onReset
         translationX = distance
         scaleX = if (active) 1.05f else 1f
         scaleY = scaleX
+    }
+}
+
+@Composable
+fun ModeSelectors(skill:String,plugin:String,onChange:(String,String)->Unit) {
+    androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
+        for (isSkill in listOf(true,false)) {
+            var open by remember { mutableStateOf(false) }
+            val current=UsageMode.read(if(isSkill) skill else plugin)
+            val labels=listOf(R.string.mod_auto,R.string.mod_manual,R.string.mod_mixed,R.string.mod_disabled)
+            androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
+                androidx.compose.material3.TextButton(onClick={open=true}) {
+                    val title=if(isSkill) "Skills" else androidx.compose.ui.res.stringResource(R.string.mod_plugins)
+                    androidx.compose.material3.Text(title+" · "+androidx.compose.ui.res.stringResource(labels[current.ordinal]))
+                }
+                androidx.compose.material3.DropdownMenu(expanded=open,onDismissRequest={open=false}) {
+                    UsageMode.entries.forEach { mode ->
+                        androidx.compose.material3.DropdownMenuItem(text={androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(labels[mode.ordinal]))},onClick={
+                            open=false
+                            if(isSkill) onChange(mode.name,plugin) else onChange(skill,mode.name)
+                        })
+                    }
+                }
+            }
+        }
     }
 }

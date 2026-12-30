@@ -33,9 +33,11 @@ def verify(target, version):
     check(app/"ui/pages/extensions/ExtensionsPage.kt", "Screen.Plugins", "me.rerere.mod.PluginIcon")
     check(app/"ui/components/ui/ExtensionSelector.kt", "ExtensionTab.PLUGINS", "extensionPanelOrder", "PluginQuickList(")
     check(app/"ui/components/ai/FilesPicker.kt", "onNavigateToPlugins =")
-    check(app/"data/ai/ChatRequestFactory.kt", "enabledOwners = assistant.enabledPlugins")
+    check(app/"data/ai/ChatRequestFactory.kt", "enabledOwners = dispatch.plugins")
     check(app/"ui/components/ai/ChatInput.kt", "me.rerere.mod.InlineField(", "inlineRefs.insert(")
     check(app/"ui/hooks/ChatInputState.kt", "inlineRefs.restore(", "inlineRefs.message(")
+    check(app/"data/ai/ChatRequestFactory.kt", "TurnDispatch.resolve(", "dispatch.prepare(", "it.attach(request.messages)")
+    check(app/"data/model/ConversationConfig.kt", "enabledPlugins = config.enabledPlugins", "skillMode = config.skillMode")
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':
