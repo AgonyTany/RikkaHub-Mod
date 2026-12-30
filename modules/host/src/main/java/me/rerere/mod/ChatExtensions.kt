@@ -89,6 +89,10 @@ object ChatExtensions {
                     check(PluginApprovals.confirm(call.caller,port.access,details)) { "Workspace request cancelled" }
                     check(call.valid()) { "Permission or plugin changed" }
                 } else check(!tool.needsApproval(params)) { "Use the original approval flow" }
+                if (workspace) {
+                    check(route!!.current()) { "Workspace changed or unavailable" }
+                    check(call.valid()) { "Permission or plugin changed" }
+                }
                 val parts = tool.execute(params)
                 require(parts.all { it is UIMessagePart.Text })
                 JsonPrimitive(parts.joinToString("\n") { (it as UIMessagePart.Text).text }).toString()

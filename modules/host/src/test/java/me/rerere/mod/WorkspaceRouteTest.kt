@@ -36,7 +36,7 @@ class WorkspaceRouteTest {
         }))
         assertFalse(ChatExtensions.nativePorts(native).containsKey(Port.FILE_READ))
         val port=ChatExtensions.nativePorts(native,route).getValue(Port.FILE_READ)
-        val req=NativeCall(Identity("fixture","a".repeat(64)),scope,"""{"name":"workspace_read_file","args":{"path":"result.txt"}}""")
+        val req=NativeCall(Identity("fixture","a".repeat(64)),scope,"""{"name":"workspace_read_file","args":{"path":"result.txt"}}""") { true }
         assertEquals("\"/home/ubuntu/result.txt\"",port.call(req))
     }
 }

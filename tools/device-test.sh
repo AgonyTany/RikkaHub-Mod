@@ -29,6 +29,7 @@ for i in {1..120}; do
     grep -r --include='*.xml' 'inlineIconPixels' mod/host/build/outputs/androidTest-results
     grep -r --include='*.xml' 'directSelectedOnly' mod/host/build/outputs/androidTest-results
     grep -r --include='*.xml' 'dismissUpdateError' mod/host/build/outputs/androidTest-results
+    grep -r --include='*.xml' 'workspaceApprovalAndRevocation' mod/host/build/outputs/androidTest-results
     exit 0
   fi
   sleep 3

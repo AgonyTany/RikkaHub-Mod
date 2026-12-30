@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
-index 114fbfa..38bb61b 100644
+index 114fbfa..884f382 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 @@ -2,6 +2,16 @@ package me.rerere.rikkahub.data.ai
@@ -37,7 +37,7 @@ index 114fbfa..38bb61b 100644
      documentReader: DocumentReader,
  ) {
      private val inputTransformers: List<InputMessageTransformer> = listOf(
-@@ -120,12 +132,29 @@ class ChatRequestFactory(
+@@ -120,12 +132,34 @@ class ChatRequestFactory(
          settings: Settings,
          conversation: Conversation,
          history: List<UIMessage>,
@@ -61,13 +61,18 @@ index 114fbfa..38bb61b 100644
 +            val ready = workspaceRepository.readyWorkspacesOf(assistant, conversation.workspaceCwd)
 +            ready.singleOrNull { it.id == assistant.workspaceId.toString() }?.takeIf { primary ->
 +                ready.count { it.label == primary.label } == 1
-+            }?.let { me.rerere.mod.WorkspaceRoute(it.id, it.label, it.layout.workspaceDir, it.entity.isRemote()) }
++            }?.let { primary ->
++                val snapshot = primary.entity.copy(lastAccessAt = null)
++                me.rerere.mod.WorkspaceRoute(primary.id, primary.label, primary.layout.workspaceDir, primary.entity.isRemote()) {
++                    workspaceRepository.getById(primary.id)?.copy(lastAccessAt = null) == snapshot
++                }
++            }
 +        } else null
 +        val payload = if (activeTurn) dispatch.prepare(extensions, freshInput, chatToolFactory::loadSelectedSkill) else null
          return ChatTurnContext(
              settings = settings,
              assistant = assistant,
-@@ -135,14 +164,17 @@ class ChatRequestFactory(
+@@ -135,14 +169,17 @@ class ChatRequestFactory(
              conversationSystemPrompt = conversation.customSystemPrompt,
              workspaceCwd = conversation.workspaceCwd,
              memories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList(),
@@ -88,7 +93,7 @@ index 114fbfa..38bb61b 100644
          )
      }
 
-@@ -175,7 +207,8 @@ class ChatRequestFactory(
+@@ -175,7 +212,8 @@ class ChatRequestFactory(
          val hooks = object : AgentHooks {
              override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                  Log.i(TAG, "prepareStep: ${turn.model.id}")
@@ -98,7 +103,7 @@ index 114fbfa..38bb61b 100644
              }
 
              override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
-@@ -185,7 +218,8 @@ class ChatRequestFactory(
+@@ -185,7 +223,8 @@ class ChatRequestFactory(
 
              override suspend fun finishStep(message: UIMessage, newPartsFrom: Int) =
                  message.transformNewParts(newPartsFrom) {
