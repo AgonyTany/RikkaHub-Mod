@@ -9,7 +9,7 @@ import kotlinx.coroutines.*
 import me.rerere.mod.runtime.*
 
 class PermissionUiTest {
-    @get:Rule val ui=createComposeRule()
+    @get:org.junit.Rule val ui=createComposeRule()
     @Test fun askAgainAfterGrant() {
         ui.setContent { MaterialTheme(colorScheme=lightColorScheme()) { PluginApprovalHost() } }
         ui.waitForIdle()
