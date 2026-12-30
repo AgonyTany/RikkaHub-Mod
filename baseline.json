@@ -1,9 +1,9 @@
 {
   "upstream": "rikkahub/rikkahub",
-  "version": "3.4.1",
-  "commit": "52656fa1ff48e21381214b8e43e760e5a53d446d",
-  "code": 203,
-  "revision": 4,
+  "version": "3.5.0",
+  "commit": "94a1c7f2e6b99ed03b3127b3f95956f9409e10ba",
+  "code": 204,
+  "revision": 5,
   "package": "me.rerere.rikkahub",
   "repository": "AgonyTany/RikkaHub-Mod",
   "signer": "67ab7a2f6591757fd700d5d4edf11612f656821e4898c2aba8d4d3338cfad1d9"

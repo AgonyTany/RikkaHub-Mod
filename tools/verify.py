@@ -12,7 +12,7 @@ def verify(target, version):
         for marker in markers:
             require(marker in text, f'{path}: missing {marker}')
         return text
-    check(ai/'chatgpt/ChatGPTProvider.kt', 'allowPlainReasoning = false')
+    require(check(ai/'chatgpt/ChatGPTProvider.kt', 'ChatGPTLoginMethod.CODEX', 'CHATGPT_CAPABILITIES').count('allowPlainReasoning = false') == 2, 'both subscription modes must filter history')
     check(ai/'openai/ResponseAPI.kt', 'allowPlainReasoning: Boolean = true',
           'buildMessages(messages, capabilities.allowPlainReasoning)', 'if (allowPlain && encryptedContent == null',
           'if (!allowPlain && reasoningMetadata?.encryptedContent.isNullOrBlank()')

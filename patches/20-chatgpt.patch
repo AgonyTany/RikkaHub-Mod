@@ -1,38 +1,294 @@
+diff --git a/ai/src/main/java/me/rerere/ai/provider/ProviderQuota.kt b/ai/src/main/java/me/rerere/ai/provider/ProviderQuota.kt
+index 6b4183c..7ce5284 100644
+--- a/ai/src/main/java/me/rerere/ai/provider/ProviderQuota.kt
++++ b/ai/src/main/java/me/rerere/ai/provider/ProviderQuota.kt
+@@ -67,6 +67,6 @@ val ProviderSetting.supportsQuota: Boolean
+     get() = when (this) {
+         is ProviderSetting.ApiKey -> quotaQuery.enabled
+         is ProviderSetting.Grok -> credential != null
+-        // OpenAI 没有开放用量接口，只能去 ChatGPT 设置里看
+-        is ProviderSetting.ChatGPT -> false
++        // 官方登录没有开放用量接口；旧版 Codex CLI 登录可以查
++        is ProviderSetting.ChatGPT -> credential != null && loginMethod == ChatGPTLoginMethod.CODEX
+     }
+diff --git a/ai/src/main/java/me/rerere/ai/provider/ProviderSetting.kt b/ai/src/main/java/me/rerere/ai/provider/ProviderSetting.kt
+index de78823..4b9bcfe 100644
+--- a/ai/src/main/java/me/rerere/ai/provider/ProviderSetting.kt
++++ b/ai/src/main/java/me/rerere/ai/provider/ProviderSetting.kt
+@@ -41,6 +41,13 @@ data class ChatGPTRegistration(
+     val planUsageGranted: Boolean = true,
+ )
+
++/** RikkaHub Mod: ChatGPT 订阅的登录方式。旧版 Codex CLI 登录走 chatgpt.com 的 Codex 后端 */
++@Serializable
++enum class ChatGPTLoginMethod {
++    OFFICIAL,
++    CODEX,
++}
++
+ @Serializable
+ enum class ClaudePromptCacheTtl(val apiValue: String?) {
+     @SerialName("5m")
+@@ -273,6 +280,7 @@ sealed class ProviderSetting {
+         @Transient override val shortDescription: @Composable (() -> Unit) = {},
+         override val credential: OAuthCredential? = null,
+         val registration: ChatGPTRegistration? = null,
++        val loginMethod: ChatGPTLoginMethod = ChatGPTLoginMethod.OFFICIAL,
+     ) : Account() {
+         override fun withCredential(credential: OAuthCredential?): Account = copy(credential = credential)
+
 diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/chatgpt/ChatGPTProvider.kt b/ai/src/main/java/me/rerere/ai/provider/providers/chatgpt/ChatGPTProvider.kt
-index defa0c6..ddc0252 100644
+index 4289e9b..e5ccf5b 100644
 --- a/ai/src/main/java/me/rerere/ai/provider/providers/chatgpt/ChatGPTProvider.kt
 +++ b/ai/src/main/java/me/rerere/ai/provider/providers/chatgpt/ChatGPTProvider.kt
-@@ -58,6 +58,7 @@ internal val CODEX_CAPABILITIES = ResponseProviderCapabilities(
+@@ -1,20 +1,27 @@
+ package me.rerere.ai.provider.providers.chatgpt
+
+ import kotlinx.coroutines.flow.Flow
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.booleanOrNull
+ import kotlinx.serialization.json.contentOrNull
++import kotlinx.serialization.json.doubleOrNull
+ import kotlinx.serialization.json.intOrNull
+ import kotlinx.serialization.json.jsonArray
+ import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.longOrNull
+ import me.rerere.ai.core.MessageRole
+ import me.rerere.ai.provider.AccountCredentialProvider
++import me.rerere.ai.provider.ChatGPTLoginMethod
+ import me.rerere.ai.provider.CustomHeader
+ import me.rerere.ai.provider.Modality
+ import me.rerere.ai.provider.Model
+ import me.rerere.ai.provider.ModelAbility
+ import me.rerere.ai.provider.Provider
++import me.rerere.ai.provider.ProviderQuota
+ import me.rerere.ai.provider.ProviderSetting
+ import me.rerere.ai.provider.TextGenerationParams
+ import me.rerere.ai.provider.TextGenerationResult
++import me.rerere.ai.provider.UsageWindow
+ import me.rerere.ai.provider.providers.configureAccountAuth
+ import me.rerere.ai.provider.providers.openai.ResponseAPI
+ import me.rerere.ai.provider.providers.openai.ResponseProviderCapabilities
+@@ -29,12 +36,17 @@ import me.rerere.common.http.jsonPrimitiveOrNull
+ import me.rerere.common.http.stringOrNull
+ import okhttp3.OkHttpClient
+ import okhttp3.Request
++import kotlin.time.Instant
+
+-// 使用 ChatGPT 套餐额度的官方接口，参照 https://developers.openai.com/siwc/token-sharing-open-source
++// RikkaHub Mod: 官方登录走 api.openai.com/v1；旧版 Codex CLI 登录走 chatgpt.com 的 Codex 后端
+ private const val OPENAI_BASE_URL = "https://api.openai.com/v1"
++internal const val CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex"
++private const val CODEX_ORIGINATOR = "codex_cli_rs"
++private const val CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
++private const val CODEX_CLIENT_VERSION = "0.177.4"
+
+ /**
+- * 用套餐额度调用 Responses API 时对请求体的限制：
++ * 用套餐额度调用 Responses API 时对请求体的限制（官方登录）：
+  *
+  * - 不接受 system 消息，system 提示以 developer 消息放在 `input` 里
+  * - 不接受 `max_output_tokens`、`temperature`、`top_p`
+@@ -46,16 +58,30 @@ internal val CHATGPT_CAPABILITIES = ResponseProviderCapabilities(
      systemMessageRole = "developer",
      supportsSamplingParams = false,
      alwaysIncludeEncryptedContent = true,
 +    allowPlainReasoning = false,
+     functionToolsInInput = true,
+     supportsImageGenerationTool = false,
  )
- 
+
  /**
+- * 用 Sign in with ChatGPT 登录后，以用户的 ChatGPT 套餐额度调用官方的 Responses API。和用 API Key 调用的不同：
++ * Codex 后端对请求体的要求（旧版 Codex CLI 登录），Codex CLI 也是这样发的：
+  *
+- * - 只支持流式；[generateText] 用流式结果拼出完整消息
+- * - 请求体的限制见 [CHATGPT_CAPABILITIES]
+- * - 模型列表是当前账号可用的模型，格式也和 API Key 的不一样
++ * - system 提示以 developer 消息放在 `input` 开头，不使用 `instructions` 字段
++ * - 不接受 `max_output_tokens`、`temperature`、`top_p`
++ * - `store` 必须为 false，多轮推理要靠加密的推理内容接上
++ */
++internal val CODEX_CAPABILITIES = ResponseProviderCapabilities(
++    systemMessageRole = "developer",
++    supportsSamplingParams = false,
++    alwaysIncludeEncryptedContent = true,
++    allowPlainReasoning = false,
++)
++
++/**
++ * ChatGPT 订阅提供商。按 [ProviderSetting.ChatGPT.loginMethod] 分流：
++ *
++ * - OFFICIAL：Sign in with ChatGPT 官方登录，走 api.openai.com/v1
++ * - CODEX：旧版 Codex CLI 登录，走 chatgpt.com/backend-api/codex，额外带 `ChatGPT-Account-ID` 和 `originator`
+  */
+ class ChatGPTProvider(
+     client: OkHttpClient,
+@@ -65,6 +91,14 @@ class ChatGPTProvider(
+     private val responseAPI = ResponseAPI(this.client)
+
+     override suspend fun listModels(providerSetting: ProviderSetting.ChatGPT): List<Model> {
++        if (providerSetting.loginMethod == ChatGPTLoginMethod.CODEX) {
++            val request = Request.Builder()
++                .url("$CODEX_BASE_URL/models?client_version=$CODEX_CLIENT_VERSION")
++                .apply { configureAuth(providerSetting) }
++                .get()
++                .build()
++            return parseCodexModels(client.fetchBody(request))
++        }
+         val request = Request.Builder()
+             .url("$OPENAI_BASE_URL/models")
+             .apply { configureAuth(providerSetting) }
+@@ -73,22 +107,48 @@ class ChatGPTProvider(
+         return parseChatGPTModels(client.fetchBody(request))
+     }
+
++    override suspend fun getQuota(providerSetting: ProviderSetting.ChatGPT): ProviderQuota {
++        check(providerSetting.loginMethod == ChatGPTLoginMethod.CODEX) { "官方登录不提供用量接口" }
++        val request = Request.Builder()
++            .url(CODEX_USAGE_URL)
++            .apply { configureAuth(providerSetting) }
++            .get()
++            .build()
++        return parseCodexUsage(client.fetchBody(request))
++    }
++
+     override suspend fun streamText(
+         providerSetting: ProviderSetting.ChatGPT,
+         messages: List<UIMessage>,
+         params: TextGenerationParams
+-    ): Flow<StreamChunk> = responseAPI.streamText(
+-        endpoint = ResponsesEndpoint(
+-            url = "$OPENAI_BASE_URL/responses",
+-            capabilities = CHATGPT_CAPABILITIES,
+-            configureRequest = {
+-                configureAuth(providerSetting, params.customHeaders)
+-                configureSession(params.sessionId)
+-            },
+-        ),
+-        messages = messages,
+-        params = params,
+-    )
++    ): Flow<StreamChunk> {
++        if (providerSetting.loginMethod == ChatGPTLoginMethod.CODEX) {
++            return responseAPI.streamText(
++                endpoint = ResponsesEndpoint(
++                    url = "$CODEX_BASE_URL/responses",
++                    capabilities = CODEX_CAPABILITIES,
++                    configureRequest = {
++                        configureAuth(providerSetting, params.customHeaders)
++                        params.sessionId?.let { header("session-id", it) }
++                    },
++                ),
++                messages = messages,
++                params = params,
++            )
++        }
++        return responseAPI.streamText(
++            endpoint = ResponsesEndpoint(
++                url = "$OPENAI_BASE_URL/responses",
++                capabilities = CHATGPT_CAPABILITIES,
++                configureRequest = {
++                    configureAuth(providerSetting, params.customHeaders)
++                    configureSession(params.sessionId)
++                },
++            ),
++            messages = messages,
++            params = params,
++        )
++    }
+
+     override suspend fun generateText(
+         providerSetting: ProviderSetting.ChatGPT,
+@@ -115,7 +175,12 @@ class ChatGPTProvider(
+     private suspend fun Request.Builder.configureAuth(
+         setting: ProviderSetting.ChatGPT,
+         customHeaders: List<CustomHeader> = emptyList(),
+-    ) = configureAccountAuth(credentials, setting, customHeaders) {}
++    ) = configureAccountAuth(credentials, setting, customHeaders) { credential ->
++        if (setting.loginMethod == ChatGPTLoginMethod.CODEX) {
++            credential.accountId?.let { header("ChatGPT-Account-ID", it) }
++            header("originator", CODEX_ORIGINATOR)
++        }
++    }
+ }
+
+ /**
+@@ -156,3 +221,51 @@ internal fun parseChatGPTModels(body: String): List<Model> {
+         )
+     }
+ }
++
++/** 解析 Codex 的 `GET /models` 结果，只保留 Codex 选择器里可见的模型 */
++internal fun parseCodexModels(body: String): List<Model> {
++    val models = json.parseToJsonElement(body).jsonObject["models"]?.jsonArray.orEmpty()
++        .map { it.jsonObject }
++    val visible = models.filter { it.stringOrNull("visibility") == "list" }.ifEmpty { models }
++    return visible.mapNotNull { model ->
++        val slug = model.stringOrNull("slug") ?: return@mapNotNull null
++        val inputModalities = model["input_modalities"]?.jsonArray
++            ?.mapNotNull { modality ->
++                when (modality.jsonPrimitiveOrNull?.contentOrNull) {
++                    "text" -> Modality.TEXT
++                    "image" -> Modality.IMAGE
++                    else -> null
++                }
++            }
++            ?.ifEmpty { null }
++            ?: listOf(Modality.TEXT, Modality.IMAGE)
++        val reasoning = model["supported_reasoning_levels"]?.jsonArray?.isNotEmpty() == true
++        Model(
++            modelId = slug,
++            displayName = model.stringOrNull("display_name") ?: slug,
++            inputModalities = inputModalities,
++            abilities = if (reasoning) listOf(ModelAbility.TOOL, ModelAbility.REASONING) else listOf(ModelAbility.TOOL),
++            contextLength = model["context_window"]?.jsonPrimitiveOrNull?.intOrNull ?: Model().contextLength,
++        )
++    }
++}
++
++/** 解析 `GET /wham/usage`，取 `rate_limit` 下的两个窗口（通常是 5 小时和一周） */
++internal fun parseCodexUsage(body: String): ProviderQuota.UsageLimits {
++    val rateLimit = json.parseToJsonElement(body).jsonObject["rate_limit"] as? JsonObject
++    val windows = listOf("primary_window", "secondary_window").mapNotNull { key ->
++        val window = rateLimit?.get(key) as? JsonObject ?: return@mapNotNull null
++        val usedPercent = window["used_percent"]?.jsonPrimitiveOrNull?.doubleOrNull ?: return@mapNotNull null
++        val seconds = window["limit_window_seconds"]?.jsonPrimitiveOrNull?.longOrNull
++        val resetAt = window["reset_at"]?.jsonPrimitiveOrNull?.longOrNull
++        UsageWindow(
++            usedPercent = usedPercent,
++            windowMinutes = seconds?.takeIf { it > 0 }?.let { ((it + 59) / 60).toInt() },
++            resetsAt = resetAt?.takeIf { it > 0 }?.let { Instant.fromEpochSeconds(it) },
++        )
++    }
++    return ProviderQuota.UsageLimits(
++        windows = windows,
++        limitReached = rateLimit?.get("limit_reached")?.jsonPrimitiveOrNull?.booleanOrNull == true,
++    )
++}
 diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt b/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt
-index ba6385d..3d6c46f 100644
+index 2262068..ae54760 100644
 --- a/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt
 +++ b/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt
-@@ -265,7 +265,7 @@ class ResponseAPI(
+@@ -260,7 +260,7 @@ class ResponseAPI(
                          put("content", systemPrompt)
                      })
                  }
 -                buildMessages(messages).forEach { add(it) }
 +                buildMessages(messages, capabilities.allowPlainReasoning).forEach { add(it) }
              }
- 
+
              // reasoning
-@@ -337,7 +337,7 @@ class ResponseAPI(
-         }.mergeCustomBody(params.customBody)
+@@ -327,7 +327,7 @@ class ResponseAPI(
+         }
      }
- 
+
 -    internal fun buildMessages(messages: List<UIMessage>) = buildJsonArray {
 +    internal fun buildMessages(messages: List<UIMessage>, allowPlain: Boolean = true) = buildJsonArray {
          messages
              .filter { message ->
                  message.role != MessageRole.SYSTEM && (
-@@ -349,14 +349,14 @@ class ResponseAPI(
+@@ -339,14 +339,14 @@ class ResponseAPI(
              }
              .forEach { message ->
                  if (message.role == MessageRole.ASSISTANT) {
@@ -43,13 +299,13 @@ index ba6385d..3d6c46f 100644
                  }
              }
      }
- 
+
 -    private fun JsonArrayBuilder.addAssistantItems(message: UIMessage) {
 +    private fun JsonArrayBuilder.addAssistantItems(message: UIMessage, allowPlain: Boolean) {
          val groups = groupPartsByToolBoundary(message.parts)
          val contentBuffer = mutableListOf<UIMessagePart>()
- 
-@@ -385,6 +385,8 @@ class ResponseAPI(
+
+@@ -375,6 +375,8 @@ class ResponseAPI(
                                          it.metadataAs<OpenAIReasoningMetadata>()?.reasoningId == reasoningId
                                      }
                                  }
@@ -58,7 +314,7 @@ index ba6385d..3d6c46f 100644
                                  add(buildJsonObject {
                                      put("type", "reasoning")
                                      reasoningId?.let { put("id", it) }
-@@ -403,7 +405,7 @@ class ResponseAPI(
+@@ -393,7 +395,7 @@ class ResponseAPI(
                                      val content = reasoningParts
                                          .filter { it.reasoningType == ReasoningType.REASONING_TEXT }
                                          .filter { it.reasoning.isNotEmpty() }
@@ -67,11 +323,415 @@ index ba6385d..3d6c46f 100644
                                          put("content", buildJsonArray {
                                              content.forEach {
                                                  add(buildJsonObject {
-@@ -776,6 +778,7 @@ private fun List<UIMessagePart>.isOnlyTextPart(): Boolean {
+@@ -766,6 +768,7 @@ private fun List<UIMessagePart>.isOnlyTextPart(): Boolean {
  }
- 
+
  internal data class ResponseProviderCapabilities(
 +    val allowPlainReasoning: Boolean = true,
      val supportsReasoningSummary: Boolean = true,
      val supportEncryptedContent: Boolean = true,
      // 不为 null 时 system 提示以这个角色的消息放在 input 开头，不用 instructions 字段
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/account/CodexAuth.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/account/CodexAuth.kt
+new file mode 100644
+index 0000000..cf732e9
+--- /dev/null
++++ b/app/src/main/java/me/rerere/rikkahub/data/ai/account/CodexAuth.kt
+@@ -0,0 +1,69 @@
++package me.rerere.rikkahub.data.ai.account
++
++import kotlinx.serialization.json.JsonObject
++import me.rerere.ai.provider.OAuthCredential
++import me.rerere.oauth.OAuthHttpClient
++
++/**
++ * RikkaHub Mod: 旧版 Codex CLI 登录。
++ *
++ * 协议参数与 openai/codex（codex-rs/login）保持一致，请求走 chatgpt.com 的 Codex 后端。
++ * 只在用户主动选择「Codex CLI 登录（旧版）」时使用，官方的 Sign in with ChatGPT 保持不变。
++ */
++internal object CodexAuth {
++    private const val ISSUER = "https://auth.openai.com"
++    const val CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
++    const val TOKEN_ENDPOINT = "$ISSUER/oauth/token"
++    const val CALLBACK_PORT = 1455
++    const val CALLBACK_PATH = "/auth/callback"
++    const val CALLBACK_HOST = "127.0.0.1"
++
++    fun authorizationRequest(
++        pkce: OAuthHttpClient.Pkce,
++        state: String,
++        redirectUri: String,
++    ) = OAuthHttpClient.AuthorizationRequest(
++        authorizationEndpoint = "$ISSUER/oauth/authorize",
++        clientId = CLIENT_ID,
++        redirectUri = redirectUri,
++        pkce = pkce,
++        state = state,
++        scope = "openid profile email offline_access",
++        additionalParameters = mapOf(
++            "id_token_add_organizations" to "true",
++            "codex_cli_simplified_flow" to "true",
++            "originator" to "codex_cli_rs",
++        ),
++    )
++
++    /** ChatGPT 的刷新接口只接受 JSON 请求体 */
++    fun refreshRequest(refreshToken: String) = OAuthHttpClient.RefreshTokenRequest(
++        tokenEndpoint = TOKEN_ENDPOINT,
++        clientId = CLIENT_ID,
++        refreshToken = refreshToken,
++        encoding = OAuthHttpClient.TokenEncoding.JSON,
++    )
++
++    /** 把令牌响应转成凭据。刷新响应可能不带 id_token 或 refresh_token，此时沿用 [previous] 里的值。 */
++    fun toCredential(
++        token: OAuthHttpClient.TokenResponse,
++        previous: OAuthCredential?,
++        now: Long = System.currentTimeMillis(),
++    ): OAuthCredential {
++        val idClaims = token.idToken?.let(::decodeJwtPayload)
++        val accessClaims = decodeJwtPayload(token.accessToken)
++        val authClaims = (idClaims ?: accessClaims)?.get(AUTH_CLAIM) as? JsonObject
++        return OAuthCredential(
++            accessToken = token.accessToken,
++            refreshToken = token.refreshToken ?: previous?.refreshToken,
++            expiresAt = token.expiresAtMillis(accessClaims, now),
++            accountId = authClaims?.claimString("chatgpt_account_id") ?: previous?.accountId,
++            email = idClaims?.claimString("email")
++                ?: (idClaims?.get(PROFILE_CLAIM) as? JsonObject)?.claimString("email")
++                ?: previous?.email,
++        )
++    }
++
++    private const val AUTH_CLAIM = "https://api.openai.com/auth"
++    private const val PROFILE_CLAIM = "https://api.openai.com/profile"
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt
+index e4619b1..4d06b39 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt
+@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
+ import kotlinx.serialization.json.JsonObject
+ import kotlinx.serialization.json.jsonObject
+ import me.rerere.ai.provider.AccountCredentialProvider
++import me.rerere.ai.provider.ChatGPTLoginMethod
+ import me.rerere.ai.provider.ChatGPTRegistration
+ import me.rerere.ai.provider.OAuthCredential
+ import me.rerere.ai.provider.ProviderSetting
+@@ -95,7 +96,11 @@ class ProviderAccountManager(
+                         val login = loginChatGPT(registration, context.applicationContext)
+                         updateAccount(providerId) {
+                             (it as ProviderSetting.ChatGPT)
+-                                .copy(credential = login.credential, registration = login.registration)
++                                .copy(
++                                    credential = login.credential,
++                                    registration = login.registration,
++                                    loginMethod = ChatGPTLoginMethod.OFFICIAL,
++                                )
+                         }
+                         if (login.credential == null) {
+                             error(context.getString(R.string.setting_provider_page_chatgpt_plan_not_granted))
+@@ -127,6 +132,32 @@ class ProviderAccountManager(
+         setStatus(providerId, null)
+     }
+
++    /** RikkaHub Mod: 旧版 Codex CLI 登录，走 chatgpt.com 的 Codex 后端 */
++    fun startCodexLogin(providerId: Uuid, context: Context) {
++        val provider = findAccount(providerId) as? ProviderSetting.ChatGPT ?: return
++        loginJobs.remove(providerId)?.cancel()
++        setStatus(providerId, AccountLoginStatus.Authorizing)
++        val job = appScope.launch {
++            try {
++                val codexCredential = loginCodex(context.applicationContext)
++                updateAccount(providerId) {
++                    (it as ProviderSetting.ChatGPT).copy(
++                        credential = codexCredential,
++                        loginMethod = ChatGPTLoginMethod.CODEX,
++                    )
++                }
++                setStatus(providerId, null)
++            } catch (e: CancellationException) {
++                throw e
++            } catch (e: Exception) {
++                Log.e(TAG, "Codex login failed for ${provider.name}", e)
++                setStatus(providerId, AccountLoginStatus.Failed(e.message ?: e.javaClass.simpleName))
++            }
++        }
++        loginJobs[providerId] = job
++        job.invokeOnCompletion { loginJobs.remove(providerId, job) }
++    }
++
+     /**
+      * 退出登录。先清除本地凭据，之后的请求立刻就用不了了，再去撤销服务端的会话。
+      *
+@@ -143,6 +174,7 @@ class ProviderAccountManager(
+             it.withCredential(null)
+         }
+         val chatGPT = account as? ProviderSetting.ChatGPT ?: return true
++        if (chatGPT.loginMethod == ChatGPTLoginMethod.CODEX) return true
+         val clientId = chatGPT.registration?.clientId ?: return true
+         val refreshToken = chatGPT.credential?.refreshToken ?: return true
+         // 本地已经没有这个 token 了，离开页面也要撤销完
+@@ -200,7 +232,12 @@ class ProviderAccountManager(
+                 ?: error("${latest.name}: session expired, please sign in again")
+             val refreshed = try {
+                 when (latest) {
+-                    is ProviderSetting.ChatGPT -> {
++                    is ProviderSetting.ChatGPT -> if (latest.loginMethod == ChatGPTLoginMethod.CODEX) {
++                        CodexAuth.toCredential(
++                            token = oauthClient.refreshToken(CodexAuth.refreshRequest(refreshToken)),
++                            previous = credential,
++                        )
++                    } else {
+                         val registration = latest.registration ?: error("${latest.name}: not signed in")
+                         ChatGPTAuth.toCredential(
+                             token = oauthClient.refreshToken(
+@@ -233,6 +270,43 @@ class ProviderAccountManager(
+         }
+     }
+
++    private suspend fun loginCodex(context: Context): OAuthCredential =
++        withContext(Dispatchers.IO) {
++            val pkce = oauthClient.generatePkce()
++            val state = oauthClient.generateState()
++            val session = chatGPTCallbackServer.openSession(context, state)
++            try {
++                val authorizationUrl = oauthClient.buildAuthorizationUrl(
++                    CodexAuth.authorizationRequest(
++                        pkce = pkce,
++                        state = state,
++                        redirectUri = session.redirectUri
++                    )
++                )
++                withContext(Dispatchers.Main) {
++                    CustomTabsOAuthAuthorizationLauncher.launch(context, authorizationUrl)
++                }
++                val callback =
++                    session.awaitCallback(AUTHORIZATION_TIMEOUT) ?: error("Authorization timed out")
++                callback.error?.let { code ->
++                    error(listOfNotNull(code, callback.errorDescription).joinToString(": "))
++                }
++                val code = callback.code ?: error("No authorization code returned")
++                val token = oauthClient.exchangeAuthorizationCode(
++                    OAuthHttpClient.AuthorizationCodeTokenRequest(
++                        tokenEndpoint = CodexAuth.TOKEN_ENDPOINT,
++                        clientId = CodexAuth.CLIENT_ID,
++                        code = code,
++                        codeVerifier = pkce.verifier,
++                        redirectUri = session.redirectUri,
++                    )
++                )
++                CodexAuth.toCredential(token, previous = null)
++            } finally {
++                withContext(NonCancellable) { session.close() }
++            }
++        }
++
+     private suspend fun loginChatGPT(registration: ChatGPTRegistration?, context: Context): ChatGPTLogin =
+         withContext(Dispatchers.IO) {
+             val hostId = ChatGPTAuth.loadHostId(File(context.noBackupFilesDir, "chatgpt_agent_host_id"))
+@@ -417,7 +491,7 @@ class ProviderAccountManager(
+  */
+ fun ProviderSetting.preserveCredential(latest: ProviderSetting): ProviderSetting = when {
+     this is ProviderSetting.ChatGPT && latest is ProviderSetting.ChatGPT ->
+-        copy(credential = latest.credential, registration = latest.registration)
++        copy(credential = latest.credential, registration = latest.registration, loginMethod = latest.loginMethod)
+
+     this is ProviderSetting.Account && latest is ProviderSetting.Account -> withCredential(latest.credential)
+     else -> this
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/datastore/SettingsNormalization.kt b/app/src/main/java/me/rerere/rikkahub/data/datastore/SettingsNormalization.kt
+index 16a8894..7e340ba 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/datastore/SettingsNormalization.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/datastore/SettingsNormalization.kt
+@@ -1,5 +1,6 @@
+ package me.rerere.rikkahub.data.datastore
+
++import me.rerere.ai.provider.ChatGPTLoginMethod
+ import me.rerere.ai.provider.ChatGPTRegistration
+ import me.rerere.ai.provider.ProviderSetting
+
+@@ -25,7 +26,9 @@ fun Settings.chatGPTAccountsFor(provider: ProviderSetting.ChatGPT): List<ChatGPT
+
+ // 旧版本借用 Codex CLI 的 client_id 登录，拿到的凭据在官方接口上不能用，需要重新登录。旧备份里也可能有
+ internal fun Settings.withoutLegacyChatGPTCredentials(): Settings =
+-    mapChatGPTProviders { if (it.registration == null) it.copy(credential = null) else it }
++    mapChatGPTProviders {
++        if (it.registration == null && it.loginMethod != ChatGPTLoginMethod.CODEX) it.copy(credential = null) else it
++    }
+
+ /**
+  * 去掉 ChatGPT 的登录凭据，用于设置离开本机的场合（备份、同步、推送给 Web 端）：
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/components/ProviderConfigure.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/components/ProviderConfigure.kt
+index de8e2f6..997a41b 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/components/ProviderConfigure.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/components/ProviderConfigure.kt
+@@ -41,6 +41,7 @@ import me.rerere.rikkahub.R
+ import me.rerere.rikkahub.data.ai.account.AccountLoginStatus
+ import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
+ import me.rerere.rikkahub.data.ai.account.ProviderAccountManager
++import me.rerere.ui.components.RikkaConfirmDialog
+ import me.rerere.rikkahub.data.datastore.DEFAULT_PROVIDERS
+ import me.rerere.rikkahub.data.datastore.chatGPTAccountsFor
+ import me.rerere.hugeicons.HugeIcons
+@@ -382,6 +383,17 @@ private fun ProviderConfigureAccount(
+     val savedAccounts = (provider as? ProviderSetting.ChatGPT)?.let { settings.chatGPTAccountsFor(it) }.orEmpty()
+     val toaster = LocalToaster.current
+     val sessionNotRevokedWarning = stringResource(R.string.setting_provider_page_chatgpt_session_not_revoked)
++    // RikkaHub Mod: 点原有登录项时先用官方确认弹窗选 Codex CLI 或 ChatGPT 登录
++    var showLoginChoice by remember { mutableStateOf(false) }
++    var pendingRegistration by remember { mutableStateOf<ChatGPTRegistration?>(null) }
++    val beginLogin: (ChatGPTRegistration?) -> Unit = { registration ->
++        if (provider is ProviderSetting.ChatGPT) {
++            pendingRegistration = registration
++            showLoginChoice = true
++        } else {
++            accountManager.startLogin(provider.id, context, registration)
++        }
++    }
+
+     CardGroup {
+         nameItem(provider, onEdit)
+@@ -439,7 +451,7 @@ private fun ProviderConfigureAccount(
+         } else {
+             val lastAccount = savedAccounts.firstOrNull()
+             item(
+-                onClick = { accountManager.startLogin(provider.id, context, lastAccount) },
++                onClick = { beginLogin(lastAccount) },
+                 leadingContent = { CardGroupIcon(HugeIcons.Login03) },
+                 supportingContent = when (status) {
+                     is AccountLoginStatus.Failed -> {
+@@ -453,7 +465,7 @@ private fun ProviderConfigureAccount(
+             )
+             savedAccounts.drop(1).forEach { account ->
+                 item(
+-                    onClick = { accountManager.startLogin(provider.id, context, account) },
++                    onClick = { beginLogin(account) },
+                     leadingContent = { CardGroupIcon(HugeIcons.Login03) },
+                     supportingContent = { Text(account.label(savedAccounts)) },
+                     trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+@@ -462,7 +474,7 @@ private fun ProviderConfigureAccount(
+             }
+             if (lastAccount != null) {
+                 item(
+-                    onClick = { accountManager.startLogin(provider.id, context) },
++                    onClick = { beginLogin(null) },
+                     leadingContent = { CardGroupIcon(HugeIcons.UserCircle) },
+                     trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+                     headlineContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_other_account)) },
+@@ -471,6 +483,25 @@ private fun ProviderConfigureAccount(
+         }
+     }
+
++    if (showLoginChoice) {
++        RikkaConfirmDialog(
++            show = true,
++            title = "选择登录方式",
++            confirmText = "ChatGPT",
++            dismissText = "Codex CLI",
++            onConfirm = {
++                showLoginChoice = false
++                accountManager.startLogin(provider.id, context, pendingRegistration)
++            },
++            onDismiss = { showLoginChoice = false },
++            onDismissClick = {
++                showLoginChoice = false
++                accountManager.startCodexLogin(provider.id, context)
++            },
++            text = {},
++        )
++    }
++
+     if (provider.supportsQuota) {
+         AccountUsage(provider)
+     } else if (provider is ProviderSetting.ChatGPT && credential != null) {
+diff --git a/oauth/src/main/java/me/rerere/oauth/OAuthHttpClient.kt b/oauth/src/main/java/me/rerere/oauth/OAuthHttpClient.kt
+index 8198584..f469479 100644
+--- a/oauth/src/main/java/me/rerere/oauth/OAuthHttpClient.kt
++++ b/oauth/src/main/java/me/rerere/oauth/OAuthHttpClient.kt
+@@ -7,6 +7,8 @@ import kotlinx.coroutines.withContext
+ import kotlinx.serialization.SerialName
+ import kotlinx.serialization.Serializable
+ import kotlinx.serialization.json.Json
++import kotlinx.serialization.json.buildJsonObject
++import kotlinx.serialization.json.put
+ import kotlinx.serialization.json.contentOrNull
+ import kotlinx.serialization.json.jsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+@@ -118,6 +120,9 @@ class OAuthHttpClient(
+         val additionalParameters: Map<String, String> = emptyMap(),
+     )
+
++    /** 令牌端点请求体的编码方式。标准 OAuth 用表单，部分厂商（如 ChatGPT 的刷新）只认 JSON。 */
++    enum class TokenEncoding { FORM, JSON }
++
+     data class RefreshTokenRequest(
+         val tokenEndpoint: String,
+         val clientId: String,
+@@ -126,6 +131,7 @@ class OAuthHttpClient(
+         val scope: String? = null,
+         val resources: List<String> = emptyList(),
+         val additionalParameters: Map<String, String> = emptyMap(),
++        val encoding: TokenEncoding = TokenEncoding.FORM,
+     )
+
+     /** RFC 7009 令牌撤销请求。 */
+@@ -202,18 +208,26 @@ class OAuthHttpClient(
+
+     suspend fun refreshToken(request: RefreshTokenRequest): TokenResponse =
+         withContext(Dispatchers.IO) {
+-            val form = FormBody.Builder()
+-                .add("grant_type", "refresh_token")
+-                .add("refresh_token", request.refreshToken)
+-                .add("client_id", request.clientId)
+-                .apply {
+-                    if (!request.clientSecret.isNullOrBlank()) add("client_secret", request.clientSecret)
+-                    if (!request.scope.isNullOrBlank()) add("scope", request.scope)
+-                    request.resources.forEach { add("resource", it) }
+-                    request.additionalParameters.forEach { (name, value) -> add(name, value) }
+-                }
+-                .build()
+-            postToken(request.tokenEndpoint, form)
++            val parameters = buildList {
++                add("grant_type" to "refresh_token")
++                add("refresh_token" to request.refreshToken)
++                add("client_id" to request.clientId)
++                if (!request.clientSecret.isNullOrBlank()) add("client_secret" to request.clientSecret)
++                if (!request.scope.isNullOrBlank()) add("scope" to request.scope)
++                request.resources.forEach { add("resource" to it) }
++                request.additionalParameters.forEach { (name, value) -> add(name to value) }
++            }
++            val body = when (request.encoding) {
++                TokenEncoding.FORM -> FormBody.Builder()
++                    .apply { parameters.forEach { (name, value) -> add(name, value) } }
++                    .build()
++
++                // JSON 对象不能有重复键，多个 resource 只保留最后一个
++                TokenEncoding.JSON -> buildJsonObject {
++                    parameters.forEach { (name, value) -> put(name, value) }
++                }.toString().toRequestBody(JSON_MEDIA_TYPE)
++            }
++            postToken(request.tokenEndpoint, body)
+         }
+
+     /** 撤销令牌，服务端没有确认时抛出异常。令牌本来就无效也算成功（RFC 7009 2.2）。 */
+diff --git a/ui/src/main/java/me/rerere/ui/components/ConfirmDialog.kt b/ui/src/main/java/me/rerere/ui/components/ConfirmDialog.kt
+index 5dc1c29..d1010e5 100644
+--- a/ui/src/main/java/me/rerere/ui/components/ConfirmDialog.kt
++++ b/ui/src/main/java/me/rerere/ui/components/ConfirmDialog.kt
+@@ -13,6 +13,7 @@ fun RikkaConfirmDialog(
+     dismissText: String,
+     onConfirm: () -> Unit,
+     onDismiss: () -> Unit,
++    onDismissClick: (() -> Unit)? = null,
+     text: @Composable () -> Unit,
+ ) {
+     if (!show) {
+@@ -29,7 +30,7 @@ fun RikkaConfirmDialog(
+             }
+         },
+         dismissButton = {
+-            TextButton(onClick = onDismiss) {
++            TextButton(onClick = onDismissClick ?: onDismiss) {
+                 Text(dismissText)
+             }
+         }

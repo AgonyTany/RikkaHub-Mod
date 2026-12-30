@@ -26,11 +26,11 @@ index 45df3c8..76fee65 100644
          val model = settings.getChatModelOf(conversation)
              ?: throw IllegalStateException("No chat model selected")
          val provider = model.findProvider(settings.providers) ?: error("Provider not found")
-+        val extensions = PluginHost.plan(CallScope(assistant.id.toString(), conversation.id.toString(), assistant.workspaceId?.toString()))
++        val extensions = PluginHost.plan(CallScope(assistant.id.toString(), conversation.id.toString(), assistant.workspaceId?.takeIf { assistant.extraWorkspaceIds.isEmpty() }?.toString()))
          return ChatTurnContext(
              settings = settings,
              assistant = assistant,
-@@ -116,13 +123,14 @@ class ChatRequestFactory(
+@@ -116,14 +123,15 @@ class ChatRequestFactory(
              conversationSystemPrompt = conversation.customSystemPrompt,
              workspaceCwd = conversation.workspaceCwd,
              memories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList(),
@@ -42,6 +42,7 @@ index 45df3c8..76fee65 100644
                  model = model,
                  conversationId = conversation.id,
                  workspaceCwd = conversation.workspaceCwd,
+                 documents = history.attachedDocuments(),
 -            ),
 +            )),
          )
