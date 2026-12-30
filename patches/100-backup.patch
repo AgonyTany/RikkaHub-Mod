@@ -1,8 +1,23 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt b/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt
-index 957c11e..ddabc73 100644
+index 957c11e..da6b26c 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt
-@@ -60,6 +60,7 @@ class BackupManager(
+@@ -43,7 +43,9 @@ class BackupManager(
+ ) {
+     private val restoreMutex = Mutex()
+
+-    suspend fun createBackup(includeDatabase: Boolean, includeFiles: Boolean): File = withContext(Dispatchers.IO) {
++    suspend fun hasSsh() = database.workspaceDao().getAll().any { it.isSsh() && it.sshConfig!=null }
++
++    suspend fun createBackup(includeDatabase: Boolean, includeFiles: Boolean, portable: CharArray? = null): File = withContext(Dispatchers.IO) {
+         val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
+         val archive = File.createTempFile("backup_${timestamp}_", ".zip", context.cacheDir)
+         val staging = Files.createTempDirectory(context.cacheDir.toPath(), "backup-").toFile()
+@@ -57,9 +59,11 @@ class BackupManager(
+                 if (includeDatabase) {
+                     val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
+                     createDatabaseSnapshot(snapshot)
++                    if (portable != null) me.rerere.mod.SshSnapshot.export(snapshot, zip, portable, me.rerere.rikkahub.utils.SecretCipher::decrypt)
                      addFile(zip, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
                  }
                  if (includeFiles) {
@@ -10,7 +25,16 @@ index 957c11e..ddabc73 100644
                      for (folder in ATTACHMENT_FOLDERS) {
                          val directory = File(context.filesDir, folder)
                          val files = if (folder in NESTED_ATTACHMENT_FOLDERS) {
-@@ -103,6 +104,7 @@ class BackupManager(
+@@ -91,7 +95,7 @@ class BackupManager(
+         }
+     }
+
+-    suspend fun stageRestore(archive: File, includeDatabase: Boolean, includeFiles: Boolean) =
++    suspend fun stageRestore(archive: File, includeDatabase: Boolean, includeFiles: Boolean, portable: CharArray? = null) =
+         withContext(Dispatchers.IO) {
+             restoreMutex.withLock {
+                 val restore = pendingRestore(context)
+@@ -103,6 +107,7 @@ class BackupManager(
                      val seen = mutableSetOf<String>()
                      var restoredEntries = 0
                      ZipFile(archive).use { zip ->
@@ -18,3 +42,227 @@ index 957c11e..ddabc73 100644
                          for (entry in zip.entries()) {
                              currentCoroutineContext().ensureActive()
                              if (entry.isDirectory) continue
+@@ -133,6 +138,10 @@ class BackupManager(
+                     require(restoredEntries > 0) { "No selected data found in the backup" }
+                     require(!stagedWal.exists() || stagedDatabase.exists()) { "Backup WAL has no matching database" }
+                     if (stagedDatabase.exists()) {
++                        val sshRows = if (portable != null) {
++                            require(!stagedWal.exists())
++                            me.rerere.mod.SshSnapshot.unlock(stagedDatabase, archive, portable, me.rerere.rikkahub.utils.SecretCipher::encrypt)
++                        } else emptyMap()
+                         DatabaseBackup.normalize(context, stagedDatabase)
+                         // Reject unsupported schemas before publishing; run supported old migrations on the copy.
+                         val room = AppDatabaseFactory.create(context, stagedDatabase.absolutePath)
+@@ -141,6 +150,7 @@ class BackupManager(
+                         } finally {
+                             room.close()
+                         }
++                        me.rerere.mod.SshSnapshot.install(stagedDatabase, sshRows)
+                         DatabaseBackup.removeSidecars(stagedDatabase)
+                     }
+
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/BackupVM.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/BackupVM.kt
+index 4bc762c..641abe4 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/BackupVM.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/BackupVM.kt
+@@ -227,7 +227,7 @@ class BackupVM(
+         s3Sync.deleteS3BackupFile(settings.value.s3Config, item)
+     }
+
+-    private suspend fun recordBackupTime() {
++    internal suspend fun recordBackupTime() {
+         settingsStore.update { settings ->
+             settings.copy(
+                 backupReminderConfig = settings.backupReminderConfig.copy(
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
+index 951bd5e..55f3bca 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
+@@ -24,6 +24,13 @@ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import me.rerere.ui.toast.ToastType
+ import kotlinx.coroutines.launch
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import kotlinx.coroutines.CompletableDeferred
++import me.rerere.rikkahub.data.sync.BackupManager
++import me.rerere.rikkahub.utils.SecretCipher
++import me.rerere.mod.BackupPassword
++import me.rerere.mod.SshSnapshot
+ import me.rerere.hugeicons.HugeIcons
+ import me.rerere.hugeicons.stroke.FileExport
+ import me.rerere.hugeicons.stroke.FileImport
+@@ -58,6 +65,33 @@ fun ImportExportTab(
+     // 导入类型：local、chatbox、cherry、deepseek
+     var importType by remember { mutableStateOf("local") }
+
++    val manager: BackupManager = org.koin.compose.koinInject()
++    var keyRequest by remember { mutableStateOf<CompletableDeferred<Pair<CharArray,Boolean>?>?>(null) }
++    var creating by remember { mutableStateOf(false) }
++    var saved by remember { mutableStateOf(false) }
++    androidx.compose.runtime.LaunchedEffect(Unit) {
++        saved = java.io.File(context.noBackupFilesDir,"mod-backup-key-v1").exists()
++    }
++    keyRequest?.let { request ->
++        me.rerere.mod.BackupPrompt(creating, { request.complete(null) }) { chars, keep ->
++            if (!request.complete(chars to keep)) chars.fill('\u0000')
++        }
++    }
++    suspend fun key(new: Boolean, retry: Boolean = false): Pair<CharArray, Boolean> {
++        if (!retry) withContext(Dispatchers.IO) { BackupPassword.load(context, SecretCipher::decrypt) }?.let { return it to false }
++        creating = new
++        val request = CompletableDeferred<Pair<CharArray,Boolean>?>()
++        check(keyRequest == null)
++        keyRequest = request
++        return try { request.await() ?: throw kotlinx.coroutines.CancellationException() }
++        finally { keyRequest = null; request.cancel() }
++    }
++    suspend fun rememberKey(pair: Pair<CharArray,Boolean>?) {
++        if (pair != null && pair.second) {
++            saved = withContext(Dispatchers.IO) { runCatching { BackupPassword.remember(context,pair.first,SecretCipher::encrypt) }.isSuccess }
++        }
++    }
++
+     // 创建文件保存的launcher
+     val createDocumentLauncher = rememberLauncherForActivityResult(
+         contract = ActivityResultContracts.CreateDocument("application/zip")
+@@ -66,24 +100,28 @@ fun ImportExportTab(
+             scope.launch {
+                 isExporting = true
+                 runCatching {
+-                    // 导出文件
+-                    val exportFile = vm.exportToFile()
+-
+-                    // 复制到用户选择的位置
+-                    context.contentResolver.openOutputStream(targetUri)?.use { outputStream ->
+-                        FileInputStream(exportFile).use { inputStream ->
+-                            inputStream.copyTo(outputStream)
+-                        }
+-                    }
+-
+-                    // 清理临时文件
+-                    exportFile.delete()
++                    val db = WebDavConfig.BackupItem.DATABASE in selectedBackupItems
++                    val files = WebDavConfig.BackupItem.FILES in selectedBackupItems
++                    val password = if (db && manager.hasSsh()) key(true) else null
++                    try {
++                        val exportFile = if (password == null) vm.exportToFile() else manager.createBackup(db,files,password.first)
++                        try {
++                            withContext(Dispatchers.IO) {
++                                requireNotNull(context.contentResolver.openOutputStream(targetUri)).use { output ->
++                                    FileInputStream(exportFile).use { it.copyTo(output) }
++                                }
++                            }
++                            if (password != null) vm.recordBackupTime()
++                            rememberKey(password)
++                        } finally { exportFile.delete() }
++                    } finally { password?.first?.fill('\u0000') }
+
+                     toaster.show(
+                         context.getString(R.string.backup_page_backup_success),
+                         type = ToastType.Success
+                     )
+                 }.onFailure { e ->
++                    if (e is kotlinx.coroutines.CancellationException) return@onFailure
+                     e.printStackTrace()
+                     toaster.show(
+                         context.getString(R.string.backup_page_restore_failed, e.message ?: ""),
+@@ -109,17 +147,30 @@ fun ImportExportTab(
+                             val tempFile =
+                                 File(context.cacheDir, "temp_restore_${System.currentTimeMillis()}.zip")
+
+-                            context.contentResolver.openInputStream(sourceUri)?.use { inputStream ->
+-                                FileOutputStream(tempFile).use { outputStream ->
+-                                    inputStream.copyTo(outputStream)
++                            try {
++                                val db = WebDavConfig.BackupItem.DATABASE in selectedBackupItems
++                                val files = WebDavConfig.BackupItem.FILES in selectedBackupItems
++                                val portable = withContext(Dispatchers.IO) {
++                                    requireNotNull(context.contentResolver.openInputStream(sourceUri)).use { input ->
++                                        FileOutputStream(tempFile).use { input.copyTo(it) }
++                                    }
++                                    db && java.util.zip.ZipFile(tempFile).use { it.getEntry(SshSnapshot.ENTRY) != null }
+                                 }
+-                            }
+-
+-                            // 从临时文件恢复
+-                            vm.restoreFromLocalFile(tempFile)
+-
+-                            // 清理临时文件
+-                            tempFile.delete()
++                                if (!portable) vm.restoreFromLocalFile(tempFile) else {
++                                    var retry = false
++                                    while (true) {
++                                        val password = key(false,retry)
++                                        try {
++                                            manager.stageRestore(tempFile,db,files,password.first)
++                                            rememberKey(password)
++                                            break
++                                        } catch (bad: javax.crypto.AEADBadTagException) {
++                                            retry = true
++                                            toaster.show(context.getString(me.rerere.mod.R.string.mod_backup_wrong),type=ToastType.Error)
++                                        } finally { password.first.fill('\u0000') }
++                                    }
++                                }
++                            } finally { tempFile.delete() }
+                         }
+
+                         "chatbox" -> {
+@@ -171,6 +222,7 @@ fun ImportExportTab(
+                         onShowRestartDialog()
+                     }
+                 }.onFailure { e ->
++                    if (e is kotlinx.coroutines.CancellationException) return@onFailure
+                     e.printStackTrace()
+                     toaster.show(
+                         context.getString(R.string.backup_page_restore_failed, e.message ?: ""),
+@@ -202,8 +254,12 @@ fun ImportExportTab(
+                     WebDavConfig.BackupItem.FILES -> stringResource(R.string.backup_page_files)
+                 }
+             }
++            if (saved) item(
++                onClick = if (isExporting || isRestoring) null else ({ BackupPassword.forget(context); saved = false }),
++                headlineContent = { Text(stringResource(me.rerere.mod.R.string.mod_backup_forget)) },
++            )
+             item(
+-                onClick = if (!isExporting) {
++                onClick = if (!isExporting && !isRestoring) {
+                     {
+                         val timestamp = LocalDateTime.now()
+                             .format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
+@@ -224,7 +280,7 @@ fun ImportExportTab(
+             )
+
+             item(
+-                onClick = if (!isRestoring) {
++                onClick = if (!isRestoring && !isExporting) {
+                     {
+                         showImportConfirmDialog = true
+                     }
+@@ -249,7 +305,7 @@ fun ImportExportTab(
+             title = { Text(stringResource(R.string.backup_page_import_from_other_app)) },
+         ) {
+             item(
+-                onClick = if (!isRestoring) {
++                onClick = if (!isRestoring && !isExporting) {
+                     {
+                         importType = "deepseek"
+                         openDocumentLauncher.launch(arrayOf("application/zip"))
+@@ -265,7 +321,7 @@ fun ImportExportTab(
+             )
+
+             item(
+-                onClick = if (!isRestoring) {
++                onClick = if (!isRestoring && !isExporting) {
+                     {
+                         importType = "chatbox"
+                         openDocumentLauncher.launch(arrayOf("application/zip"))
+@@ -279,7 +335,7 @@ fun ImportExportTab(
+             )
+
+             item(
+-                onClick = if (!isRestoring) {
++                onClick = if (!isRestoring && !isExporting) {
+                     {
+                         importType = "cherry"
+                         openDocumentLauncher.launch(arrayOf("application/zip"))

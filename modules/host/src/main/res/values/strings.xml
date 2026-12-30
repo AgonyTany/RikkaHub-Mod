@@ -75,4 +75,12 @@
     <string name="mod_manual">Manual</string>
     <string name="mod_mixed">Mixed</string>
     <string name="mod_disabled">Off</string>
+    <string name="mod_backup_password">Backup password</string>
+    <string name="mod_backup_new">Use at least 12 characters to protect SSH credentials. Keep the password for reinstalling.</string>
+    <string name="mod_backup_restore">Enter the password used to create this backup.</string>
+    <string name="mod_backup_repeat">Repeat password</string>
+    <string name="mod_backup_invalid">Use at least 12 matching characters.</string>
+    <string name="mod_backup_keep">Remember on this device</string>
+    <string name="mod_backup_forget">Forget saved backup password</string>
+    <string name="mod_backup_wrong">Wrong password or damaged backup. Existing data was not replaced.</string>
 </resources>

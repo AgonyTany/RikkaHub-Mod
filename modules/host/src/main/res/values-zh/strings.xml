@@ -75,4 +75,12 @@
     <string name="mod_manual">仅手动</string>
     <string name="mod_mixed">混合</string>
     <string name="mod_disabled">禁用</string>
+    <string name="mod_backup_password">备份密码</string>
+    <string name="mod_backup_new">使用至少 12 个字符加密 SSH 凭据。请保管好密码，重装后需要它才能恢复。</string>
+    <string name="mod_backup_restore">请输入导出时设置的备份密码。</string>
+    <string name="mod_backup_repeat">再次输入</string>
+    <string name="mod_backup_invalid">密码至少 12 个字符，且两次输入须一致。</string>
+    <string name="mod_backup_keep">在此设备上记住密码</string>
+    <string name="mod_backup_forget">忘记本机保存的备份密码</string>
+    <string name="mod_backup_wrong">密码错误或备份已损坏，未替换现有数据。</string>
 </resources>
