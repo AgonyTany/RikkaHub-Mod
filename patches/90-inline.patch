@@ -19,7 +19,7 @@ index 0c8bdf4..ee22a67 100644
      }
  }
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
-index a70deab..3f67775 100644
+index a70deab..1f27846 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
 @@ -350,7 +350,7 @@ fun ChatInput(
@@ -47,16 +47,18 @@ index a70deab..3f67775 100644
                      list.copy(items = mergedItems)
                  }
              }
-@@ -621,6 +621,8 @@ private fun TextInputRow(
+@@ -619,8 +619,9 @@ private fun TextInputRow(
+             )
+         }
 
-         TextField(
+-        TextField(
++        me.rerere.mod.InlineField(
              state = state.textContent,
-+            inputTransformation = state.inlineRefs.guard,
-+            outputTransformation = state.inlineRefs.display(MaterialTheme.colorScheme.primary),
++            refs = state.inlineRefs,
              modifier = Modifier
                  .fillMaxWidth()
                  .testTag("chat_input")
-@@ -673,6 +675,7 @@ private fun TextInputRow(
+@@ -673,6 +674,7 @@ private fun TextInputRow(
          if (isFullScreen) {
              FullScreenEditor(
                  textState = state.textContent,
@@ -64,7 +66,7 @@ index a70deab..3f67775 100644
                  placeholder = stringResource(R.string.chat_input_placeholder),
              ) {
                  isFullScreen = false
-@@ -749,7 +752,7 @@ private fun CompletionPopup(
+@@ -749,7 +751,7 @@ private fun CompletionPopup(
          ) {
              items(
                  items = completionList.items,
@@ -73,7 +75,7 @@ index a70deab..3f67775 100644
              ) { item ->
                  Surface(
                      onClick = { onItemClick(item) },
-@@ -761,6 +764,7 @@ private fun CompletionPopup(
+@@ -761,6 +763,7 @@ private fun CompletionPopup(
                          verticalAlignment = Alignment.CenterVertically,
                          horizontalArrangement = Arrangement.spacedBy(10.dp),
                      ) {
@@ -81,7 +83,7 @@ index a70deab..3f67775 100644
                          item.icon?.let { icon ->
                              Icon(
                                  imageVector = icon,
-@@ -776,7 +780,7 @@ private fun CompletionPopup(
+@@ -776,7 +779,7 @@ private fun CompletionPopup(
                              Text(
                                  text = item.label,
                                  style = MaterialTheme.typography.bodyMedium,
@@ -90,7 +92,7 @@ index a70deab..3f67775 100644
                                  overflow = TextOverflow.Ellipsis,
                              )
                              item.detail?.let { detail ->
-@@ -800,6 +804,10 @@ private fun ChatInputState.applyCompletion(
+@@ -800,6 +803,10 @@ private fun ChatInputState.applyCompletion(
      replacementRange: TextRange,
      item: ChatCompletionItem,
  ) {
@@ -101,7 +103,7 @@ index a70deab..3f67775 100644
      val textLength = textContent.text.length
      val start = replacementRange.min.coerceIn(0, textLength)
      val end = replacementRange.max.coerceIn(start, textLength)
-@@ -870,6 +878,7 @@ private fun QuickMessageButton(
+@@ -870,6 +877,7 @@ private fun QuickMessageButton(
  @Composable
  private fun FullScreenEditor(
      textState: TextFieldState,
@@ -109,12 +111,14 @@ index a70deab..3f67775 100644
      placeholder: String,
      onDone: () -> Unit
  ) {
-@@ -911,6 +920,8 @@ private fun FullScreenEditor(
+@@ -909,8 +917,9 @@ private fun FullScreenEditor(
+                             Text(stringResource(R.string.chat_page_save))
+                         }
                      }
-                     TextField(
+-                    TextField(
++                    me.rerere.mod.InlineField(
                          state = textState,
-+                        inputTransformation = refs?.guard,
-+                        outputTransformation = refs?.display(MaterialTheme.colorScheme.primary),
++                        refs = refs,
                          modifier = Modifier
                              .padding(bottom = 2.dp)
                              .fillMaxSize(),
