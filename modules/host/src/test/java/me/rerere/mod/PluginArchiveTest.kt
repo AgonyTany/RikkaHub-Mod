@@ -1,0 +1,50 @@
+package me.rerere.mod
+
+import org.junit.Test
+import org.junit.Assert.*
+import java.io.*
+import java.nio.file.Files
+import java.util.zip.*
+import kotlinx.serialization.json.*
+
+class PluginArchiveTest {
+    private fun ZipOutputStream.entry(name:String,data:ByteArray) { putNextEntry(ZipEntry(name));write(data);closeEntry() }
+    @Test fun includesToggleAndPreviousButNotGrants() {
+        val dir=Files.createTempDirectory("archive").toFile()
+        try {
+            val files=File(dir,"files");val packages=File(files,"plugins/packages");packages.mkdirs()
+            File(files,"plugin-permissions-v1.json").writeText("DO NOT RESTORE")
+            fun bundle(v:Int):String {
+                val raw=ByteArrayOutputStream()
+                ZipOutputStream(raw).use { zip ->
+                    zip.entry("plugin.json","""{"id":"fixture","name":"Fixture","api":1,"version":"1.0.$v","category":"TOOL","permissions":["script.run"],"contributions":[{"key":"run","kind":"CHAT_TOOL","invocation":"LOAD"}]}""".toByteArray())
+                    zip.entry("scripts/run.js","x=>x".toByteArray())
+                }
+                val bytes=raw.toByteArray();val digest=bytes.digest();File(packages,"$digest.zip").writeBytes(bytes);return digest
+            }
+            val a=bundle(1);val b=bundle(2)
+            File(files,"plugins/index.json").writeText("""{"schema":1,"paused":false,"items":[{"id":"fixture","enabled":true,"hash":"$b","previous":"$a"}]}""")
+            val archive=File(dir,"backup.zip")
+            ZipOutputStream(archive.outputStream()).use { PluginArchive.export(files,it) }
+            val target=File(dir,"staging")
+            ZipFile(archive).use { zip ->assertEquals(3,zip.size());assertEquals(3,PluginArchive.stage(zip,target)) }
+            val result=Json.parseToJsonElement(File(target,"plugins/index.json").readText()).jsonObject
+            assertTrue(result.getValue("paused").jsonPrimitive.boolean)
+            assertTrue(result.getValue("items").jsonArray.single().jsonObject.getValue("enabled").jsonPrimitive.boolean)
+            for (d in listOf(a,b)) assertEquals(d,File(target,"plugins/packages/$d.zip").readBytes().digest())
+            File(packages,"$b.zip").writeText("bad")
+            assertTrue(runCatching { ZipOutputStream(ByteArrayOutputStream()).use { PluginArchive.export(files,it) } }.isFailure)
+        } finally {dir.deleteRecursively()}
+    }
+    @Test fun legacyAndUnknownPath() {
+        val dir=Files.createTempDirectory("archive").toFile()
+        try {
+            val f=File(dir,"backup.zip")
+            ZipOutputStream(f.outputStream()).use {it.entry("settings.json",byteArrayOf())}
+            ZipFile(f).use { assertEquals(0,PluginArchive.stage(it,dir)) }
+            ZipOutputStream(f.outputStream()).use {it.entry("plugins/../escape",byteArrayOf())}
+            ZipFile(f).use { zip->assertTrue(runCatching { PluginArchive.stage(zip,dir) }.isFailure) }
+            assertFalse(File(dir,"escape").exists())
+        } finally {dir.deleteRecursively()}
+    }
+}

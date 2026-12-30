@@ -40,6 +40,7 @@ def verify(target, version):
     check(app/"data/model/ConversationConfig.kt", "enabledPlugins = config.enabledPlugins", "skillMode = config.skillMode")
     updater = check(app/"utils/UpdateChecker.kt", "private val muted", "combine(checkUpdate(), muted)")
     require(updater.index("private val muted") < updater.index("combine(checkUpdate(), muted)"), "update state initialization order")
+    check(app/"data/sync/BackupManager.kt", "PluginArchive.export(", "PluginArchive.stage(", "withoutChatGPTCredentials()")
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':

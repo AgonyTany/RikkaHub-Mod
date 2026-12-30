@@ -1,0 +1,80 @@
+package me.rerere.mod
+
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.*
+import kotlinx.serialization.json.*
+
+/** Only declared, digest-verified, non-executable-at-import plugin bundles. Never restore grants from an ordinary ZIP. */
+object PluginArchive {
+    private const val INDEX="plugins/index.json"
+    private const val LIMIT=512*1024
+    private fun index(bytes:ByteArray):Pair<JsonObject,Map<String,String>> {
+        val root=Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence=true)).jsonObject
+        require(root.getValue("schema").jsonPrimitive.int==1)
+        root.getValue("paused").jsonPrimitive.boolean
+        val items=root.getValue("items").jsonArray
+        require(items.size<=128)
+        val files=linkedMapOf<String,String>();val ids=mutableSetOf<String>()
+        for (entry in items) {
+            val row=entry.jsonObject
+            val id=row.getValue("id").jsonPrimitive.content
+            require(ids.add(id))
+            row["origin"]?.jsonPrimitive?.contentOrNull?.let { GitHubSource.normalize(it) }
+            for (key in listOf("hash","previous")) {
+                if(key=="previous" && key !in row) continue
+                val hash=row.getValue(key).jsonPrimitive.content
+                require(hash.matches(Regex("[0-9a-f]{64}")))
+                require(files.put("plugins/packages/$hash.zip",id)==null)
+            }
+        }
+        return root to files
+    }
+    private fun validate(name:String,owner:String,bytes:ByteArray) {
+        require(name=="plugins/packages/${bytes.digest()}.zip") { "Corrupted plugin archive" }
+        require(PluginPackage.read(bytes).spec.id==owner) { "Plugin identity mismatch" }
+    }
+    fun export(files:File,out:ZipOutputStream) {
+        val file=File(files,INDEX)
+        if (!file.exists()) return
+        fun read(name:String,max:Int):ByteArray {
+            val source=File(files,name)
+            require(source.canonicalPath==File(files.canonicalFile,name).absolutePath && source.isFile)
+            return source.inputStream().use { it.bounded(max) }
+        }
+        fun put(name:String,data:ByteArray) {
+            out.putNextEntry(ZipEntry(name));out.write(data);out.closeEntry()
+        }
+        val data=read(INDEX,LIMIT)
+        val (_,expected)=index(data)
+        put(INDEX,data)
+        for ((name,id) in expected) {
+            val bytes=read(name,PluginPackage.MAX);validate(name,id,bytes);put(name,bytes)
+        }
+    }
+    fun stage(zip:ZipFile,stagingFiles:File):Int {
+        val entries=mutableMapOf<String,ZipEntry>()
+        for (entry in zip.entries()) {
+            if(!entry.name.startsWith("plugins/") || entry.isDirectory) continue
+            require(entries.size<257 && entries.put(entry.name,entry)==null)
+        }
+        if(entries.isEmpty()) return 0
+        val (root,expected)=index(zip.getInputStream(entries.getValue(INDEX)).use { it.bounded(LIMIT) })
+        require(entries.keys==expected.keys+INDEX)
+        require(!File(stagingFiles,"plugins").exists())
+        fun stageFile(name:String,data:ByteArray) {
+            val file=File(stagingFiles,name)
+            check(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs())
+            require(!Files.isSymbolicLink(file.toPath()) && file.createNewFile())
+            file.outputStream().use { it.write(data);it.fd.sync() }
+        }
+        for ((name,id) in expected) {
+            val bytes=zip.getInputStream(entries.getValue(name)).use {it.bounded(PluginPackage.MAX)}
+            validate(name,id,bytes);stageFile(name,bytes)
+        }
+        // Keep the previous per-plugin toggle choices but suspend automatic activation until review.
+        val safe=JsonObject(root+ ("paused" to JsonPrimitive(true)))
+        stageFile(INDEX,safe.toString().toByteArray())
+        return entries.size
+    }
+}

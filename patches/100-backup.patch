@@ -1,0 +1,20 @@
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt b/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt
+index 957c11e..ddabc73 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt
+@@ -60,6 +60,7 @@ class BackupManager(
+                     addFile(zip, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
+                 }
+                 if (includeFiles) {
++                    me.rerere.mod.PluginArchive.export(context.filesDir, zip)
+                     for (folder in ATTACHMENT_FOLDERS) {
+                         val directory = File(context.filesDir, folder)
+                         val files = if (folder in NESTED_ATTACHMENT_FOLDERS) {
+@@ -103,6 +104,7 @@ class BackupManager(
+                     val seen = mutableSetOf<String>()
+                     var restoredEntries = 0
+                     ZipFile(archive).use { zip ->
++                        if (includeFiles) restoredEntries += me.rerere.mod.PluginArchive.stage(zip, File(payload, "files"))
+                         for (entry in zip.entries()) {
+                             currentCoroutineContext().ensureActive()
+                             if (entry.isDirectory) continue
