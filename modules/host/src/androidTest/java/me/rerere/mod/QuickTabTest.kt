@@ -21,9 +21,9 @@ class QuickTabTest {
             Button(onClick={tapped=true},modifier=Modifier.width(96.dp).testTag("chip").reorderExtension(0,5,{_,to->target=to},{reset=true})) {Text("Test")}
         } }
         val chip=ui.onNodeWithTag("chip")
-        chip.performTouchInput { click() };ui.waitForIdle();assertTrue(tapped);assertEquals(-1,target)
+        chip.performTouchInput { click() };ui.waitForIdle();assertTrue(tapped);assertEquals(-1,target);tapped=false
         chip.performTouchInput { down(center);advanceEventTime(850);moveBy(Offset(width.toFloat(),0f));up() }
-        ui.waitForIdle();assertEquals(1,target);assertFalse(reset)
-        chip.performTouchInput { longClick() };ui.waitForIdle();assertTrue(reset)
+        ui.waitForIdle();assertEquals(1,target);assertFalse(reset);assertFalse(tapped)
+        chip.performTouchInput { longClick() };ui.waitForIdle();assertTrue(reset);assertFalse(tapped);assertEquals(1,target)
     }
 }

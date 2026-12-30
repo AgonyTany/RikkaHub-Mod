@@ -1,6 +1,10 @@
 package me.rerere.mod
 
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -44,20 +48,41 @@ fun Modifier.reorderExtension(index:Int,count:Int,onMove:(Int,Int)->Unit,onReset
     val direction=if(LocalLayoutDirection.current==LayoutDirection.Rtl) -1 else 1
     var distance by remember { mutableFloatStateOf(0f) }
     var active by remember { mutableStateOf(false) }
-    return zIndex(if(active) 1f else 0f).graphicsLayer {
-        translationX=distance
-        scaleX=if(active) 1.05f else 1f;scaleY=scaleX
-    }.pointerInput(index,count,direction) {
-        detectDragGesturesAfterLongPress(
-            onDragStart={ active=true;distance=0f },
-            onDragCancel={ active=false;distance=0f },
-            onDragEnd={
-                val steps=kotlin.math.round(distance*direction/size.width.coerceAtLeast(1)).toInt()
-                val target=(index+steps).coerceIn(0,count-1)
-                if(target!=index) latest(index,target) else if(kotlin.math.abs(distance)<viewConfiguration.touchSlop) reset()
-                active=false;distance=0f
-            },
-            onDrag={ change,delta -> change.consume();distance+=delta.x }
-        )
+    return zIndex(if(active) 1f else 0f).pointerInput(index,count,direction) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            // A real long press owns the UP before the inner clickable handles it.
+            // Keep pointer coordinates outside the moving graphics layer.
+            active = true
+            distance = 0f
+            var moved = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.singleOrNull() ?: break
+                    if (change.id != press.id || change.isConsumed) break
+                    val offset = change.position - down.position
+                    if (offset.getDistance() >= viewConfiguration.touchSlop) moved = true
+                    distance = offset.x
+                    val up = change.changedToUpIgnoreConsumed()
+                    change.consume()
+                    if (up) {
+                        val steps = kotlin.math.round(distance * direction / size.width.coerceAtLeast(1)).toInt()
+                        val target = (index + steps).coerceIn(0,count-1)
+                        if (!moved) reset() else if (target != index) latest(index,target)
+                        break
+                    }
+                    if (!change.pressed) break
+                }
+            } finally {
+                active = false
+                distance = 0f
+            }
+        }
+    }.graphicsLayer {
+        translationX = distance
+        scaleX = if (active) 1.05f else 1f
+        scaleY = scaleX
     }
 }
