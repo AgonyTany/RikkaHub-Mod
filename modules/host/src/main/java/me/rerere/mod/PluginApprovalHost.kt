@@ -7,6 +7,9 @@ import android.os.Looper
 import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.CompletableDeferred
@@ -17,7 +20,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.mod.runtime.*
 import java.util.concurrent.atomic.AtomicInteger
 
-internal class Question(val actor:Identity,val access:Access) {
+internal class Question(val actor:Identity,val access:Access,val operation:String?) {
     val answer=CompletableDeferred<Boolean>()
 }
 internal object PluginApprovals: Approval {
@@ -26,11 +29,12 @@ internal object PluginApprovals: Approval {
     private val queue=Mutex()
     // Always publish and clear dialog state on Android's UI looper, even for worker calls.
     private val ui by lazy { Handler(Looper.getMainLooper()).asCoroutineDispatcher("approval-ui").immediate }
-    override suspend fun ask(subject:Identity,access:Access):Boolean = withTimeoutOrNull(60000L) {
+    override suspend fun ask(subject:Identity,access:Access):Boolean = confirm(subject,access,null)
+    suspend fun confirm(subject:Identity,access:Access,operation:String?):Boolean = withTimeoutOrNull(60000L) {
         queue.withLock {
             withContext(ui) {
                 if (attached.get()==0) return@withContext false
-                val question=Question(subject,access)
+                val question=Question(subject,access,operation)
                 open.value=question
                 try { question.answer.await() } finally { open.compareAndSet(question,null) }
             }
@@ -57,9 +61,10 @@ fun PluginApprovalHost() {
             onConfirm = { q.answer.complete(true) },
             onDismiss = { q.answer.complete(false) },
         ) {
-            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text(q.actor.id, style=MaterialTheme.typography.titleMedium)
                 Text(permissionName(q.access))
+                q.operation?.let { Text(it,style=MaterialTheme.typography.bodyMedium) }
                 Text("SHA-256 · ${q.actor.digest.take(12)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

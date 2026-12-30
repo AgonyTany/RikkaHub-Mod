@@ -31,9 +31,9 @@ object ChatExtensions {
         return messages.toMutableList().apply { this[index] = item.copy(parts=parts) }
     }
 
-    fun appendTools(plan: ExtensionPlan?, native: List<Tool>, completed: Set<String> = emptySet()): List<Tool> {
+    fun appendTools(plan: ExtensionPlan?, native: List<Tool>, completed: Set<String> = emptySet(), route:WorkspaceRoute? = null): List<Tool> {
         if (plan == null) return native
-        val bridge = PluginHost.bridge(plan.scope, nativePorts(native))
+        val bridge = PluginHost.bridge(plan.scope, nativePorts(native,route))
         val extra = plan.tools(native.mapTo(mutableSetOf()) { it.name }).filterNot { it.entry.id in completed }.map { item ->
             Tool(
                 name=item.wireName,
@@ -61,14 +61,16 @@ object ChatExtensions {
         return if (extra.isEmpty()) native else native + extra
     }
 
-    // Do not expose generic shell, device, account or background tools via this adapter.
-    internal fun nativePorts(native: List<Tool>): Map<Port,NativeAdapter> {
+    // Desk and server workspaces share the native tool pipeline. No automatic fallback.
+    internal fun nativePorts(native: List<Tool>, route:WorkspaceRoute? = null): Map<Port,NativeAdapter> {
         val grouped = native.groupBy { tool ->
             when {
                 tool.name == "search_web" -> Port.SEARCH
                 tool.name == "use_skill" -> Port.SKILL
                 tool.name.startsWith("mcp__") -> Port.MCP
-                tool.name == "workspace_read_file" -> Port.FILE_READ
+                route!=null && tool.name == "workspace_read_file" -> Port.FILE_READ
+                route!=null && tool.name in setOf("workspace_write_file","workspace_edit_file") -> Port.FILE_WRITE
+                route!=null && tool.name == "workspace_shell" -> Port.TERMINAL
                 tool.name in setOf("recent_chats","conversation_search") -> Port.HISTORY
                 tool.name in setOf("memory_list","memory_read") -> Port.MEMORY
                 else -> null
@@ -78,9 +80,15 @@ object ChatExtensions {
             NativeAdapter { call ->
                 val payload = Json.parseToJsonElement(call.body).jsonObject
                 val name = payload.getValue("name").jsonPrimitive.content
-                val params = payload.getValue("args").jsonObject
+                val args = payload.getValue("args").jsonObject
+                val workspace = port in setOf(Port.FILE_READ,Port.FILE_WRITE,Port.TERMINAL)
+                val params = if(workspace) checkNotNull(route).bind(call.scope,port,args) else args
                 val tool = grouped.getValue(port).single { it.name == name }
-                check(!tool.needsApproval(params)) { "Use the original approval flow" }
+                if(workspace && (port!=Port.FILE_READ || tool.needsApproval(params))) {
+                    val details="${route!!.label} · $name\n$params"
+                    check(PluginApprovals.confirm(call.caller,port.access,details)) { "Workspace request cancelled" }
+                    check(call.valid()) { "Permission or plugin changed" }
+                } else check(!tool.needsApproval(params)) { "Use the original approval flow" }
                 val parts = tool.execute(params)
                 require(parts.all { it is UIMessagePart.Text })
                 JsonPrimitive(parts.joinToString("\n") { (it as UIMessagePart.Text).text }).toString()

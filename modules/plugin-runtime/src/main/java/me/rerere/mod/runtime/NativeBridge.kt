@@ -19,7 +19,7 @@ enum class Port(val access: Access) {
 }
 
 data class CallScope(val assistant: String, val conversation: String, val workspace: String?)
-data class NativeCall(val caller: Identity, val scope: CallScope, val body: String)
+data class NativeCall(val caller: Identity, val scope: CallScope, val body: String, val valid:()->Boolean = {false})
 fun interface NativeAdapter { suspend fun call(request: NativeCall): String }
 
 /** One bridge per host operation. Expose only explicitly bound ports to this run. */
@@ -47,10 +47,13 @@ class NativeBridge(
             val required = mutableSetOf(Access.RUN,port.access)
             if (port == Port.MCP || port == Port.SEARCH) required.add(Access.NETWORK)
             if (port == Port.SEARCH) required.add(Access.TOOLS)
-            if (port in setOf(Port.FILE_READ,Port.HISTORY,Port.MEMORY)) required.add(Access.TOOLS)
+            if (port in setOf(Port.FILE_READ,Port.FILE_WRITE,Port.TERMINAL,Port.HISTORY,Port.MEMORY)) required.add(Access.TOOLS)
             if (!runtime.allowed(entry,required,approval)) return failure(Fault.DENIED)
             if (runtime.identity(entry) != caller || runtime.permissions.revision() != rev) return failure(Fault.INACTIVE)
-            val value = withTimeoutOrNull(15000L) { adapter.call(NativeCall(caller,scope,body)) }
+            val limit=if(port in setOf(Port.TERMINAL,Port.FILE_WRITE,Port.FILE_READ)) 75000L else 15000L
+            val value = withTimeoutOrNull(limit) { adapter.call(NativeCall(caller,scope,body) {
+                runtime.identity(entry)==caller && runtime.permissions.revision()==rev
+            }) }
                 ?: return failure(Fault.TIMEOUT)
             if (runtime.identity(entry) != caller || runtime.permissions.revision() != rev) return failure(Fault.INACTIVE)
             if (value.length > MAX_OUTPUT) failure(Fault.TOO_LARGE) else Outcome.Success(value)

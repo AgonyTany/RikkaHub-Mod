@@ -1,12 +1,13 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
-index 114fbfa..08b023d 100644
+index 114fbfa..38bb61b 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
-@@ -2,6 +2,15 @@ package me.rerere.rikkahub.data.ai
+@@ -2,6 +2,16 @@ package me.rerere.rikkahub.data.ai
 
  import android.content.Context
  import android.util.Log
 +import me.rerere.mod.ChatExtensions
++import me.rerere.rikkahub.data.ai.tools.readyWorkspacesOf
 +import me.rerere.mod.TurnDispatch
 +import me.rerere.mod.TurnTags
 +import me.rerere.mod.TurnPayload
@@ -18,7 +19,7 @@ index 114fbfa..08b023d 100644
  import kotlinx.coroutines.CoroutineScope
  import kotlinx.coroutines.Dispatchers
  import kotlinx.coroutines.async
-@@ -81,6 +90,8 @@ class ChatTurnContext(
+@@ -81,6 +91,8 @@ class ChatTurnContext(
      val workspaceCwd: String?,
      val memories: List<MemoryFile>,
      val tools: List<Tool>,
@@ -27,7 +28,16 @@ index 114fbfa..08b023d 100644
  )
 
  /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
-@@ -120,12 +131,23 @@ class ChatRequestFactory(
+@@ -91,7 +103,7 @@ class ChatRequestFactory(
+     private val chatToolFactory: ChatToolFactory,
+     private val memoryRepository: MemoryRepository,
+     templateTransformer: TemplateTransformer,
+-    workspaceRepository: WorkspaceRepository,
++    private val workspaceRepository: WorkspaceRepository,
+     documentReader: DocumentReader,
+ ) {
+     private val inputTransformers: List<InputMessageTransformer> = listOf(
+@@ -120,12 +132,29 @@ class ChatRequestFactory(
          settings: Settings,
          conversation: Conversation,
          history: List<UIMessage>,
@@ -44,14 +54,20 @@ index 114fbfa..08b023d 100644
 +            assistant.enabledSkills, assistant.enabledPlugins)
 +        if (activeTurn) PluginHost.ready(context)
 +        val extensions = if (activeTurn && assistant.pluginMode != "OFF") PluginHost.plan(
-+            CallScope(assistant.id.toString(), conversation.id.toString(), assistant.workspaceId?.takeIf { assistant.extraWorkspaceIds.isEmpty() }?.toString()),
++            CallScope(assistant.id.toString(), conversation.id.toString(), assistant.workspaceId?.toString()),
 +            enabledOwners = dispatch.plugins,
 +        ) else null
++        val route = if (extensions != null && dispatch.plugins.isNotEmpty() && assistant.workspaceId != null) {
++            val ready = workspaceRepository.readyWorkspacesOf(assistant, conversation.workspaceCwd)
++            ready.singleOrNull { it.id == assistant.workspaceId.toString() }?.takeIf { primary ->
++                ready.count { it.label == primary.label } == 1
++            }?.let { me.rerere.mod.WorkspaceRoute(it.id, it.label, it.layout.workspaceDir, it.entity.isRemote()) }
++        } else null
 +        val payload = if (activeTurn) dispatch.prepare(extensions, freshInput, chatToolFactory::loadSelectedSkill) else null
          return ChatTurnContext(
              settings = settings,
              assistant = assistant,
-@@ -135,14 +157,17 @@ class ChatRequestFactory(
+@@ -135,14 +164,17 @@ class ChatRequestFactory(
              conversationSystemPrompt = conversation.customSystemPrompt,
              workspaceCwd = conversation.workspaceCwd,
              memories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList(),
@@ -68,11 +84,11 @@ index 114fbfa..08b023d 100644
                  workspaceCwd = conversation.workspaceCwd,
                  documents = history.attachedDocuments(),
 -            ),
-+            ), payload?.completed.orEmpty()),
++            ), payload?.completed.orEmpty(), route),
          )
      }
 
-@@ -175,7 +200,8 @@ class ChatRequestFactory(
+@@ -175,7 +207,8 @@ class ChatRequestFactory(
          val hooks = object : AgentHooks {
              override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                  Log.i(TAG, "prepareStep: ${turn.model.id}")
@@ -82,7 +98,7 @@ index 114fbfa..08b023d 100644
              }
 
              override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
-@@ -185,7 +211,8 @@ class ChatRequestFactory(
+@@ -185,7 +218,8 @@ class ChatRequestFactory(
 
              override suspend fun finishStep(message: UIMessage, newPartsFrom: Int) =
                  message.transformNewParts(newPartsFrom) {
