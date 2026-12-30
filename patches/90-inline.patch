@@ -1,0 +1,268 @@
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/model/ChatDraft.kt b/app/src/main/java/me/rerere/rikkahub/data/model/ChatDraft.kt
+index 0c8bdf4..ee22a67 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/model/ChatDraft.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/model/ChatDraft.kt
+@@ -17,6 +17,7 @@ data class ChatDraft(
+     val editingParts: List<UIMessagePart>? = null,
+     val editingReasoning: String? = null,
+     val quote: String? = null,
++    val extensionRefs: kotlinx.serialization.json.JsonArray? = null,
+ ) {
+     fun isEmpty(): Boolean = text.isBlank() && parts.isEmpty() && editingMessageId == null && quote == null
+
+@@ -26,6 +27,6 @@ data class ChatDraft(
+     /** 被编辑的消息已经不在了：保留输入的文字和新加的附件，退出编辑 */
+     fun withoutEditing(): ChatDraft {
+         val original = editingParts.orEmpty()
+-        return ChatDraft(text = text, parts = parts.filter { it !in original }, quote = quote)
++        return ChatDraft(text = text, parts = parts.filter { it !in original }, quote = quote, extensionRefs = extensionRefs)
+     }
+ }
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
+index a70deab..e5147ad 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
+@@ -597,13 +597,13 @@ private fun TextInputRow(
+                     val mergedItems = lists
+                         .filter { it.replacementRange == list.replacementRange }
+                         .flatMap { it.items }
+-                        .distinctBy { it.label to it.insertText }
++                        .distinctBy { it.label to (it.mention?.key ?: it.insertText) }
+                         .sortedWith(
+                             compareByDescending<ChatCompletionItem> { it.sortScore }
+                                 .thenBy { it.label.length }
+                                 .thenBy { it.label.lowercase() }
+                         )
+-                        .take(8)
++                        .take(if (list.providerId == "extension-refs") 256 else 8)
+                     list.copy(items = mergedItems)
+                 }
+             }
+@@ -621,6 +621,8 @@ private fun TextInputRow(
+
+         TextField(
+             state = state.textContent,
++            inputTransformation = state.inlineRefs.guard,
++            outputTransformation = state.inlineRefs.display(MaterialTheme.colorScheme.primary),
+             modifier = Modifier
+                 .fillMaxWidth()
+                 .testTag("chat_input")
+@@ -673,6 +675,7 @@ private fun TextInputRow(
+         if (isFullScreen) {
+             FullScreenEditor(
+                 textState = state.textContent,
++                refs = state.inlineRefs,
+                 placeholder = stringResource(R.string.chat_input_placeholder),
+             ) {
+                 isFullScreen = false
+@@ -749,7 +752,7 @@ private fun CompletionPopup(
+         ) {
+             items(
+                 items = completionList.items,
+-                key = { item -> "${item.label}:${item.insertText}" },
++                key = { item -> "${item.label}:${item.mention?.key ?: item.insertText}" },
+             ) { item ->
+                 Surface(
+                     onClick = { onItemClick(item) },
+@@ -761,6 +764,7 @@ private fun CompletionPopup(
+                         verticalAlignment = Alignment.CenterVertically,
+                         horizontalArrangement = Arrangement.spacedBy(10.dp),
+                     ) {
++                        item.mention?.let { me.rerere.mod.MentionIcon(it, Modifier.size(18.dp)) }
+                         item.icon?.let { icon ->
+                             Icon(
+                                 imageVector = icon,
+@@ -776,7 +780,7 @@ private fun CompletionPopup(
+                             Text(
+                                 text = item.label,
+                                 style = MaterialTheme.typography.bodyMedium,
+-                                maxLines = 2,
++                                maxLines = if (item.mention == null) 2 else 1,
+                                 overflow = TextOverflow.Ellipsis,
+                             )
+                             item.detail?.let { detail ->
+@@ -800,6 +804,10 @@ private fun ChatInputState.applyCompletion(
+     replacementRange: TextRange,
+     item: ChatCompletionItem,
+ ) {
++    item.mention?.let {
++        inlineRefs.insert(textContent, replacementRange, it)
++        return
++    }
+     val textLength = textContent.text.length
+     val start = replacementRange.min.coerceIn(0, textLength)
+     val end = replacementRange.max.coerceIn(start, textLength)
+@@ -870,6 +878,7 @@ private fun QuickMessageButton(
+ @Composable
+ private fun FullScreenEditor(
+     textState: TextFieldState,
++    refs: me.rerere.mod.InlineRefs? = null,
+     placeholder: String,
+     onDone: () -> Unit
+ ) {
+@@ -911,6 +920,8 @@ private fun FullScreenEditor(
+                     }
+                     TextField(
+                         state = textState,
++                        inputTransformation = refs?.guard,
++                        outputTransformation = refs?.display(MaterialTheme.colorScheme.primary),
+                         modifier = Modifier
+                             .padding(bottom = 2.dp)
+                             .fillMaxSize(),
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/completion/ChatCompletionProvider.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/completion/ChatCompletionProvider.kt
+index 2c7a73b..41510f5 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/completion/ChatCompletionProvider.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/completion/ChatCompletionProvider.kt
+@@ -23,6 +23,7 @@ data class ChatCompletionItem(
+     val detail: String? = null,
+     val icon: ImageVector? = null,
+     val sortScore: Int = 0,
++    val mention: me.rerere.mod.Mention? = null,
+ )
+
+ interface ChatCompletionProvider {
+@@ -30,3 +31,25 @@ interface ChatCompletionProvider {
+
+     suspend fun complete(context: ChatCompletionContext): ChatCompletionList?
+ }
++
++internal class ExtensionCompletionProvider(
++    private val app: android.content.Context,
++    private val skills: me.rerere.rikkahub.data.skills.SkillManager,
++) : ChatCompletionProvider {
++    override val id = "extension-refs"
++    override suspend fun complete(context: ChatCompletionContext): ChatCompletionList? {
++        if (context.hasSelection) return null
++        val query = me.rerere.mod.extensionQuery(context.text, context.cursor) ?: return null
++        val refs = if (query.type == "plugin") me.rerere.mod.pluginCandidates(app) else {
++            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++                skills.listSkills().mapNotNull { skill ->
++                    runCatching { me.rerere.mod.Mention("skill", skill.name, skill.name) }.getOrNull()
++                }
++            }
++        }
++        val matches = refs.filter { it.name.contains(query.term, ignoreCase = true) }
++        return ChatCompletionList(id, TextRange(query.start,context.cursor), matches.mapIndexed { index, ref ->
++            ChatCompletionItem(label = ref.name, insertText = ref.name, mention = ref, sortScore = matches.size-index)
++        })
++    }
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/hooks/ChatInputState.kt b/app/src/main/java/me/rerere/rikkahub/ui/hooks/ChatInputState.kt
+index 2f99b3a..505360c 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/hooks/ChatInputState.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/hooks/ChatInputState.kt
+@@ -13,6 +13,7 @@ import kotlin.uuid.Uuid
+
+ class ChatInputState {
+     val textContent = TextFieldState()
++    val inlineRefs = me.rerere.mod.InlineRefs()
+     var messageContent by mutableStateOf(listOf<UIMessagePart>())
+     var editingMessage by mutableStateOf<Uuid?>(null)
+
+@@ -30,6 +31,7 @@ class ChatInputState {
+     private var editingAttachmentUrls: Set<String> = emptySet()
+
+     fun clearInput() {
++        inlineRefs.clear()
+         textContent.setTextAndPlaceCursorAtEnd("")
+         messageContent = emptyList()
+         quote = null
+@@ -59,17 +61,21 @@ class ChatInputState {
+         editingAttachmentUrls = emptySet()
+     }
+
+-    fun toDraft(): ChatDraft = ChatDraft(
+-        text = textContent.text.toString(),
++    fun toDraft(): ChatDraft {
++        val (plain, refs) = inlineRefs.export(textContent.text.toString())
++        return ChatDraft(
++        text = plain,
++        extensionRefs = refs.takeIf { it.isNotEmpty() },
+         parts = messageContent,
+         editingMessageId = editingMessage,
+         editingParts = editingParts.takeIf { editingMessage != null },
+         editingReasoning = editingReasoning?.text?.toString(),
+         quote = quote,
+-    )
++        )
++    }
+
+     fun restoreDraft(draft: ChatDraft) {
+-        textContent.setTextAndPlaceCursorAtEnd(draft.text)
++        textContent.setTextAndPlaceCursorAtEnd(inlineRefs.restore(draft.text,draft.extensionRefs))
+         messageContent = draft.parts
+         quote = draft.quote
+         editingMessage = draft.editingMessageId
+@@ -79,6 +85,7 @@ class ChatInputState {
+     }
+
+     fun setMessageText(text: String) {
++        inlineRefs.clear()
+         textContent.setTextAndPlaceCursorAtEnd(text)
+     }
+
+@@ -96,10 +103,11 @@ class ChatInputState {
+     fun setContents(contents: List<UIMessagePart>) {
+         val lastTextIndex = contents.indexOfLast { it is UIMessagePart.Text }
+         val text = if (lastTextIndex >= 0) {
+-            (contents[lastTextIndex] as UIMessagePart.Text).text
++            inlineRefs.restore(contents[lastTextIndex] as UIMessagePart.Text)
+         } else {
+             ""
+         }
++        if (lastTextIndex < 0) inlineRefs.clear()
+         textContent.setTextAndPlaceCursorAtEnd(text)
+         quote = null
+         val reasoning = contents.editableReasoningOrNull()
+@@ -125,7 +133,7 @@ class ChatInputState {
+                     when {
+                         index == editedTextIndex -> {
+                             if (text.isNotBlank()) {
+-                                merged.add(UIMessagePart.Text(text))
++                                merged.add(inlineRefs.message(text,(part as UIMessagePart.Text).metadata))
+                             }
+                         }
+
+@@ -151,15 +159,15 @@ class ChatInputState {
+                     }
+                 }
+                 if (editedTextIndex < 0 && text.isNotBlank()) {
+-                    merged.add(0, UIMessagePart.Text(text))
++                    merged.add(0, inlineRefs.message(text))
+                 }
+                 // Newly added attachments are appended in insertion order.
+                 merged.addAll(remainingAttachments)
+                 return merged
+             }
+-            return if (text.isBlank()) messageContent else listOf(UIMessagePart.Text(text)) + messageContent
++            return if (text.isBlank()) messageContent else listOf(inlineRefs.message(text)) + messageContent
+         }
+-        return if (text.isBlank()) messageContent else listOf(UIMessagePart.Text(text)) + messageContent
++        return if (text.isBlank()) messageContent else listOf(inlineRefs.message(text)) + messageContent
+     }
+
+     fun isEmpty(): Boolean {
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
+index de6f7de..d8d8100 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
+@@ -332,7 +332,9 @@ private fun ChatPageContent(
+     val allowAudioVideoAttachments =
+         currentChatModel?.findProvider(setting.providers) is ProviderSetting.Google
+
+-    val completionProviders = remember(assistant.workspaceId, conversation.workspaceCwd, workspaceRepository) {
++    val extensionSkillManager: me.rerere.rikkahub.data.skills.SkillManager = koinInject()
++    val hostContext = LocalContext.current.applicationContext
++    val completionProviders = remember(assistant.workspaceId, conversation.workspaceCwd, workspaceRepository, extensionSkillManager, hostContext) {
+         assistant.workspaceId?.let { workspaceId ->
+             listOf(
+                 WorkspaceCompletionProvider(
+@@ -341,7 +343,7 @@ private fun ChatPageContent(
+                     currentCwd = conversation.workspaceCwd,
+                 )
+             )
+-        }.orEmpty()
++        }.orEmpty() + me.rerere.rikkahub.ui.components.ai.completion.ExtensionCompletionProvider(hostContext, extensionSkillManager)
+     }
+
+     // 列表滚到标题栏下面时才显示胶囊背景，空页面或在顶部时按钮直接浮在背景上

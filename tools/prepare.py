@@ -39,7 +39,7 @@ def compose(target, version, expected):
     rev = BASE['revision']
     require(0 < rev < 100, 'bad revision')
     patches = sorted((ROOT / 'patches').glob('*.patch'))
-    require({'10-build.patch','20-chatgpt.patch','30-telemetry.patch','40-updates.patch','50-isolation.patch','60-chat-extensions.patch','70-manager.patch','80-quick-panel.patch'}.issubset({p.name for p in patches}), 'missing patch set')
+    require({'10-build.patch','20-chatgpt.patch','30-telemetry.patch','40-updates.patch','50-isolation.patch','60-chat-extensions.patch','70-manager.patch','80-quick-panel.patch','90-inline.patch'}.issubset({p.name for p in patches}), 'missing patch set')
     # One git-apply operation: conflicts reject the whole set, no partial application.
     git('apply', '--check', '--whitespace=error', *map(str, patches))
     git('apply', '--whitespace=error', *map(str, patches))
