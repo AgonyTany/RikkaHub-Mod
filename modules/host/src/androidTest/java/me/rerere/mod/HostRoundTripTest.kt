@@ -23,6 +23,10 @@ class HostRoundTripTest {
         try {
             PluginHost.registry.enable("fixture")
             val scope = CallScope("demo","fixture",null)
+            val enabled=checkNotNull(PluginHost.plan(scope,enabledOwners=setOf("fixture")))
+            assertEquals(1,enabled.tools(emptySet()).size)
+            val other=checkNotNull(PluginHost.plan(scope.copy(assistant="other")))
+            assertTrue(other.tools(emptySet()).isEmpty())
             val automatic = checkNotNull(PluginHost.plan(scope))
             assertTrue(automatic.tools(emptySet()).isEmpty())
             assertEquals("test",automatic.transform(HookPoint.USER_TEXT,"test"))

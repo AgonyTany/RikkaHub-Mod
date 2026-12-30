@@ -31,6 +31,9 @@ def verify(target, version):
     check(app/"data/ai/ChatRequestFactory.kt", "ChatExtensions.appendTools(", "HookPoint.USER_TEXT", "HookPoint.ASSISTANT_TEXT")
     check(app/"RouteActivity.kt", "entry<Screen.Plugins>", "PluginBootstrap.restore")
     check(app/"ui/pages/extensions/ExtensionsPage.kt", "Screen.Plugins", "me.rerere.mod.PluginIcon")
+    check(app/"ui/components/ui/ExtensionSelector.kt", "ExtensionTab.PLUGINS", "extensionPanelOrder", "PluginQuickList(")
+    check(app/"ui/components/ai/FilesPicker.kt", "onNavigateToPlugins =")
+    check(app/"data/ai/ChatRequestFactory.kt", "enabledOwners = assistant.enabledPlugins")
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':

@@ -14,10 +14,10 @@ object PluginHost {
         worker?.let { NativeBridge(it,scope,ports,PluginApprovals) }
 
     /** Only active hooks are automatic at this layer. Tool selection is explicit. */
-    fun plan(scope: CallScope, selected: Set<String> = emptySet()): ExtensionPlan? {
+    fun plan(scope: CallScope, selected: Set<String> = emptySet(), enabledOwners: Set<String> = emptySet()): ExtensionPlan? {
         val runtime = worker ?: return null
         val snapshot = registry.catalog()
-        val ids = snapshot.entries.filter { it.spec.kind == Kind.HOOK || it.id in selected }.map { it.id }.toSet()
+        val ids = snapshot.entries.filter { it.spec.kind == Kind.HOOK || it.id in selected || (it.spec.kind == Kind.CHAT_TOOL && it.owner in enabledOwners) }.map { it.id }.toSet()
         if (ids.isEmpty()) return null
         return ExtensionPlan(snapshot,scope,ids) { entry, json -> runtime.invoke(entry,json,approval=PluginApprovals) }
     }

@@ -1,0 +1,240 @@
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/datastore/Settings.kt b/app/src/main/java/me/rerere/rikkahub/data/datastore/Settings.kt
+index bb11bd3..2b92add 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/datastore/Settings.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/datastore/Settings.kt
+@@ -164,6 +164,7 @@ enum class ChainOfThoughtStyle {
+
+ @Serializable
+ data class DisplaySetting(
++    val extensionPanelOrder: List<String> = emptyList(),
+     val userAvatar: Avatar = Avatar.Dummy,
+     val userNickname: String = "",
+     val showUserAvatar: Boolean = true,
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/model/Assistant.kt b/app/src/main/java/me/rerere/rikkahub/data/model/Assistant.kt
+index d8aa181..19623d6 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/model/Assistant.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/model/Assistant.kt
+@@ -49,6 +49,7 @@ data class Assistant(
+     val useGradientBackground: Boolean = false, // 开启后聊天页使用动态渐变背景
+     val modeInjectionIds: Set<Uuid> = emptySet(), // 关联的模式注入 ID
+     val lorebookIds: Set<Uuid> = emptySet(), // 关联的 Lorebook ID
++    val enabledPlugins: Set<String> = emptySet(),
+     val enabledSkills: Set<String> = emptySet(), // 启用的 skill 名称列表
+     val enableTimeReminder: Boolean = false, // 时间间隔提醒注入
+     val timeReminderIntervalMinutes: Int = 60, // 时间提醒间隔（分钟，至少 1 分钟）
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ExtensionContent.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ExtensionContent.kt
+index f412cdc..bf89c98 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ExtensionContent.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ExtensionContent.kt
+@@ -155,6 +155,25 @@ fun QuickMessagesContent(
+ }
+
+ // 扩展项的分段列表，末尾可带一个跳转到管理页的按钮
++@Composable
++internal fun PluginQuickList(
++    entries: List<me.rerere.mod.QuickPlugin>,
++    enabled: Set<String>,
++    onToggle: (String, Boolean) -> Unit,
++    onManage: () -> Unit,
++) {
++    ExtensionList(
++        items = entries, modifier = Modifier, contentPadding = PaddingValues(0.dp),
++        onManage = onManage, key = { it.id },
++    ) { plugin, shapes ->
++        ExtensionListItem(
++            title = plugin.name, description = plugin.description, checked = plugin.id in enabled,
++            onCheckedChange = { onToggle(plugin.id, it) }, shapes = shapes,
++            colors = ListItemDefaults.segmentedColors(),
++        )
++    }
++}
++
+ @Composable
+ private fun <T> ExtensionList(
+     items: List<T>,
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/FilesPicker.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/FilesPicker.kt
+index 47b4f41..0499a95 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/FilesPicker.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/FilesPicker.kt
+@@ -495,6 +495,10 @@ private fun ExtensionPickerPage(
+                 onDismissAll()
+                 navController.navigate(Screen.Prompts)
+             },
++            onNavigateToPlugins = {
++                onDismissAll()
++                navController.navigate(Screen.Plugins)
++            },
+             onNavigateToSkills = {
+                 onDismissAll()
+                 navController.navigate(Screen.Skills)
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt
+index 211ce18..fe9a944 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt
+@@ -32,6 +32,13 @@ import me.rerere.rikkahub.ui.components.ai.ModeInjectionsContent
+ import me.rerere.rikkahub.ui.components.ai.QuickMessagesContent
+ import me.rerere.rikkahub.ui.components.ai.SkillsContent
+ import org.koin.compose.koinInject
++import androidx.compose.runtime.rememberCoroutineScope
++import kotlinx.coroutines.launch
++import me.rerere.mod.tabOrder
++import me.rerere.mod.moveTab
++import me.rerere.mod.rememberQuickPlugins
++import me.rerere.rikkahub.data.datastore.SettingsStore
++import me.rerere.rikkahub.ui.components.ai.PluginQuickList
+
+ internal enum class ExtensionTab(
+     override val icon: ImageVector,
+@@ -40,7 +47,8 @@ internal enum class ExtensionTab(
+     QUICK_MESSAGES(HugeIcons.Zap, R.string.extension_selector_tab_quick_messages),
+     MODE_INJECTIONS(HugeIcons.MagicWand01, R.string.extension_selector_tab_mode_injections),
+     LOREBOOKS(HugeIcons.Book01, R.string.extension_selector_tab_lorebooks),
+-    SKILLS(HugeIcons.Puzzle, R.string.extension_selector_tab_skills);
++    SKILLS(HugeIcons.Puzzle, R.string.extension_selector_tab_skills),
++    PLUGINS(me.rerere.mod.PluginIcon, me.rerere.mod.R.string.mod_plugins);
+
+     override val label: String
+         @Composable get() = stringResource(labelRes)
+@@ -56,6 +64,7 @@ fun ExtensionSelector(
+     onNavigateToQuickMessages: () -> Unit = {},
+     onNavigateToPrompts: () -> Unit = {},
+     onNavigateToSkills: () -> Unit = {},
++    onNavigateToPlugins: () -> Unit = {},
+ ) {
+     val skillManager: SkillManager = koinInject()
+     var skills by remember { mutableStateOf<List<SkillMetadata>>(emptyList()) }
+@@ -66,14 +75,39 @@ fun ExtensionSelector(
+         skills = skillManager.pruneOrphanedEnabledSkills()
+     }
+
+-    val pagerState = rememberPagerState { ExtensionTab.entries.size }
++    val store: SettingsStore = koinInject()
++    val scope = rememberCoroutineScope()
++    val tabs = remember(settings.displaySetting.extensionPanelOrder) {
++        tabOrder(ExtensionTab.entries.map { it.name }, settings.displaySetting.extensionPanelOrder).map { ExtensionTab.valueOf(it) }
++    }
++    val pagerState = rememberPagerState { tabs.size }
++    var reset by remember { mutableStateOf(false) }
++    fun reorder(order: List<ExtensionTab>) {
++        val selected = tabs[pagerState.currentPage]
++        scope.launch {
++            store.update { it.copy(displaySetting = it.displaySetting.copy(extensionPanelOrder = order.map { t -> t.name })) }
++            pagerState.scrollToPage(order.indexOf(selected))
++        }
++    }
++    if (reset) androidx.compose.material3.AlertDialog(
++        onDismissRequest = { reset = false },
++        title = { androidx.compose.material3.Text(stringResource(me.rerere.mod.R.string.mod_order)) },
++        confirmButton = { androidx.compose.material3.TextButton(onClick = { reset = false; reorder(ExtensionTab.entries) }) {
++            androidx.compose.material3.Text(stringResource(me.rerere.mod.R.string.mod_confirm))
++        } },
++        dismissButton = { androidx.compose.material3.TextButton(onClick = { reset = false }) {
++            androidx.compose.material3.Text(stringResource(me.rerere.mod.R.string.mod_cancel))
++        } },
++    )
+
+     Column(
+         modifier = modifier
+     ) {
+         PagerTabs(
+             pagerState = pagerState,
+-            tabs = ExtensionTab.entries,
++            tabs = tabs,
++            onMove = { from, to -> reorder(moveTab(tabs, from, to)) },
++            onResetOrder = { reset = true },
+             modifier = Modifier.padding(bottom = 12.dp),
+         )
+
+@@ -83,7 +117,7 @@ fun ExtensionSelector(
+                 .fillMaxWidth()
+                 .weight(1f)
+         ) { page ->
+-            val tab = ExtensionTab.entries[page]
++            val tab = tabs[page]
+             when (tab) {
+                 ExtensionTab.QUICK_MESSAGES -> {
+                     if (settings.quickMessages.isNotEmpty()) {
+@@ -160,6 +194,22 @@ fun ExtensionSelector(
+                     }
+                 }
+
++                ExtensionTab.PLUGINS -> {
++                    val plugins = rememberQuickPlugins()
++                    if (plugins.isNotEmpty()) {
++                        PluginQuickList(plugins, assistant.enabledPlugins, { id, checked ->
++                            val enabled = if (checked) assistant.enabledPlugins + id else assistant.enabledPlugins - id
++                            onUpdate(assistant.copy(enabledPlugins = enabled))
++                        }, onNavigateToPlugins)
++                    } else {
++                        ExtensionEmptyState(
++                            message = stringResource(me.rerere.mod.R.string.mod_empty),
++                            buttonText = stringResource(R.string.extension_content_manage),
++                            onAction = onNavigateToPlugins,
++                            icon = tab.icon,
++                        )
++                    }
++                }
+                 ExtensionTab.SKILLS -> {
+                     if (skills.isNotEmpty()) {
+                         SkillsContent(
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/PagerTabs.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/PagerTabs.kt
+index a2dd8a1..8bab8b0 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/PagerTabs.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/PagerTabs.kt
+@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.util.fastForEachIndexed
+ import kotlinx.coroutines.launch
++import me.rerere.mod.reorderExtension
+
+ internal interface PagerTab {
+     val icon: ImageVector
+@@ -50,6 +51,8 @@ internal fun PagerTabs(
+     tabs: List<PagerTab>,
+     modifier: Modifier = Modifier,
+     contentPadding: PaddingValues = PaddingValues(0.dp),
++    onMove: ((Int, Int) -> Unit)? = null,
++    onResetOrder: () -> Unit = {},
+ ) {
+     val scope = rememberCoroutineScope()
+     // 用 targetPage 而不是 currentPage，跨多页跳转时中间的按钮不会依次闪过
+@@ -57,7 +60,7 @@ internal fun PagerTabs(
+     val requesters = remember(tabs) { tabs.map { BringIntoViewRequester() } }
+
+     // 滑动翻页后，把选中的按钮滚进可视范围
+-    LaunchedEffect(selectedIndex) {
++    LaunchedEffect(selectedIndex, tabs) {
+         requesters[selectedIndex].bringIntoView()
+     }
+
+@@ -77,6 +80,7 @@ internal fun PagerTabs(
+                     if (!selected) scope.launch { pagerState.animateScrollToPage(index) }
+                 },
+                 modifier = Modifier
++                    .then(if (onMove == null) Modifier else Modifier.reorderExtension(index, tabs.size, onMove, onResetOrder))
+                     .bringIntoViewRequester(requesters[index])
+                     .semantics { role = Role.Tab },
+                 colors = ToggleButtonDefaults.colors(
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/AssistantExtensionsPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/AssistantExtensionsPage.kt
+index d613f08..72b718f 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/AssistantExtensionsPage.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/AssistantExtensionsPage.kt
+@@ -43,7 +43,8 @@ fun AssistantExtensionsPage(id: String) {
+     val skills by vm.skills.collectAsStateWithLifecycle()
+     val navController = LocalNavController.current
+     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+-    val pagerState = rememberPagerState { ExtensionTab.entries.size }
++    val originalTabs = ExtensionTab.entries.filterNot { it == ExtensionTab.PLUGINS }
++    val pagerState = rememberPagerState { originalTabs.size }
+     val listPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+     // 页面背景比 sheet 深，列表项用更亮的容器色才分得开
+     val listColors = ListItemDefaults.segmentedColors(
+@@ -69,7 +70,7 @@ fun AssistantExtensionsPage(id: String) {
+         ) {
+             PagerTabs(
+                 pagerState = pagerState,
+-                tabs = ExtensionTab.entries,
++                tabs = originalTabs,
+                 modifier = Modifier.padding(bottom = 4.dp),
+                 contentPadding = PaddingValues(horizontal = 16.dp),
+             )

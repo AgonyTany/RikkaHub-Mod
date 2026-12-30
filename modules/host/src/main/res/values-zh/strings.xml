@@ -47,4 +47,5 @@
     <string name="mod_suspended">异常暂停</string>
     <string name="mod_reset">重置权限</string>
     <string name="mod_once">仅允许这次</string>
+    <string name="mod_order">恢复默认选项卡顺序？</string>
 </resources>

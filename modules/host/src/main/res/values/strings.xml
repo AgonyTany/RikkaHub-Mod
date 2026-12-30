@@ -47,4 +47,5 @@
     <string name="mod_suspended">Suspended after errors</string>
     <string name="mod_reset">Reset permissions</string>
     <string name="mod_once">Allow once</string>
+    <string name="mod_order">Reset tab order?</string>
 </resources>
