@@ -230,59 +230,73 @@ sub(pam,
     ('        copy(credential = latest.credential, registration = latest.registration)',
      '        copy(credential = latest.credential, registration = latest.registration, loginMethod = latest.loginMethod)'))
 
+sub('ui/src/main/java/me/rerere/ui/components/ConfirmDialog.kt',
+    ('''    onDismiss: () -> Unit,
+    text: @Composable () -> Unit,
+) {''',
+     '''    onDismiss: () -> Unit,
+    text: @Composable () -> Unit,
+    onDismissClick: (() -> Unit)? = null,
+) {'''),
+    ('''            TextButton(onClick = onDismiss) {
+                Text(dismissText)
+            }''',
+     '''            TextButton(onClick = onDismissClick ?: onDismiss) {
+                Text(dismissText)
+            }'''))
+
 pc = 'app/src/main/java/me/rerere/rikkahub/ui/pages/setting/components/ProviderConfigure.kt'
 sub(pc,
     ('import me.rerere.rikkahub.data.ai.account.ProviderAccountManager\n',
-     'import me.rerere.ai.provider.ChatGPTLoginMethod\nimport me.rerere.rikkahub.data.ai.account.ProviderAccountManager\n'),
-    ('''                headlineContent = { Text(stringResource(R.string.setting_provider_page_sign_out)) },
-            )
-        } else if (status is AccountLoginStatus.DeviceCode) {''',
-     '''                headlineContent = { Text(stringResource(R.string.setting_provider_page_sign_out)) },
-            )
-            if (provider is ProviderSetting.ChatGPT) {
-                val isCodex = provider.loginMethod == ChatGPTLoginMethod.CODEX
-                item(
-                    onClick = {
-                        if (isCodex) {
-                            accountManager.startLogin(provider.id, context, savedAccounts.firstOrNull())
-                        } else {
-                            accountManager.startCodexLogin(provider.id, context)
-                        }
-                    },
-                    leadingContent = { CardGroupIcon(HugeIcons.Login03) },
-                    supportingContent = { Text(if (isCodex) "当前：Codex CLI（旧版）" else "当前：ChatGPT 官方登录") },
-                    trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
-                    headlineContent = { Text(if (isCodex) "改用 ChatGPT 官方登录" else "改用 Codex CLI 登录（旧版）") },
-                )
-            }
-        } else if (status is AccountLoginStatus.DeviceCode) {'''),
-    ('''            if (lastAccount != null) {
-                item(
-                    onClick = { accountManager.startLogin(provider.id, context) },
-                    leadingContent = { CardGroupIcon(HugeIcons.UserCircle) },
-                    trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
-                    headlineContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_other_account)) },
-                )
-            }
+     'import me.rerere.rikkahub.data.ai.account.ProviderAccountManager\nimport me.rerere.ui.components.RikkaConfirmDialog\n'),
+    ('''    val sessionNotRevokedWarning = stringResource(R.string.setting_provider_page_chatgpt_session_not_revoked)
+''',
+     '''    val sessionNotRevokedWarning = stringResource(R.string.setting_provider_page_chatgpt_session_not_revoked)
+    // RikkaHub Mod: 点原有登录项时先用官方确认弹窗选 Codex CLI 或 ChatGPT 登录
+    var showLoginChoice by remember { mutableStateOf(false) }
+    var pendingRegistration by remember { mutableStateOf<ChatGPTRegistration?>(null) }
+    val beginLogin: (ChatGPTRegistration?) -> Unit = { registration ->
+        if (provider is ProviderSetting.ChatGPT) {
+            pendingRegistration = registration
+            showLoginChoice = true
+        } else {
+            accountManager.startLogin(provider.id, context, registration)
         }
-    }''',
-     '''            if (lastAccount != null) {
-                item(
-                    onClick = { accountManager.startLogin(provider.id, context) },
-                    leadingContent = { CardGroupIcon(HugeIcons.UserCircle) },
-                    trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
-                    headlineContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_other_account)) },
-                )
-            }
-            if (provider is ProviderSetting.ChatGPT) {
-                item(
-                    onClick = { accountManager.startCodexLogin(provider.id, context) },
-                    leadingContent = { CardGroupIcon(HugeIcons.Login03) },
-                    supportingContent = { Text("旧版 Codex 后端，可显示 5 小时和每周用量") },
-                    trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
-                    headlineContent = { Text("使用 Codex CLI 登录（旧版）") },
-                )
-            }
+    }
+'''),
+    ('onClick = { accountManager.startLogin(provider.id, context, lastAccount) },',
+     'onClick = { beginLogin(lastAccount) },'),
+    ('onClick = { accountManager.startLogin(provider.id, context, account) },',
+     'onClick = { beginLogin(account) },'),
+    ('onClick = { accountManager.startLogin(provider.id, context) },',
+     'onClick = { beginLogin(null) },'),
+    ('''            }
         }
-    }'''))
+    }
+
+    if (provider.supportsQuota) {''',
+     '''            }
+        }
+    }
+
+    if (showLoginChoice) {
+        RikkaConfirmDialog(
+            show = true,
+            title = "选择登录方式",
+            confirmText = "ChatGPT",
+            dismissText = "Codex CLI",
+            onConfirm = {
+                showLoginChoice = false
+                accountManager.startLogin(provider.id, context, pendingRegistration)
+            },
+            onDismiss = { showLoginChoice = false },
+            onDismissClick = {
+                showLoginChoice = false
+                accountManager.startCodexLogin(provider.id, context)
+            },
+            text = {},
+        )
+    }
+
+    if (provider.supportsQuota) {'''))
 print('Mod patches applied')
