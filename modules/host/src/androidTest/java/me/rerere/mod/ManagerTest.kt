@@ -38,9 +38,9 @@ class ManagerTest {
         ui.setContent { MaterialTheme(colorScheme=darkColorScheme()) { PluginManager(lib) {} } }
         ui.onNodeWithTag("toggle:fixture").assertIsDisplayed().performClick()
         ui.waitUntil(5000) { lib.state.value.rows.single().version.enabled }
-        ui.onNodeWithTag("permissions").performClick();ui.onNodeWithTag("save").performClick();ui.waitForIdle()
+        ui.onNodeWithTag("permissions").performClick();ui.onNodeWithText(app.getString(R.string.mod_apply)).performClick();ui.waitForIdle()
         ui.onNodeWithTag("row:fixture").performClick();ui.onNodeWithTag("remove").performScrollTo().performClick()
-        ui.onNodeWithTag("confirm").performClick();ui.waitUntil(5000) { lib.state.value.rows.isEmpty() }
+        ui.onNodeWithText(app.getString(R.string.mod_confirm)).performClick();ui.waitUntil(5000) { lib.state.value.rows.isEmpty() }
         assertTrue(fresh().state.value.rows.isEmpty());root.deleteRecursively()
     }
 }

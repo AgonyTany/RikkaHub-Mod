@@ -18,7 +18,7 @@ class PermissionUiTest {
             val scope=CoroutineScope(Dispatchers.Default)
             val result=scope.async { PluginApprovals.ask(id,Access.NETWORK) }
             ui.waitUntil(5000) { PluginApprovals.open.value!=null }
-            ui.onNodeWithTag(if(allowed) "grantOnce" else "rejectOnce").performClick()
+            ui.onNodeWithText(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.getString(if(allowed) R.string.mod_once else R.string.mod_cancel)).performClick()
             assertEquals(allowed,runBlocking { withTimeout(3000) { result.await() } })
             scope.cancel();ui.waitForIdle()
         }

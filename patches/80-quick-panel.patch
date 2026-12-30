@@ -122,16 +122,16 @@ index 211ce18..fe9a944 100644
 +            pagerState.scrollToPage(order.indexOf(selected))
 +        }
 +    }
-+    if (reset) androidx.compose.material3.AlertDialog(
-+        onDismissRequest = { reset = false },
-+        title = { androidx.compose.material3.Text(stringResource(me.rerere.mod.R.string.mod_order)) },
-+        confirmButton = { androidx.compose.material3.TextButton(onClick = { reset = false; reorder(ExtensionTab.entries) }) {
-+            androidx.compose.material3.Text(stringResource(me.rerere.mod.R.string.mod_confirm))
-+        } },
-+        dismissButton = { androidx.compose.material3.TextButton(onClick = { reset = false }) {
-+            androidx.compose.material3.Text(stringResource(me.rerere.mod.R.string.mod_cancel))
-+        } },
-+    )
++    if (reset) me.rerere.ui.components.RikkaConfirmDialog(
++        show = true,
++        title = stringResource(me.rerere.mod.R.string.mod_order),
++        confirmText = stringResource(me.rerere.mod.R.string.mod_confirm),
++        dismissText = stringResource(me.rerere.mod.R.string.mod_cancel),
++        onDismiss = { reset = false },
++        onConfirm = { reset = false; reorder(ExtensionTab.entries) },
++    ) {
++        androidx.compose.material3.Text(stringResource(me.rerere.mod.R.string.mod_order_msg))
++    }
 
      Column(
          modifier = modifier

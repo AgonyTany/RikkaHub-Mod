@@ -162,24 +162,43 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
         }
     }
     val candidate=pending
-    if(candidate!=null) AlertDialog(onDismissRequest={pending=null},title={Text(stringResource(R.string.mod_review))},text={Column(Modifier.verticalScroll(rememberScrollState())) {
-        val spec=candidate.spec
-        Text("${spec.name} · ${spec.version}\n${spec.id}")
-        Text(candidate.origin ?: stringResource(R.string.mod_local))
-        Text(spec.permissions.joinToString());Text("SHA-256: ${candidate.bytes.digest()}",style=MaterialTheme.typography.bodySmall)
-        Text(stringResource(R.string.mod_notice))
-    }},confirmButton={TextButton(onClick={pending=null;modify{lib.install(candidate.bytes,candidate.origin,candidate.updating)}}){Text(stringResource(R.string.mod_install))}},dismissButton={TextButton(onClick={pending=null}){Text(stringResource(R.string.mod_cancel))}})
+    if (candidate != null) me.rerere.ui.components.RikkaConfirmDialog(
+        show = true,
+        title = stringResource(R.string.mod_review),
+        confirmText = stringResource(R.string.mod_install),
+        dismissText = stringResource(R.string.mod_cancel),
+        onConfirm = { pending=null; modify { lib.install(candidate.bytes,candidate.origin,candidate.updating) } },
+        onDismiss = { pending=null },
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            val spec=candidate.spec
+            Text("${spec.name} · ${spec.version}",style=MaterialTheme.typography.titleMedium)
+            Text(spec.id + " · " + (candidate.origin ?: stringResource(R.string.mod_local)),color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(Access.entries.filter { it.key in spec.permissions }.map { permissionName(it) }.joinToString())
+            Text(stringResource(R.string.mod_notice))
+            var expanded by remember(candidate) { mutableStateOf(false) }
+            TextButton(onClick={expanded=!expanded}) { Text("SHA-256") }
+            if (expanded) Text(candidate.bytes.digest(),style=MaterialTheme.typography.bodySmall)
+        }
+    }
     if (modal=="permissions") PermissionDialog(lib,row,{modal=""}) { next->modify { lib.runtime.permissions.replace(next) } }
-    if (modal in listOf("remove","rollback","github")) AlertDialog(onDismissRequest={modal=""},title={Text(stringResource(when(modal){"github"->R.string.mod_github;"rollback"->R.string.mod_rollback;else->R.string.mod_remove}))},text={
-        if(modal=="github") OutlinedTextField(address,{address=it},placeholder={Text("owner/repo")},singleLine=true)
-        else Text(stringResource(if(modal=="remove") R.string.mod_remove_msg else R.string.mod_notice))
-    },confirmButton={TextButton(onClick={
-        when(modal){
-            "github" -> { val src=address;inspect(src,null){GitHubSource.download(src)} }
-            "remove" -> row?.let { selected=null;modify {lib.remove(it.spec.id)} }
-            "rollback" -> row?.let { modify {lib.rollback(it.spec.id)} }
-        };modal=""
-    },modifier=Modifier.testTag("confirm")){Text(stringResource(R.string.mod_confirm))}},dismissButton={TextButton(onClick={modal=""}){Text(stringResource(R.string.mod_cancel))}})
+    if (modal in listOf("remove","rollback","github")) me.rerere.ui.components.RikkaConfirmDialog(
+        show = true,
+        title = stringResource(when(modal){"github"->R.string.mod_github;"rollback"->R.string.mod_rollback;else->R.string.mod_remove}),
+        confirmText = stringResource(R.string.mod_confirm),
+        dismissText = stringResource(R.string.mod_cancel),
+        onDismiss = { modal="" },
+        onConfirm = {
+            when(modal){
+                "github" -> { val src=address;inspect(src,null){GitHubSource.download(src)} }
+                "remove" -> row?.let { selected=null;modify {lib.remove(it.spec.id)} }
+                "rollback" -> row?.let { modify {lib.rollback(it.spec.id)} }
+            };modal=""
+        },
+    ) {
+        if(modal=="github") OutlinedTextField(address,{address=it},Modifier.fillMaxWidth(),placeholder={Text("owner/repo")},singleLine=true)
+        else Text(stringResource(if(modal=="remove") R.string.mod_remove_msg else R.string.mod_rollback_msg))
+    }
 }
 
 @Composable
@@ -188,7 +207,17 @@ private fun PermissionDialog(lib:PluginLibrary,row:PluginRow?,close:()->Unit,sav
     val key=row?.subject?.key
     var rule by remember { mutableStateOf(if(key==null) Rule(base.mode,base.defaults) else base.plugins[key] ?: Rule()) }
     val names=mapOf(Choice.INHERIT to R.string.mod_inherit,Choice.ASK to R.string.mod_ask,Choice.ALLOW to R.string.mod_allow,Choice.DENY to R.string.mod_deny)
-    AlertDialog(onDismissRequest=close,title={Text(stringResource(R.string.mod_permissions))}, text={
+    me.rerere.ui.components.RikkaConfirmDialog(
+        show = true,
+        title = stringResource(R.string.mod_permissions),
+        confirmText = stringResource(R.string.mod_apply),
+        dismissText = stringResource(R.string.mod_cancel),
+        onDismiss = close,
+        onConfirm = {
+            save(if(key==null) base.copy(mode=checkNotNull(rule.mode),defaults=rule.choices) else base.copy(plugins=base.plugins+(key to rule)))
+            close()
+        },
+    ) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             val modes=if(row==null) Mode.entries.toList() else listOf(null)+Mode.entries
             modes.forEach { mode ->
@@ -201,7 +230,7 @@ private fun PermissionDialog(lib:PluginLibrary,row:PluginRow?,close:()->Unit,sav
                 val choice=rule.choices[access.key] ?: Choice.INHERIT
                 var show by remember(access) { mutableStateOf(false) }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    Text(access.key,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                    Text(permissionName(access),Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
                     Box {
                         TextButton(onClick={show=true}) { Text(stringResource(names.getValue(choice))) }
                         DropdownMenu(expanded=show,onDismissRequest={show=false}) {
@@ -214,7 +243,5 @@ private fun PermissionDialog(lib:PluginLibrary,row:PluginRow?,close:()->Unit,sav
             }
             TextButton(onClick={rule=Rule(if(key==null) Mode.STANDARD else null)}) { Text(stringResource(R.string.mod_reset)) }
         }
-    }, confirmButton={TextButton(onClick={
-        save(if(key==null) base.copy(mode=checkNotNull(rule.mode),defaults=rule.choices) else base.copy(plugins=base.plugins+(key to rule)));close()
-    },modifier=Modifier.testTag("save")){Text(stringResource(R.string.mod_apply))}},dismissButton={TextButton(onClick=close){Text(stringResource(R.string.mod_cancel))}})
+    }
 }

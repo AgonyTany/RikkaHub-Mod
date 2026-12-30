@@ -11,6 +11,7 @@ dependencies {
     debugImplementation(libs.androidx.ui.test.manifest)
     api(project(":mod:plugin-runtime"))
     implementation(project(":ai"))
+    implementation(project(":ui"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)

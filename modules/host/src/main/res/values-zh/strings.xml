@@ -48,4 +48,26 @@
     <string name="mod_reset">重置权限</string>
     <string name="mod_once">仅允许这次</string>
     <string name="mod_order">恢复默认选项卡顺序？</string>
+    <string name="mod_order_msg">仅恢复选项卡顺序，不改变已启用的扩展。</string>
+    <string name="mod_rollback_msg">回滚到上一版本？此插件和依赖它的插件将被停用。</string>
+    <string name="mod_access_run">运行脚本</string>
+    <string name="mod_access_store">插件自身存储</string>
+    <string name="mod_access_chat">当前对话</string>
+    <string name="mod_access_history">历史对话</string>
+    <string name="mod_access_file_read">读取文件</string>
+    <string name="mod_access_file_write">写入文件</string>
+    <string name="mod_access_network">访问网络</string>
+    <string name="mod_access_shell">执行终端命令</string>
+    <string name="mod_access_model">调用模型</string>
+    <string name="mod_access_tools">调用工具</string>
+    <string name="mod_access_memory">访问记忆</string>
+    <string name="mod_access_notify">发送通知</string>
+    <string name="mod_access_background">后台运行</string>
+    <string name="mod_access_ui">扩展界面</string>
+    <string name="mod_access_layout">替换布局</string>
+    <string name="mod_access_request">修改请求</string>
+    <string name="mod_access_response">修改回复</string>
+    <string name="mod_access_hook">监听事件</string>
+    <string name="mod_access_settings">修改设置</string>
+    <string name="mod_access_service">提供服务</string>
 </resources>

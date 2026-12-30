@@ -48,4 +48,26 @@
     <string name="mod_reset">Reset permissions</string>
     <string name="mod_once">Allow once</string>
     <string name="mod_order">Reset tab order?</string>
+    <string name="mod_order_msg">Only the tab order will be reset. Your enabled extensions will not change.</string>
+    <string name="mod_rollback_msg">Restore the previous version? This plugin and its dependents will be turned off.</string>
+    <string name="mod_access_run">Run scripts</string>
+    <string name="mod_access_store">Plugin storage</string>
+    <string name="mod_access_chat">Current chat</string>
+    <string name="mod_access_history">Chat history</string>
+    <string name="mod_access_file_read">Read files</string>
+    <string name="mod_access_file_write">Write files</string>
+    <string name="mod_access_network">Network access</string>
+    <string name="mod_access_shell">Run shell commands</string>
+    <string name="mod_access_model">Use models</string>
+    <string name="mod_access_tools">Use tools</string>
+    <string name="mod_access_memory">Access memory</string>
+    <string name="mod_access_notify">Send notifications</string>
+    <string name="mod_access_background">Run in background</string>
+    <string name="mod_access_ui">Extend interface</string>
+    <string name="mod_access_layout">Replace layout</string>
+    <string name="mod_access_request">Modify requests</string>
+    <string name="mod_access_response">Modify responses</string>
+    <string name="mod_access_hook">Handle events</string>
+    <string name="mod_access_settings">Change settings</string>
+    <string name="mod_access_service">Publish services</string>
 </resources>
