@@ -16,7 +16,10 @@ trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
 for i in {1..120}; do
   kill -0 "$pid" || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
   if [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then
-    ./gradlew :mod:plugin-runtime:connectedDebugAndroidTest :mod:host:connectedDebugAndroidTest --stacktrace
+    result=0
+    ./gradlew :mod:plugin-runtime:connectedDebugAndroidTest :mod:host:connectedDebugAndroidTest --stacktrace || result=$?
+    python3 ../tools/device-reports.py
+    if (( result != 0 )); then exit "$result"; fi
     grep -r --include='*.xml' 'isolatedAndRecoverable' mod/plugin-runtime/build/outputs/androidTest-results
     grep -r --include='*.xml' 'pluginRoundTrip' mod/host/build/outputs/androidTest-results
     grep -r --include='*.xml' 'managerLifecycle' mod/host/build/outputs/androidTest-results
