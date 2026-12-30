@@ -12,6 +12,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.Rule
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 class InlineUiTest {
     @get:Rule val ui=createComposeRule()
     @Test fun atomicDelete() {
@@ -23,6 +24,10 @@ class InlineUiTest {
         ui.waitForIdle();assertEquals("TinyFish",refs.message(state.text.toString()).text)
         node.performKeyInput { pressKey(Key.Backspace) };ui.waitForIdle()
         assertTrue(state.text.isEmpty());assertTrue(refs.ids(state.text).isEmpty())
+        ui.runOnIdle { state.undoState.undo() };ui.waitForIdle()
+        assertEquals(setOf("plugin:fish"),refs.ids(state.text))
+        ui.runOnIdle { state.undoState.redo() };ui.waitForIdle()
+        assertTrue(state.text.isEmpty())
         node.performTextInput("#TinyFish");ui.waitForIdle();assertTrue(refs.ids(state.text).isEmpty())
     }
 }

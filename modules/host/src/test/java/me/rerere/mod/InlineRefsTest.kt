@@ -34,4 +34,18 @@ class InlineRefsTest {
         val g=TextFieldState("#z");refs.insert(g,TextRange(0,1),ref)
         assertEquals("#z",g.text.toString())
     }
+
+    @Test fun mixedAndRemovedTags() {
+        val refs=InlineRefs();val f=TextFieldState("＃")
+        refs.insert(f,TextRange(0,1),ref)
+        f.edit { append("＄");selection=TextRange(length) }
+        refs.insert(f,TextRange(1,2),Mention("skill","doc","Document"))
+        val raw=f.text.toString()
+        assertEquals(setOf("plugin:fish","skill:doc"),refs.ids(raw))
+        val (text,data)=refs.export(raw)
+        val other=InlineRefs();val restored=other.restore(text,data)
+        assertEquals(refs.ids(raw),other.ids(restored))
+        assertEquals(setOf("skill:doc"),other.ids(restored.drop(1)))
+        assertTrue(other.ids(other.plain(restored)).isEmpty())
+    }
 }

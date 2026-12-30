@@ -40,6 +40,7 @@ class InlineRefs {
     private var cursor=MARKERS.first.code
     fun ids(raw:CharSequence)=raw.mapNotNull { known[it]?.key }.toSet()
     fun clear() { known.clear() }
+    fun plain(s:String):String = if(s.none { it in known }) s else export(s).first
     private fun token(item:Mention,raw:CharSequence):Char? {
         known.entries.firstOrNull { it.value==item }?.let { return it.key }
         repeat(MARKERS.last.code-MARKERS.first.code+1) {
@@ -54,10 +55,13 @@ class InlineRefs {
         if(range.end!=field.selection.end || !field.selection.collapsed) return
         val query=extensionQuery(text,range.end) ?: return
         if(query.start!=range.start || query.type!=item.type || !item.name.contains(query.term,true)) return
-        val tag=if(item.key in ids(text)) "" else (token(item,text) ?: return).toString()
+        val used=ids(text)
+        if(used.size>=128 && item.key !in used) return
+        val tag=if(item.key in used) "" else (token(item,text) ?: return).toString()
         field.edit { replace(range.start,range.end,tag);selection=TextRange(range.start+tag.length) }
     }
     fun export(raw:String):Pair<String,JsonArray> {
+        if(known.isEmpty()) return raw to JsonArray(emptyList())
         val text=StringBuilder()
         val data=buildJsonArray {
             for (ch in raw) {
@@ -103,6 +107,7 @@ class InlineRefs {
         }
     }
     fun display(color:Color) = OutputTransformation {
+        if (known.isEmpty()) return@OutputTransformation
         val raw=asCharSequence().toString()
         for(i in length-1 downTo 0) {
             val item=known[asCharSequence()[i]] ?: continue
@@ -134,7 +139,11 @@ fun MentionIcon(item:Mention,modifier:androidx.compose.ui.Modifier) {
     val bitmap=androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null,item.key) {
         value=withContext(Dispatchers.IO) {
             runCatching {
-                val bytes=if(item.type=="plugin") Libraries.get(app).icon(item.id) else null
+                val bytes=if(item.type=="plugin") Libraries.get(app).icon(item.id) else {
+                    val directory=listOf("skills","builtin_skills").map { File(app.filesDir,it).canonicalFile }
+                        .mapNotNull { base -> File(base,item.id).canonicalFile.takeIf { dir -> dir.parentFile==base && dir.isDirectory } }.firstOrNull()
+                    directory?.let { dir -> File(dir,"icon.png").canonicalFile.takeIf { it.parentFile==dir && it.isFile && it.length() in 1..262144 }?.readBytes() }
+                }
                 if(bytes==null) return@runCatching null
                 val opts=android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds=true }
                 android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)
