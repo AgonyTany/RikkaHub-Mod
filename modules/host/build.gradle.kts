@@ -1,6 +1,14 @@
-plugins { id("rikkahub.android.library") }
+plugins { id("rikkahub.android.library.compose") }
 android { namespace = "me.rerere.mod" }
 dependencies {
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.material3)
+    implementation(libs.androidx.ui)
+    implementation(libs.okhttp)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.ui.test.junit4)
+    debugImplementation(libs.androidx.ui.test.manifest)
     api(project(":mod:plugin-runtime"))
     implementation(project(":ai"))
     implementation(libs.kotlinx.coroutines.core)

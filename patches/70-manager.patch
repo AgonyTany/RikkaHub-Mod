@@ -1,0 +1,50 @@
+diff --git a/app/src/main/java/me/rerere/rikkahub/RouteActivity.kt b/app/src/main/java/me/rerere/rikkahub/RouteActivity.kt
+index 05514f1..1905200 100644
+--- a/app/src/main/java/me/rerere/rikkahub/RouteActivity.kt
++++ b/app/src/main/java/me/rerere/rikkahub/RouteActivity.kt
+@@ -202,6 +202,7 @@ class RouteActivity : ComponentActivity() {
+             finish()
+             return
+         }
++        me.rerere.mod.PluginBootstrap.restore(applicationContext)
+         if (savedInstanceState == null) {
+             handleIntent(intent)
+         }
+@@ -631,6 +632,10 @@ class RouteActivity : ComponentActivity() {
+                                 SkillsPage()
+                             }
+
++                            entry<Screen.Plugins> {
++                                me.rerere.mod.PluginPage { navigator.popBackStack() }
++                            }
++
+                             entry<Screen.Workspaces> {
+                                 WorkspacePage()
+                             }
+@@ -891,6 +896,9 @@ sealed interface Screen : NavKey {
+     @Serializable
+     data object Skills : Screen
+
++    @Serializable
++    data object Plugins : Screen
++
+     @Serializable
+     data object Workspaces : Screen
+
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/extensions/ExtensionsPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/extensions/ExtensionsPage.kt
+index 2cd8bcd..229ee8e 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/extensions/ExtensionsPage.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/extensions/ExtensionsPage.kt
+@@ -75,6 +75,12 @@ fun ExtensionsPage() {
+                         headlineContent = { Text(stringResource(R.string.extensions_page_agent_skills)) },
+                         supportingContent = { Text(stringResource(R.string.extensions_page_agent_skills_desc)) },
+                     )
++                    item(
++                        onClick = { navController.navigate(Screen.Plugins) },
++                        leadingContent = { CardGroupIcon(me.rerere.mod.PluginIcon, containerColor = containerColor, contentColor = contentColor) },
++                        headlineContent = { Text(stringResource(me.rerere.mod.R.string.mod_plugins)) },
++                        supportingContent = { Text(stringResource(me.rerere.mod.R.string.mod_desc)) },
++                    )
+                     item(
+                         onClick = { navController.navigate(Screen.Workspaces) },
+                         leadingContent = { CardGroupIcon(HugeIcons.Folder01, containerColor = containerColor, contentColor = contentColor) },

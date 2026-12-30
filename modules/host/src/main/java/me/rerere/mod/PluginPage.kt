@@ -1,0 +1,218 @@
+package me.rerere.mod
+
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.*
+import me.rerere.mod.plugins.*
+import me.rerere.mod.runtime.*
+
+val PluginIcon by lazy {
+    ImageVector.Builder("Plugin",24.dp,24.dp,24f,24f).apply {
+        group(rotate=45f,pivotX=12f,pivotY=12f,translationX=0.9f,translationY=-0.5f) {
+            path(stroke=SolidColor(Color.Black),strokeLineWidth=1.6f,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round) {
+                moveTo(9f,1.5f);lineTo(9f,6.5f);moveTo(15f,1.5f);lineTo(15f,6.5f)
+                moveTo(5f,6.5f);lineTo(19f,6.5f);moveTo(6f,6.5f);lineTo(6f,10.5f)
+                curveTo(6f,14f,8.3f,16.5f,12f,16.5f);curveTo(15.7f,16.5f,18f,14f,18f,10.5f);lineTo(18f,6.5f)
+                moveTo(12f,16.5f);lineTo(12f,19f);curveTo(12f,21.21f,10.21f,22.5f,8f,22.5f);lineTo(7.8f,22.5f)
+            }
+        }
+    }.build()
+}
+
+object PluginBootstrap {
+    private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
+    fun restore(context:Context) {
+        val app=context.applicationContext
+        scope.launch {
+            if (java.io.File(app.filesDir,"plugins/index.json").isFile) {
+                try { Libraries.get(app).load() } catch (_:Exception) { android.util.Log.w("Plugins","Startup skipped") }
+            }
+        }
+    }
+}
+
+private data class Candidate(val bytes:ByteArray,val origin:String?,val spec:PluginManifest,val updating:String?)
+
+@Composable
+fun PluginPage(back:()->Unit) {
+    val context=LocalContext.current
+    val lib by produceState<PluginLibrary?>(null,context) {
+        value=withContext(Dispatchers.IO) { runCatching { Libraries.get(context).also { it.load() } }.getOrNull() }
+    }
+    val library=lib
+    if (library==null) {
+        Column(Modifier.systemBarsPadding().padding(20.dp)) {
+            TextButton(onClick=back) { Text(stringResource(R.string.mod_back)) }
+            Text(stringResource(R.string.mod_unsafe))
+        }
+    } else PluginManager(library,back)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
+    val context=LocalContext.current
+    val state by lib.state.collectAsState()
+    var selected by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf<Category?>(null) }
+    var modal by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var pending by remember { mutableStateOf<Candidate?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope=rememberCoroutineScope()
+    val snack=remember { SnackbarHostState() }
+    val row=state.rows.firstOrNull { it.spec.id==selected }
+    fun perform(operation: suspend ()->Unit) {
+        if (busy) return
+        busy=true
+        scope.launch {
+            try { operation() }
+            catch (e:CancellationException) { throw e }
+            catch (_:Exception) { scope.launch { snack.showSnackbar(context.getString(R.string.mod_invalid)) } }
+            finally { busy=false }
+        }
+    }
+    fun modify(action:()->Unit) = perform { withContext(Dispatchers.IO) { action() } }
+    fun inspect(origin:String?,expected:String?,read:()->ByteArray) = perform {
+        val candidate=withContext(Dispatchers.IO) {
+            val bytes=read();val spec=PluginPackage.read(bytes).spec
+            require(expected==null || spec.id==expected)
+            val current=state.rows.find { it.spec.id==spec.id }
+            val repo=origin?.let { GitHubSource.normalize(it).substringBefore("/releases/") }
+            if (current!=null) {
+                require(!current.version.pinned && current.version.origin==repo)
+                if (current.version.hash==bytes.digest()) return@withContext null
+                require(!PluginManifest.meets(current.spec.version,spec.version))
+            }
+            Candidate(bytes,repo,spec,current?.spec?.id)
+        }
+        if (candidate==null) snack.showSnackbar(context.getString(R.string.mod_ready)) else pending=candidate
+    }
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if(uri!=null) inspect(null,null) { requireNotNull(context.contentResolver.openInputStream(uri)).use { it.bounded(PluginPackage.MAX) } }
+    }
+    BackHandler(enabled=row!=null) { selected=null }
+    Scaffold(topBar={ TopAppBar(title={ Text(row?.spec?.name ?: stringResource(R.string.mod_plugins),maxLines=1) },
+        navigationIcon={ TextButton(onClick={ if(row==null) back() else selected=null }) { Text(stringResource(R.string.mod_back)) } },
+        actions={ TextButton(onClick={modal="permissions"},modifier=Modifier.testTag("permissions")) { Text(stringResource(R.string.mod_permissions)) } }) },
+        snackbarHost={ SnackbarHost(snack) }) { pad ->
+        LazyColumn(Modifier.padding(pad).fillMaxSize().testTag("plugins"),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (state.error) item { Text(stringResource(R.string.mod_unsafe),color=MaterialTheme.colorScheme.error) }
+            if (row==null) {
+                item { ListItem(headlineContent={ Text(stringResource(R.string.mod_master)) },trailingContent={
+                    Switch(!state.paused,{ enabled -> modify { lib.pause(!enabled) } },Modifier.testTag("master"),enabled=!busy)
+                }) }
+                item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Button(onClick={picker.launch(arrayOf("application/zip","application/octet-stream","application/x-zip-compressed"))},enabled=!busy) { Text(stringResource(R.string.mod_zip)) }
+                    OutlinedButton(onClick={modal="github"},enabled=!busy) { Text("GitHub") }
+                } }
+                item { OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().testTag("filter"),singleLine=true,placeholder={Text(stringResource(R.string.mod_search))}) }
+                item { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    for ((type,label) in listOf(null to R.string.mod_all,Category.TOOL to R.string.mod_tool,Category.FUNCTION to R.string.mod_function,Category.APPEARANCE to R.string.mod_appearance)) {
+                        FilterChip(category==type,{category=type},label={ Text(stringResource(label)) })
+                    }
+                } }
+                val shown=state.rows.filter { (category==null || category==it.spec.category) && (it.spec.name.contains(query,true) || it.spec.id.contains(query,true)) }
+                if(shown.isEmpty()) item { Text(stringResource(R.string.mod_empty),Modifier.padding(16.dp)) }
+                items(shown,key={it.spec.id}) { entry ->
+                    val id=entry.spec.id
+                    Card(onClick={selected=id},modifier=Modifier.fillMaxWidth().testTag("row:$id")) {
+                        Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(entry.spec.name,style=MaterialTheme.typography.titleMedium)
+                                Text("$id · ${entry.spec.version}",style=MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(entry.version.enabled && !state.paused,{ on -> modify { lib.toggle(id,on) } },Modifier.testTag("toggle:$id"),enabled=!busy && !state.paused)
+                        }
+                    }
+                }
+            } else {
+                val spec=row.spec;val v=row.version;val id=spec.id
+                item { Text("$id · ${spec.version}"); spec.description?.let { Text(it) }
+                    Text(stringResource(R.string.mod_origin)+": "+(v.origin ?: stringResource(R.string.mod_local)))
+                    Text(stringResource(R.string.mod_requires)+": "+spec.dependencies.keys.joinToString().ifBlank { "—" })
+                    Text("SHA-256: ${v.hash}",style=MaterialTheme.typography.bodySmall)
+                }
+                item { ListItem(headlineContent={Text(stringResource(R.string.mod_pinned))},trailingContent={Switch(v.pinned,{on -> modify {lib.pin(id,on)}},enabled=!busy)}) }
+                item { Row { TextButton(onClick={modify{lib.move(id,-1)}},enabled=!busy){Text(stringResource(R.string.mod_up))}; TextButton(onClick={modify{lib.move(id,1)}},enabled=!busy){Text(stringResource(R.string.mod_down))} } }
+                if(v.origin!=null) item { Button(onClick={inspect(v.origin,id){GitHubSource.download(v.origin)}},enabled=!busy && !v.pinned) {Text(stringResource(R.string.mod_update))} }
+                if(v.previous!=null) item { OutlinedButton(onClick={modal="rollback"},enabled=!busy){Text(stringResource(R.string.mod_rollback))} }
+                item { TextButton(onClick={modal="remove"},modifier=Modifier.testTag("remove"),enabled=!busy){Text(stringResource(R.string.mod_remove),color=MaterialTheme.colorScheme.error)} }
+            }
+        }
+    }
+    val candidate=pending
+    if(candidate!=null) AlertDialog(onDismissRequest={pending=null},title={Text(stringResource(R.string.mod_review))},text={Column(Modifier.verticalScroll(rememberScrollState())) {
+        val spec=candidate.spec
+        Text("${spec.name} · ${spec.version}\n${spec.id}")
+        Text(candidate.origin ?: stringResource(R.string.mod_local))
+        Text(spec.permissions.joinToString());Text("SHA-256: ${candidate.bytes.digest()}",style=MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.mod_notice))
+    }},confirmButton={TextButton(onClick={pending=null;modify{lib.install(candidate.bytes,candidate.origin,candidate.updating)}}){Text(stringResource(R.string.mod_install))}},dismissButton={TextButton(onClick={pending=null}){Text(stringResource(R.string.mod_cancel))}})
+    if (modal=="permissions") PermissionDialog(lib,row,{modal=""}) { next->modify { lib.runtime.permissions.replace(next) } }
+    if (modal in listOf("remove","rollback","github")) AlertDialog(onDismissRequest={modal=""},title={Text(stringResource(when(modal){"github"->R.string.mod_github;"rollback"->R.string.mod_rollback;else->R.string.mod_remove}))},text={
+        if(modal=="github") OutlinedTextField(address,{address=it},placeholder={Text("owner/repo")},singleLine=true)
+        else Text(stringResource(if(modal=="remove") R.string.mod_remove_msg else R.string.mod_notice))
+    },confirmButton={TextButton(onClick={
+        when(modal){
+            "github" -> { val src=address;inspect(src,null){GitHubSource.download(src)} }
+            "remove" -> row?.let { selected=null;modify {lib.remove(it.spec.id)} }
+            "rollback" -> row?.let { modify {lib.rollback(it.spec.id)} }
+        };modal=""
+    },modifier=Modifier.testTag("confirm")){Text(stringResource(R.string.mod_confirm))}},dismissButton={TextButton(onClick={modal=""}){Text(stringResource(R.string.mod_cancel))}})
+}
+
+@Composable
+private fun PermissionDialog(lib:PluginLibrary,row:PluginRow?,close:()->Unit,save:(Policy)->Unit) {
+    val base=remember { lib.runtime.permissions.snapshot() }
+    val key=row?.subject?.key
+    var rule by remember { mutableStateOf(if(key==null) Rule(base.mode,base.defaults) else base.plugins[key] ?: Rule()) }
+    val names=mapOf(Choice.INHERIT to R.string.mod_inherit,Choice.ASK to R.string.mod_ask,Choice.ALLOW to R.string.mod_allow,Choice.DENY to R.string.mod_deny)
+    AlertDialog(onDismissRequest=close,title={Text(stringResource(R.string.mod_permissions))}, text={
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            val modes=if(row==null) Mode.entries.toList() else listOf(null)+Mode.entries
+            modes.forEach { mode ->
+                Row(Modifier.fillMaxWidth().clickable { rule=rule.copy(mode=mode) },verticalAlignment=Alignment.CenterVertically) {
+                    RadioButton(rule.mode==mode,{rule=rule.copy(mode=mode)})
+                    Text(stringResource(when(mode){null->R.string.mod_inherit;Mode.DEVELOPER->R.string.mod_developer;Mode.STANDARD->R.string.mod_standard}))
+                }
+            }
+            for (access in Access.entries.filter { row==null || it.key in row.spec.permissions }) {
+                val choice=rule.choices[access.key] ?: Choice.INHERIT
+                var show by remember(access) { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Text(access.key,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                    Box {
+                        TextButton(onClick={show=true}) { Text(stringResource(names.getValue(choice))) }
+                        DropdownMenu(expanded=show,onDismissRequest={show=false}) {
+                            names.forEach { (c,label) -> DropdownMenuItem(text={Text(stringResource(label))},onClick={
+                                rule=rule.copy(choices=rule.choices+(access.key to c));show=false
+                            }) }
+                        }
+                    }
+                }
+            }
+            TextButton(onClick={rule=Rule(if(key==null) Mode.STANDARD else null)}) { Text(stringResource(R.string.mod_reset)) }
+        }
+    }, confirmButton={TextButton(onClick={
+        save(if(key==null) base.copy(mode=checkNotNull(rule.mode),defaults=rule.choices) else base.copy(plugins=base.plugins+(key to rule)));close()
+    },modifier=Modifier.testTag("save")){Text(stringResource(R.string.mod_apply))}},dismissButton={TextButton(onClick=close){Text(stringResource(R.string.mod_cancel))}})
+}
