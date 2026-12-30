@@ -235,8 +235,8 @@ sub('ui/src/main/java/me/rerere/ui/components/ConfirmDialog.kt',
     text: @Composable () -> Unit,
 ) {''',
      '''    onDismiss: () -> Unit,
-    text: @Composable () -> Unit,
     onDismissClick: (() -> Unit)? = null,
+    text: @Composable () -> Unit,
 ) {'''),
     ('''            TextButton(onClick = onDismiss) {
                 Text(dismissText)
