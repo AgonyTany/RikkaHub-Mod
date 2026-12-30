@@ -38,6 +38,8 @@ def verify(target, version):
     check(app/"ui/hooks/ChatInputState.kt", "inlineRefs.restore(", "inlineRefs.message(")
     check(app/"data/ai/ChatRequestFactory.kt", "TurnDispatch.resolve(", "dispatch.prepare(", "it.attach(request.messages)")
     check(app/"data/model/ConversationConfig.kt", "enabledPlugins = config.enabledPlugins", "skillMode = config.skillMode")
+    updater = check(app/"utils/UpdateChecker.kt", "private val muted", "combine(checkUpdate(), muted)")
+    require(updater.index("private val muted") < updater.index("combine(checkUpdate(), muted)"), "update state initialization order")
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':
