@@ -2,7 +2,10 @@ package me.rerere.mod
 
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
+import android.os.Handler
+import android.os.Looper
+import kotlinx.coroutines.android.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
@@ -21,12 +24,16 @@ internal object PluginApprovals: Approval {
     val open=MutableStateFlow<Question?>(null)
     val attached=AtomicInteger()
     private val queue=Mutex()
+    // Always publish and clear dialog state on Android's UI looper, even for worker calls.
+    private val ui by lazy { Handler(Looper.getMainLooper()).asCoroutineDispatcher("approval-ui").immediate }
     override suspend fun ask(subject:Identity,access:Access):Boolean = withTimeoutOrNull(60000L) {
         queue.withLock {
-            if (attached.get()==0) return@withLock false
-            val question=Question(subject,access)
-            open.value=question
-            try { question.answer.await() } finally { open.compareAndSet(question,null) }
+            withContext(ui) {
+                if (attached.get()==0) return@withContext false
+                val question=Question(subject,access)
+                open.value=question
+                try { question.answer.await() } finally { open.compareAndSet(question,null) }
+            }
         }
     } ?: false
 }
