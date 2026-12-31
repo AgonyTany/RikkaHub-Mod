@@ -14,6 +14,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,6 +25,9 @@ import androidx.compose.ui.graphics.vector.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import me.rerere.mod.plugins.*
@@ -166,9 +171,13 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
             if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (state.error) item { Text(stringResource(R.string.mod_unsafe),color=MaterialTheme.colorScheme.error) }
             if (row==null) {
-                item { ListItem(headlineContent={ Text(stringResource(R.string.mod_master)) },trailingContent={
-                    Switch(!state.paused,{ enabled -> modify { if(enabled) Recovery.resume(context,lib) else lib.pause(true) } },Modifier.testTag("master"),enabled=!busy)
-                }) }
+                item {
+                    val masterLabel=stringResource(R.string.mod_master)
+                    ListItem(headlineContent={ Text(masterLabel) },trailingContent={
+                        Switch(!state.paused,{ enabled -> modify { if(enabled) Recovery.resume(context,lib) else lib.pause(true) } },
+                            Modifier.testTag("master").semantics { contentDescription=masterLabel },enabled=!busy)
+                    })
+                }
                 if (state.rows.isNotEmpty()) {
                 item { FilledTonalButton(onClick={modal="install"},enabled=!busy,modifier=Modifier.testTag("install")) {Text(installLabel)} }
                 item { OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().testTag("filter"),singleLine=true,placeholder={Text(stringResource(R.string.mod_search))}) }
@@ -197,7 +206,8 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
                                 Text("$id · ${entry.spec.version}",style=MaterialTheme.typography.bodySmall)
                                 entry.version.fault?.let { Text(stringResource(R.string.mod_suspended)+" · "+it.name,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error) }
                             }
-                            Switch(entry.version.enabled && !state.paused,{ on -> modify { lib.toggle(id,on) } },Modifier.testTag("toggle:$id"),enabled=!busy && !state.paused)
+                            Switch(entry.version.enabled && !state.paused,{ on -> modify { lib.toggle(id,on) } },
+                                Modifier.testTag("toggle:$id").semantics { contentDescription=entry.spec.name },enabled=!busy && !state.paused)
                         }
                     }
                 }
@@ -205,7 +215,8 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
                 val spec=row.spec;val v=row.version;val id=spec.id
                 item { Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text("$id · ${spec.version}",style=MaterialTheme.typography.titleMedium)
+                        Text(spec.name,Modifier.testTag("plugin-detail-name"),style=MaterialTheme.typography.titleMedium)
+                        Text("$id · ${spec.version}",style=MaterialTheme.typography.bodyMedium)
                         spec.description?.let { Text(it) }
                         Text(stringResource(R.string.mod_origin)+": "+(v.origin ?: stringResource(R.string.mod_local)))
                         if(spec.dependencies.isNotEmpty()) Text(stringResource(R.string.mod_requires)+": "+spec.dependencies.keys.joinToString())
@@ -216,8 +227,9 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
                 } }
                 item { Card(Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Text(stringResource(R.string.mod_pinned),Modifier.weight(1f))
-                        Switch(v.pinned,{on -> modify {lib.pin(id,on)}},enabled=!busy)
+                        val pinnedLabel=stringResource(R.string.mod_pinned)
+                        Text(pinnedLabel,Modifier.weight(1f))
+                        Switch(v.pinned,{on -> modify {lib.pin(id,on)}},Modifier.semantics { contentDescription=pinnedLabel },enabled=!busy)
                     }
                     if(v.origin!=null) Option(stringResource(R.string.mod_update),!busy && !v.pinned) { inspect(v.origin,id,v.catalog){
                             if(v.catalog) Marketplace(java.io.File(context.filesDir,"mod-market")).update(row).download()
@@ -304,10 +316,14 @@ private fun PermissionPage(lib:PluginLibrary,row:PluginRow?,close:()->Unit,save:
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
             row?.let { Text(it.spec.name,style=MaterialTheme.typography.titleMedium) }
             val modes=if(row==null) Mode.entries.toList() else listOf(null)+Mode.entries
-            modes.forEach { mode ->
-                Row(Modifier.fillMaxWidth().clickable { rule=rule.copy(mode=mode) },verticalAlignment=Alignment.CenterVertically) {
-                    RadioButton(rule.mode==mode,{rule=rule.copy(mode=mode)})
-                    Text(stringResource(when(mode){null->R.string.mod_inherit;Mode.DEVELOPER->R.string.mod_developer;Mode.STANDARD->R.string.mod_standard}))
+            Column(Modifier.selectableGroup()) {
+                modes.forEach { mode ->
+                    Row(Modifier.fillMaxWidth().selectable(selected=rule.mode==mode,role=Role.RadioButton,onClick={rule=rule.copy(mode=mode)})
+                        .padding(vertical=12.dp,horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+                        RadioButton(rule.mode==mode,onClick=null)
+                        Text(stringResource(when(mode){null->R.string.mod_inherit;Mode.DEVELOPER->R.string.mod_developer;Mode.STANDARD->R.string.mod_standard}))
+                    }
                 }
             }
             for (access in Access.entries.filter { row==null || it.key in row.spec.permissions }) {

@@ -24,6 +24,29 @@ class UpdateSourcesTest {
         } }) { it }
         assertEquals(3,calls);assertEquals(feed,out)
     }
+    @Test fun cancellationStopsFallbackImmediately() {
+        var calls=0
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            runBlocking {
+                UpdateSources.read({ calls++;throw kotlinx.coroutines.CancellationException("fixture cancelled") }) { it }
+            }
+        }
+        assertEquals(1,calls)
+    }
+    @Test fun badTimestampAndMultipleAssetsFallThroughWithoutParsing() = runBlocking {
+        var calls=0;var parses=0
+        val result=UpdateSources.read({ source->
+            calls++
+            when(source) {
+                UpdateSources.api->api.replace("2026-12-30T01:40:00Z","invalid-time")
+                UpdateChannel.feed->feed.replace("]}"," ,{\"name\":\"$name\",\"url\":\"$url\"}]}")
+                UpdateSources.rawFeed->feed
+                else->error("Valid raw feed should end fallback")
+            }
+        }) {text->parses++;Json.parseToJsonElement(text).jsonObject}
+        assertEquals(3,calls);assertEquals(1,parses)
+        assertEquals("3.5.0.5",result.getValue("version").jsonPrimitive.content)
+    }
     @Test fun allUnavailable() {
         assertThrows(java.io.IOException::class.java) { runBlocking { UpdateSources.read({"<html>"}) {it} } }
     }

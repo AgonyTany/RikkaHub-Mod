@@ -17,7 +17,17 @@ object BackupJobs {
         val id=UUID.randomUUID().toString()
         val done=CompletableDeferred<Unit>()
         var claimed=false
-        var job:Job?=null
+        private var job:Job?=null
+        private var cancelRequested=false
+        @Synchronized fun attachTask(task:Job) {
+            check(job==null)
+            job=task
+            if(cancelRequested) task.cancel()
+        }
+        @Synchronized fun cancelClaimed() {
+            cancelRequested=true
+            job?.cancel()
+        }
     }
     private var current:JobSpec?=null
     private val status=MutableStateFlow<String?>(null)
@@ -41,7 +51,7 @@ object BackupJobs {
     @Synchronized fun cancel(id:String?=null) {
         val spec=current ?: return
         if(id!=null && spec.id!=id) return
-        if(!spec.claimed) finish(spec,CancellationException()) else spec.job?.cancel()
+        if(!spec.claimed) finish(spec,CancellationException()) else spec.cancelClaimed()
     }
     @Synchronized internal fun finish(spec:JobSpec,cause:Throwable?) {
         spec.key?.fill('\u0000')
@@ -91,7 +101,7 @@ class BackupService:Service() {
                 }
             }
         }
-        spec.job=task
+        spec.attachTask(task)
         task.invokeOnCompletion { cause -> main.post {
             if(active==spec.id) {
                 active=null;stopForeground(STOP_FOREGROUND_REMOVE)

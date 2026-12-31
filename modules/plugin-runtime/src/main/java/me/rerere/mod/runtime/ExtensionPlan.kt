@@ -21,13 +21,26 @@ class ExtensionPlan(
     private val names = catalog.plugins.associate { it.manifest.id to it.manifest.name }
     fun entries(kind: Kind) = entries.filter { it.spec.kind == kind }
     fun slot(slot: UiSlot) = entries(Kind.UI).filter { it.spec.slot == slot }
+    // Names depend only on this immutable turn snapshot, not on the native tool list.
+    // The collision filter still runs on every call; never expose the cached list itself.
+    private val toolDescriptors by lazy {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val hex = "0123456789abcdef"
+        entries(Kind.CHAT_TOOL).map { item ->
+            val bytes = digest.digest(item.id.toByteArray())
+            val name = buildString(31) {
+                append("plugin_")
+                for (i in 0 until 12) {
+                    val octet = bytes[i].toInt() and 0xff
+                    append(hex[octet ushr 4]); append(hex[octet and 15])
+                }
+            }
+            ToolDescriptor(item,name,item.spec.description ?: names[item.owner].orEmpty())
+        }
+    }
     fun tools(native: Set<String>): List<ToolDescriptor> {
         val seen = native.toMutableSet()
-        return entries(Kind.CHAT_TOOL).mapNotNull { item ->
-            val digest = MessageDigest.getInstance("SHA-256").digest(item.id.toByteArray())
-            val name = "plugin_" + digest.take(12).joinToString("") { "%02x".format(it) }
-            if (seen.add(name)) ToolDescriptor(item,name,item.spec.description ?: names[item.owner].orEmpty()) else null
-        }
+        return toolDescriptors.filter { seen.add(it.wireName) }
     }
     suspend fun run(entry: Registration, body: String): Outcome {
         if (entry !in entries) return failure(Fault.DENIED)

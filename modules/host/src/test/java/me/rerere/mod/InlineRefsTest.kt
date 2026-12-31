@@ -35,6 +35,21 @@ class InlineRefsTest {
         assertEquals("#z",g.text.toString())
     }
 
+    @Test fun unusableNativeNameDoesNotHideOtherCandidates() {
+        fun row(id:String,name:String,enabled:Boolean=true):PluginRow {
+            val spec=me.rerere.mod.plugins.PluginManifest(
+                id,name,"1.0.0",me.rerere.mod.plugins.Category.TOOL,1,
+                contributions=listOf(me.rerere.mod.plugins.Contribution("echo",me.rerere.mod.plugins.Kind.CHAT_TOOL,
+                    me.rerere.mod.plugins.Invocation.LOAD)),
+                permissions=listOf("script.run")
+            ).also {it.validate()}
+            return PluginRow(spec,Installed("a".repeat(64),enabled=enabled),me.rerere.mod.runtime.Identity(id,"b".repeat(64)))
+        }
+        val state=LibraryState(listOf(row("broken","Bad\uE000name"),row("valid","Good"),row("disabled","Off",false)))
+        assertEquals(listOf(Mention("plugin","valid","Good")),state.pluginMentions())
+        assertTrue(state.copy(paused=true).pluginMentions().isEmpty())
+    }
+
     @Test fun mixedAndRemovedTags() {
         val refs=InlineRefs();val f=TextFieldState("＃")
         refs.insert(f,TextRange(0,1),ref)

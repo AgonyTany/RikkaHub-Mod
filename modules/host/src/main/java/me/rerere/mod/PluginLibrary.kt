@@ -11,7 +11,14 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 internal data class Installed(val hash:String, val previous:String?=null, val enabled:Boolean=false,
-    val origin:String?=null, val pinned:Boolean=false, val fault:Fault?=null, val catalog:Boolean=false)
+    val origin:String?=null, val pinned:Boolean=false, val fault:Fault?=null, val catalog:Boolean=false) {
+    init {
+        // Index metadata is validated before registering any package. Invalid history
+        // otherwise survives load and can fail blob cleanup after a committed mutation.
+        require(hash.matches(Regex("[0-9a-f]{64}")))
+        require(previous==null || previous!=hash && previous.matches(Regex("[0-9a-f]{64}")))
+    }
+}
 internal data class PluginRow(val spec: PluginManifest, val version: Installed, val subject: Identity)
 internal data class LibraryState(val rows:List<PluginRow> = emptyList(),val paused:Boolean=false,val error:Boolean=false)
 

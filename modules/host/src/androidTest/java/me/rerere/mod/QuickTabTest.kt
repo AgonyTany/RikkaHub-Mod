@@ -15,6 +15,33 @@ import org.junit.Rule
 
 class QuickTabTest {
     @get:Rule val ui=createComposeRule()
+    @Test fun narrowModeSelectorsLocalizedAndIndependent() {
+        val app=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val zh=app.createConfigurationContext(android.content.res.Configuration(app.resources.configuration).apply {
+            setLocale(java.util.Locale.SIMPLIFIED_CHINESE)
+        })
+        assertEquals("技能",zh.getString(R.string.mod_skills))
+        var skill by mutableStateOf("MIXED")
+        var plugin by mutableStateOf("MIXED")
+        val skills=app.getString(R.string.mod_skills)
+        val plugins=app.getString(R.string.mod_plugins)
+        val mixed=app.getString(R.string.mod_mixed)
+        val manual=app.getString(R.string.mod_manual)
+        ui.setContent {
+            val density=androidx.compose.ui.platform.LocalDensity.current
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density,1.5f)) {
+                MaterialTheme {
+                    Box(Modifier.width(260.dp)) {ModeSelectors(skill,plugin){s,p->skill=s;plugin=p}}
+                }
+            }
+        }
+        ui.onNodeWithText("$skills · $mixed").assertIsDisplayed().performClick()
+        ui.onNodeWithText(manual).performClick()
+        ui.onNodeWithText("$skills · $manual").assertIsDisplayed()
+        ui.onNodeWithText("$plugins · $mixed").assertIsDisplayed()
+        ui.runOnIdle {assertEquals("MANUAL",skill);assertEquals("MIXED",plugin)}
+    }
+
     @Test fun longPressMovesWithoutStealingTap() {
         var target=-1;var tapped=false;var reset=false
         ui.setContent { MaterialTheme {

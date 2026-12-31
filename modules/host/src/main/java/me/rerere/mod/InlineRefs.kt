@@ -139,12 +139,18 @@ class InlineRefs {
     }
 }
 
+internal fun LibraryState.pluginMentions():List<Mention> =
+    if (paused) emptyList() else rows.filter { row ->
+        row.version.enabled && row.spec.contributions.any { it.kind==me.rerere.mod.plugins.Kind.CHAT_TOOL }
+    }.mapNotNull { row ->
+        // Native ZIPs predating the SDK can contain an otherwise valid name with
+        // an inline marker character. One unusable label must not break the picker.
+        runCatching { Mention("plugin",row.spec.id,row.spec.name) }.getOrNull()
+    }
+
 suspend fun pluginCandidates(context:Context):List<Mention> = withContext(Dispatchers.IO) {
     val library=Libraries.get(context);library.load()
-    val state=library.state.value
-    if (state.paused) emptyList() else state.rows.filter { row ->
-        row.version.enabled && row.spec.contributions.any { it.kind==me.rerere.mod.plugins.Kind.CHAT_TOOL }
-    }.map { Mention("plugin",it.spec.id,it.spec.name) }
+    library.state.value.pluginMentions()
 }
 
 @androidx.compose.runtime.Composable

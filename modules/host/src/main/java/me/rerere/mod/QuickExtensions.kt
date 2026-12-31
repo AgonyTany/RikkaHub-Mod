@@ -110,7 +110,7 @@ fun ModeSelectors(skill:String,plugin:String,onChange:(String,String)->Unit) {
             val labels=listOf(R.string.mod_auto,R.string.mod_manual,R.string.mod_mixed,R.string.mod_disabled)
             androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
                 androidx.compose.material3.TextButton(onClick={open=true}) {
-                    val title=if(isSkill) "Skills" else androidx.compose.ui.res.stringResource(R.string.mod_plugins)
+                    val title=androidx.compose.ui.res.stringResource(if(isSkill) R.string.mod_skills else R.string.mod_plugins)
                     androidx.compose.material3.Text(title+" · "+androidx.compose.ui.res.stringResource(labels[current.ordinal]))
                 }
                 androidx.compose.material3.DropdownMenu(expanded=open,onDismissRequest={open=false}) {

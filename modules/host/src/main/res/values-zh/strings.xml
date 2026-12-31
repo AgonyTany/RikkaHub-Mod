@@ -1,5 +1,6 @@
 <resources>
     <string name="mod_plugins">插件</string>
+    <string name="mod_skills">技能</string>
     <string name="mod_desc">管理插件及其扩展功能</string>
     <string name="mod_all">全部</string>
     <string name="mod_tool">工具</string>
