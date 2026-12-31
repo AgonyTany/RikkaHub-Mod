@@ -178,6 +178,7 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
                             Column(Modifier.weight(1f)) {
                                 Text(entry.spec.name,style=MaterialTheme.typography.titleMedium)
                                 Text("$id · ${entry.spec.version}",style=MaterialTheme.typography.bodySmall)
+                                entry.version.fault?.let { Text(stringResource(R.string.mod_suspended)+" · "+it.name,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error) }
                             }
                             Switch(entry.version.enabled && !state.paused,{ on -> modify { lib.toggle(id,on) } },Modifier.testTag("toggle:$id"),enabled=!busy && !state.paused)
                         }

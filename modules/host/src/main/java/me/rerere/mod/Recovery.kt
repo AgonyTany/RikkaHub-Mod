@@ -62,6 +62,7 @@ fun RescuePanel() {
             Text(stringResource(if(problem) R.string.mod_unsafe else R.string.mod_safe_desc))
             rows.forEach { row ->
                 Text(row.spec.name+" · "+row.spec.version,style=MaterialTheme.typography.titleMedium)
+                row.version.fault?.let { Text(stringResource(R.string.mod_suspended)+" · "+it.name,color=MaterialTheme.colorScheme.error) }
                 Row {
                     if(row.version.enabled) TextButton(enabled=!busy,onClick={run {it.disableForRecovery(row.spec.id)}}) { Text(stringResource(R.string.mod_disabled)) }
                     if(row.version.previous!=null) TextButton(enabled=!busy,onClick={pending=row.spec.id}) {Text(stringResource(R.string.mod_rollback))}

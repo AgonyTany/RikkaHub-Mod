@@ -10,6 +10,33 @@ import java.io.File
 import java.util.zip.*
 
 class RecoveryTest {
+    @Test fun persistentFailureIsIsolated() {
+        val app=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(),"breaker").toFile()
+        fun plugin(id:String):ByteArray {
+            val output=java.io.ByteArrayOutputStream()
+            ZipOutputStream(output).use { zip ->
+                zip.putNextEntry(ZipEntry("plugin.json"))
+                zip.write("""{"id":"$id","name":"$id","version":"1.0.0","api":1,"category":"TOOL","permissions":["script.run"],"contributions":[{"key":"test","kind":"CHAT_TOOL","invocation":"LOAD"}]}""".toByteArray());zip.closeEntry()
+                zip.putNextEntry(ZipEntry("scripts/test.js"));zip.write("x=>{throw Error('fixture-secret')}".toByteArray());zip.closeEntry()
+            };return output.toByteArray()
+        }
+        try {
+            val registry=PluginRegistry();val rt=ScriptRuntime(app,registry);val lib=PluginLibrary(root,registry,rt)
+            for(id in listOf("bad","good")) {lib.install(plugin(id));lib.toggle(id,true)}
+            val target=registry.catalog().entries.single { it.owner=="bad" }
+            kotlinx.coroutines.runBlocking {
+                repeat(3) { assertEquals(me.rerere.mod.runtime.Outcome.Failure(me.rerere.mod.runtime.Fault.SCRIPT),rt.invoke(target,"{}")) }
+            }
+            assertEquals("good",registry.catalog().entries.single().owner)
+            assertFalse(File(root,"index.json").readText().contains("fixture-secret"))
+            val next=PluginRegistry();val reopened=PluginLibrary(root,next,ScriptRuntime(app,next));reopened.load()
+            assertEquals("good",next.catalog().entries.single().owner)
+            assertNotNull(reopened.state.value.rows.single {it.spec.id=="bad"}.version.fault)
+            reopened.toggle("bad",true);assertEquals(2,next.catalog().entries.size)
+            assertNull(reopened.state.value.rows.single {it.spec.id=="bad"}.version.fault)
+        } finally { root.deleteRecursively() }
+    }
     @Test fun frozenStartRollbackAndReport() {
         val app=InstrumentationRegistry.getInstrumentation().targetContext
         val dir=java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(),"recovery").toFile()

@@ -24,6 +24,8 @@ class ScriptRuntime internal constructor(
     }
     private val live = ConcurrentHashMap<String,Session>()
     private val slot = Mutex()
+    @Volatile private var onTrip: ((Registration,Identity,Fault)->Unit)? = null
+    fun observeTrips(listener:(Registration,Identity,Fault)->Unit) { onTrip=listener }
 
     /** Digest covers both the exact declaration and the code. Installed packages must also verify their origin. */
     fun install(manifestJson: String, scripts: Map<String,String>, assets:Map<String,String> = emptyMap()): Identity {
@@ -114,7 +116,12 @@ class ScriptRuntime internal constructor(
             if (!registry.owns(entry,session)) return failure(Fault.INACTIVE)
             if (revision != permissions.revision()) return failure(Fault.DENIED)
             if (result is Outcome.Success) session.failures = 0
-            else if (result is Outcome.Failure && result.reason != Fault.BUSY) session.failures++
+            else if (result is Outcome.Failure && result.reason in setOf(Fault.SCRIPT,Fault.TIMEOUT,Fault.WORKER,Fault.TOO_LARGE)) {
+                session.failures++
+                if (session.failures==3) withContext(NonCancellable + Dispatchers.IO) {
+                    onTrip?.invoke(entry,session.who,result.reason)
+                }
+            }
             return result
         } finally { slot.unlock() }
     }

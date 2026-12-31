@@ -11,7 +11,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 internal data class Installed(val hash:String, val previous:String?=null, val enabled:Boolean=false,
-    val origin:String?=null, val pinned:Boolean=false)
+    val origin:String?=null, val pinned:Boolean=false, val fault:Fault?=null)
 internal data class PluginRow(val spec: PluginManifest, val version: Installed, val subject: Identity)
 internal data class LibraryState(val rows:List<PluginRow> = emptyList(),val paused:Boolean=false,val error:Boolean=false)
 
@@ -25,6 +25,18 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
     private var rows=linkedMapOf<String,PluginRow>()
     private var paused=false
     private val quarantine=mutableListOf<JsonElement>()
+    init { runtime.observeTrips(::trip) }
+    @Synchronized private fun trip(entry:Registration,subject:Identity,reason:Fault) {
+        val row=rows[subject.id] ?: return
+        if(row.subject!=subject || entry !in registry.catalog().entries) return
+        registry.disable(subject.id)
+        syncDisabled(subject.id)
+        rows[subject.id]=row.copy(version=row.version.copy(enabled=false,fault=reason))
+        try {write();announce()} catch (_:Exception) {
+            // Do not reactivate a failed plugin if the index cannot be committed.
+            paused=true;registry.disableAll();announce(true)
+        }
+    }
     private fun blob(hash:String):File {
         require(hash.matches(Regex("[0-9a-f]{64}")))
         return File(blobs,"$hash.zip")
@@ -48,6 +60,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
             putJsonArray("items") { quarantine.forEach { add(it) }; rows.forEach { (id,row) -> addJsonObject {
                 val v=row.version
                 put("id",id);put("hash",v.hash);put("enabled",v.enabled);put("pinned",v.pinned)
+                v.fault?.let { put("fault",it.name) }
                 v.previous?.let { put("previous",it) };v.origin?.let { put("origin",it) }
             } } }
         }
@@ -85,7 +98,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
                 val obj=item.jsonObject
                 fun field(key:String)=obj[key]?.jsonPrimitive?.contentOrNull
                 val id=requireNotNull(field("id"))
-                val v=Installed(requireNotNull(field("hash")),field("previous"),field("enabled").toBoolean(),field("origin"),field("pinned").toBoolean())
+                val v=Installed(requireNotNull(field("hash")),field("previous"),field("enabled").toBoolean(),field("origin"),field("pinned").toBoolean(),Fault.entries.find { it.name==field("fault") })
                 val info=read(v.hash)
                 require(id==info.spec.id && id !in rows)
                 rows[id]=attach(info,v)
@@ -140,7 +153,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
     @Synchronized fun toggle(id:String,on:Boolean) = transaction {
         check(!paused)
         val row=rows.getValue(id)
-        if(on) { registry.enable(id);rows[id]=row.copy(version=row.version.copy(enabled=true)) }
+        if(on) { registry.enable(id);rows[id]=row.copy(version=row.version.copy(enabled=true,fault=null)) }
         else {registry.disable(id);syncDisabled(id)}
     }
     @Synchronized fun pause(value:Boolean) = transaction {
@@ -154,7 +167,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
         val row=rows.getValue(id);val v=row.version;val previous=requireNotNull(v.previous)
         val info=read(previous);require(info.spec.id==id)
         registry.uninstall(id);syncDisabled(id)
-        rows[id]=attach(info,v.copy(hash=previous,previous=v.hash,enabled=false))
+        rows[id]=attach(info,v.copy(hash=previous,previous=v.hash,enabled=false,fault=null))
     }
     @Synchronized fun remove(id:String) = transaction {
         registry.uninstall(id);syncDisabled(id);rows.remove(id)
