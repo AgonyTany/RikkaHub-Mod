@@ -25,10 +25,14 @@ for i in {1..120}; do
     # The app's display fixture is a fresh debug install, with no real user data or model requests.
     adb shell svc wifi disable
     adb shell svc data disable
+    # AGP 9.4.1 uses an ambiguous CSV transport for runner arguments. One
+    # generated JUnit4 suite per selected module retains all classes/rows
+    # and runs each task once, so its connected XML is not overwritten.
+    python3 ../tools/device-suites.py .
     app_result=0
-    ./gradlew :app:connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.ui.pages.setting.DisplayFontUiTest,me.rerere.rikkahub.data.ai.mcp.McpDiscoveryLifecycleTest,me.rerere.rikkahub.ui.pages.chat.DrawerUpdateVisibilityTest -Pandroid.enableAdditionalTestOutput=true --stacktrace || app_result=$?
+    ./gradlew :app:connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.mod.ci.AppDeviceSuite -Pandroid.enableAdditionalTestOutput=true --stacktrace || app_result=$?
     speech_result=0
-    ./gradlew :speech:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.tts.provider.providers.OrdinarySpeechConsumedResponseTest,me.rerere.tts.provider.providers.QwenStreamingLifecycleTest --stacktrace || speech_result=$?
+    ./gradlew :speech:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.mod.ci.SpeechDeviceSuite --stacktrace || speech_result=$?
     kill "$perf_pid" 2>/dev/null || true
     wait "$perf_pid" 2>/dev/null || true
     cat "$perf_log"
