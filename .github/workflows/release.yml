@@ -1,13 +1,42 @@
 name: RikkaHub Mod
 on:
   workflow_dispatch:
+    inputs:
+      operation:
+        description: 'Verify, seal a temporary test-signed trial, create a formal draft, or separately publish a verified draft'
+        type: choice
+        default: verify
+        options: [verify, trial, draft, publish]
+      expected_sha:
+        description: 'Exact candidate commit SHA (required for trial/draft/publish)'
+        type: string
+      expected_version:
+        description: 'Exact candidate version (required for trial/draft/publish)'
+        type: string
+      trial_recipient:
+        description: 'Single native age public recipient (trial only, never a private key)'
+        type: string
+      release_id:
+        description: 'Existing verified draft release ID (publish only)'
+        type: string
+      draft_run_id:
+        description: 'Verified original draft workflow run ID (publish only)'
+        type: string
+      proof_artifact_id:
+        description: 'Immutable proof artifact ID from that draft run (publish only)'
+        type: string
+      proof_digest:
+        description: 'Exact SHA-256 of that proof archive, from the trusted draft run (publish only)'
+        type: string
   schedule:
     - cron: '17 */6 * * *'
   push:
     branches: [main, 'dev/plugins']
 permissions:
   contents: read
-concurrency: mod-${{ github.ref }}
+concurrency:
+  group: mod-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -15,7 +44,8 @@ jobs:
       v: ${{ steps.latest.outputs.v }}
       sha: ${{ steps.latest.outputs.sha }}
       version: ${{ steps.latest.outputs.version }}
-      publish: ${{ steps.latest.outputs.publish }}
+      code: ${{ steps.latest.outputs.code }}
+      operation: ${{ steps.latest.outputs.operation }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,15 +53,25 @@ jobs:
       - id: latest
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUESTED_OPERATION: ${{ inputs.operation || 'verify' }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          TRIAL_RECIPIENT: ${{ inputs.trial_recipient }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          DRAFT_RUN_ID: ${{ inputs.draft_run_id }}
+          PROOF_ARTIFACT_ID: ${{ inputs.proof_artifact_id }}
+          PROOF_DIGEST: ${{ inputs.proof_digest }}
         run: python3 tools/resolve.py
   build:
-    needs: check
-    if: needs.check.outputs.v != ''
+    needs: [check, device]
+    if: needs.check.result == 'success' && needs.device.result == 'success' && needs.check.outputs.v != '' && needs.check.outputs.operation != 'publish'
     runs-on: ubuntu-latest
     env:
       V: ${{ needs.check.outputs.v }}
       VERSION: ${{ needs.check.outputs.version }}
+      CODE: ${{ needs.check.outputs.code }}
       UPSTREAM_SHA: ${{ needs.check.outputs.sha }}
+      OPERATION: ${{ needs.check.outputs.operation }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,10 +84,14 @@ jobs:
           persist-credentials: false
       - name: Test integration contracts and assemble source tree
         run: |
+          set -eu
           python3 -m unittest discover -s tests -v
           python3 tools/prepare.py src "$V" "$UPSTREAM_SHA"
           python3 tools/verify.py src "$VERSION"
-          tar --exclude=.git -C src -czf source.tar.gz .
+          if [ "$OPERATION" = draft ]; then
+            python3 tools/release_assets.py stamp-source --directory src --version "$VERSION" --code "$CODE" --upstream-sha "$UPSTREAM_SHA" --candidate "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"
+            tar --exclude=.git -C src -czf source.tar.gz .
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -68,22 +112,46 @@ jobs:
           cp app/build/outputs/apk/github/release/*-arm64-v8a-release*.apk ../unsigned.apk
       - name: Verify package and release identity
         run: |
+          set -eu
           aapt=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
           "$aapt" dump badging unsigned.apk > badging.txt
           grep -F "package: name='me.rerere.rikkahub'" badging.txt | grep -F "versionName='$VERSION'"
-          grep -F "native-code: 'arm64-v8a'" badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" badging.txt
+          if [ -n "$CODE" ]; then grep -F "package: name='me.rerere.rikkahub'" badging.txt | grep -F "versionCode='$CODE'"; fi
+      - name: Seal temporary-signer trial for one recipient
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/plugins' && github.repository == 'AgonyTany/RikkaHub-Mod' && github.actor == 'AgonyTany' && github.triggering_actor == 'AgonyTany' && github.run_attempt == 1 && needs.check.outputs.operation == 'trial'
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          TRIAL_RECIPIENT: ${{ inputs.trial_recipient }}
+          RIKKA_TRIAL_DEVICE_RESULT: ${{ needs.device.result }}
+        run: |
+          set -eu
+          command -v age >/dev/null || (sudo apt-get update && sudo apt-get install -y age)
+          build_tools=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          android_jar=$(find "$ANDROID_HOME/platforms" -name android.jar | sort -V | tail -1)
+          RIKKA_TRIAL_REAL_TESTS=1 RIKKA_TRIAL_BUILD_TOOLS="$build_tools" RIKKA_TRIAL_ANDROID_JAR="$android_jar" python3 -m unittest discover -s tests -p test_trial_package.py -v
+          python3 tools/trial_package.py seal --unsigned unsigned.apk --output trial.zip.age --recipient "$TRIAL_RECIPIENT" --build-tools "$build_tools" --expected-sha "$EXPECTED_SHA" --expected-version "$EXPECTED_VERSION"
       - uses: actions/upload-artifact@v4
-        if: needs.check.outputs.publish == 'true'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/plugins' && github.repository == 'AgonyTany/RikkaHub-Mod' && github.actor == 'AgonyTany' && github.triggering_actor == 'AgonyTany' && github.run_attempt == 1 && needs.check.outputs.operation == 'trial'
         with:
-          name: package
+          name: encrypted-trial-${{ github.run_id }}
+          path: trial.zip.age
+          if-no-files-found: error
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'AgonyTany/RikkaHub-Mod' && github.actor == 'AgonyTany' && github.triggering_actor == 'AgonyTany' && github.run_attempt == 1 && needs.check.outputs.operation == 'draft'
+        with:
+          name: draft-input-${{ github.run_id }}
           path: |
             unsigned.apk
             source.tar.gz
+          if-no-files-found: error
           retention-days: 2
   device:
     timeout-minutes: 25
     needs: check
-    if: needs.check.outputs.v != ''
+    if: needs.check.outputs.v != '' && needs.check.outputs.operation != 'publish'
     runs-on: ubuntu-latest
     env:
       V: ${{ needs.check.outputs.v }}
@@ -111,8 +179,8 @@ jobs:
       - name: Run isolated worker on Android emulator
         working-directory: src
         run: chmod +x gradlew && bash ../tools/device-test.sh
-  publish:
-    if: github.ref == 'refs/heads/main' && github.repository == 'AgonyTany/RikkaHub-Mod' && needs.check.outputs.publish == 'true'
+  draft:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'AgonyTany/RikkaHub-Mod' && github.actor == 'AgonyTany' && github.triggering_actor == 'AgonyTany' && github.run_attempt == 1 && needs.check.outputs.operation == 'draft'
     needs: [check, build, device]
     runs-on: ubuntu-latest
     permissions:
@@ -120,15 +188,30 @@ jobs:
     env:
       V: ${{ needs.check.outputs.v }}
       VERSION: ${{ needs.check.outputs.version }}
+      CODE: ${{ needs.check.outputs.code }}
       UPSTREAM_SHA: ${{ needs.check.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check exact draft target before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release_gate.py draft-target --candidate "$GITHUB_SHA" --tag "v$VERSION"
+      - uses: actions/checkout@v4
+        with:
+          repository: rikkahub/rikkahub
+          ref: ${{ needs.check.outputs.sha }}
+          path: release-reference
+          persist-credentials: false
+      - name: Independently recompose fixed upstream source for draft
+        run: |
+          python3 tools/prepare.py release-reference "$V" "$UPSTREAM_SHA"
+          python3 tools/verify.py release-reference "$VERSION"
       - uses: actions/download-artifact@v4
         with:
-          name: package
-      - name: Sign and verify
+          name: draft-input-${{ github.run_id }}
+      - name: Sign only the formally authorized draft
         env:
           KEY: ${{ secrets.MOD_KEY_BASE64 }}
           PASS: ${{ secrets.MOD_KEY_PASSWORD }}
@@ -139,25 +222,135 @@ jobs:
           trap 'rm -f "$k"' EXIT
           printf %s "$KEY" | base64 -d > "$k"
           tool=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          apk="RikkaHub-Mod-$VERSION-arm64-v8a.apk"
-          aapt="$(dirname "$tool")/aapt"
-          "$aapt" dump badging unsigned.apk > "$RUNNER_TEMP/badging"
-          grep -F "package: name='me.rerere.rikkahub'" "$RUNNER_TEMP/badging"
-          "$tool" sign --ks-type PKCS12 --ks "$k" --ks-pass env:PASS --out "$apk" unsigned.apk
-          "$tool" verify --verbose --print-certs "$apk" | tee cert.txt
-          fp=$(jq -r .signer baseline.json)
+          mkdir release-assets
+          apk="release-assets/RikkaHub-Mod-$VERSION-arm64-v8a.apk"
+          "$tool" sign --ks-type PKCS12 --ks "$k" --ks-pass env:PASS --v4-signing-enabled false --out "$apk" unsigned.apk
+          "$tool" verify --verbose --print-certs "$apk" > cert.txt
+          fp=$(jq -er .signer baseline.json)
           grep -Fi "certificate SHA-256 digest: $fp" cert.txt
-      - name: Publish complete release
+      - name: Seal complete asset set before remote draft creation
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -eu
           gh api "repos/rikkahub/rikkahub/releases/tags/$V" > upstream.json
           cp legacy.json update.json
+          apk="RikkaHub-Mod-$VERSION-arm64-v8a.apk"
+          mv source.tar.gz release-assets/
+          # The existing manifest CLI reads the signed APK using its working directory.
+          mv "release-assets/$apk" "$apk"
           python3 tools/manifest.py "$V" "$GITHUB_REPOSITORY"
-          tag="v$VERSION"
-          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "RikkaHub Mod $VERSION" --notes-file notes.md "RikkaHub-Mod-$VERSION-arm64-v8a.apk" source.tar.gz update.json original.json
-          gh release edit "$tag" --draft=false --latest
-      - name: Mirror released metadata for direct CDN checks
+          mv "$apk" update.json original.json release-assets/
+          tool=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          python3 tools/release_assets.py prepare --directory release-assets --version "$VERSION" --code "$CODE" --upstream-sha "$UPSTREAM_SHA" --candidate "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --aapt "$(dirname "$tool")/aapt" --apksigner "$tool" --unsigned unsigned.apk --reference-source release-reference
+      - name: Create and upload an unpublished draft only
+        id: created
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/mirror.py
+        run: |
+          set -eu
+          tag="v$VERSION"
+          python3 tools/release_gate.py draft-target --candidate "$GITHUB_SHA" --tag "$tag"
+          jq -n --arg tag "$tag" --arg target "$GITHUB_SHA" --arg title "RikkaHub Mod $VERSION" --rawfile body notes.md '{tag_name:$tag,target_commitish:$target,name:$title,body:$body,draft:true,prerelease:false}' > "$RUNNER_TEMP/draft-request.json"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/releases" --input "$RUNNER_TEMP/draft-request.json" > "$RUNNER_TEMP/draft-response.json"
+          id=$(jq -er --arg tag "$tag" --arg target "$GITHUB_SHA" 'select(.draft == true and .prerelease == false and .tag_name == $tag and .target_commitish == $target) | .id | select(type == "number" and . > 0)' "$RUNNER_TEMP/draft-response.json")
+          for path in release-assets/*; do
+            name=$(basename "$path")
+            gh api --method POST -H "Content-Type: application/octet-stream" "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$name" --input "$path" --jq .id
+          done
+          echo "release_id=$id" >> "$GITHUB_OUTPUT"
+      - name: Download actual draft assets and verify identity and SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.created.outputs.release_id }}
+        run: |
+          set -eu
+          tool=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          python3 tools/release_assets.py verify-draft --directory release-assets --version "$VERSION" --code "$CODE" --upstream-sha "$UPSTREAM_SHA" --candidate "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --release-id "$RELEASE_ID" --aapt "$(dirname "$tool")/aapt" --apksigner "$tool" --reference-source release-reference --proof-out release-readback-proof.json
+      - name: Upload independent immutable draft proof
+        id: proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: draft-release-proof-${{ github.run_id }}
+          path: release-readback-proof.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 30
+      - name: Record confirmed draft and independent proof identity
+        env:
+          RELEASE_ID: ${{ steps.created.outputs.release_id }}
+          PROOF_ARTIFACT_ID: ${{ steps.proof.outputs.artifact-id }}
+          PROOF_DIGEST: ${{ steps.proof.outputs.artifact-digest }}
+        run: |
+          set -eu
+          [[ "$PROOF_ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$PROOF_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          {
+            echo "Verified UNPUBLISHED draft ID $RELEASE_ID, version $VERSION, candidate $GITHUB_SHA."
+            echo "Draft workflow run ID $GITHUB_RUN_ID"
+            echo "Independent proof artifact ID $PROOF_ARTIFACT_ID"
+            echo "Proof archive SHA-256 $PROOF_DIGEST"
+            echo "Separate owner approval and dispatch using these exact identifiers required to publish. Proof expires after its retention period."
+          } >> "$GITHUB_STEP_SUMMARY"
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'AgonyTany/RikkaHub-Mod' && github.actor == 'AgonyTany' && github.triggering_actor == 'AgonyTany' && github.run_attempt == 1 && needs.check.outputs.operation == 'publish'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      V: ${{ needs.check.outputs.v }}
+      VERSION: ${{ needs.check.outputs.version }}
+      CODE: ${{ needs.check.outputs.code }}
+      UPSTREAM_SHA: ${{ needs.check.outputs.sha }}
+      RELEASE_ID: ${{ inputs.release_id }}
+      DRAFT_RUN_ID: ${{ inputs.draft_run_id }}
+      PROOF_ARTIFACT_ID: ${{ inputs.proof_artifact_id }}
+      PROOF_DIGEST: ${{ inputs.proof_digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rikkahub/rikkahub
+          ref: ${{ needs.check.outputs.sha }}
+          path: release-reference
+          persist-credentials: false
+      - name: Independently recompose fixed upstream source for publication
+        run: |
+          python3 tools/prepare.py release-reference "$V" "$UPSTREAM_SHA"
+          python3 tools/verify.py release-reference "$VERSION"
+      - name: Retrieve explicitly approved immutable proof from successful draft run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/release_gate.py fetch-proof --candidate "$GITHUB_SHA" --tag "v$VERSION" --run-id "$DRAFT_RUN_ID" --release-id "$RELEASE_ID" --proof-id "$PROOF_ARTIFACT_ID" --proof-digest "$PROOF_DIGEST" --output release-readback-proof.json
+      - name: Reverify previous successful exact-candidate draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir verified-release
+          tool=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          python3 tools/release_assets.py verify-existing --directory verified-release --version "$VERSION" --code "$CODE" --upstream-sha "$UPSTREAM_SHA" --candidate "$GITHUB_SHA" --run-id "$DRAFT_RUN_ID" --release-id "$RELEASE_ID" --aapt "$(dirname "$tool")/aapt" --apksigner "$tool" --reference-source release-reference --proof release-readback-proof.json
+      - name: Explicitly publish only the reviewed draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # A second readback is intentional immediately before the only public mutation.
+          tool=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          python3 tools/release_assets.py verify-draft --directory verified-release --version "$VERSION" --code "$CODE" --upstream-sha "$UPSTREAM_SHA" --candidate "$GITHUB_SHA" --run-id "$DRAFT_RUN_ID" --release-id "$RELEASE_ID" --aapt "$(dirname "$tool")/aapt" --apksigner "$tool" --reference-source release-reference --proof release-readback-proof.json
+          python3 tools/release_gate.py current-target --candidate "$GITHUB_SHA" --tag "v$VERSION"
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false -f make_latest=true > "$RUNNER_TEMP/published-release.json"
+          jq -e --arg tag "v$VERSION" --arg sha "$GITHUB_SHA" 'select(.draft == false and .prerelease == false and .tag_name == $tag and .target_commitish == $sha)' "$RUNNER_TEMP/published-release.json" >/dev/null
+      - name: Verify the now-public exact asset set before mirroring
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tool=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          python3 tools/release_assets.py verify-published --directory verified-release --version "$VERSION" --code "$CODE" --upstream-sha "$UPSTREAM_SHA" --candidate "$GITHUB_SHA" --run-id "$DRAFT_RUN_ID" --release-id "$RELEASE_ID" --aapt "$(dirname "$tool")/aapt" --apksigner "$tool" --reference-source release-reference --proof release-readback-proof.json
+          cp verified-release/original.json original.json
+          python3 tools/mirror.py
