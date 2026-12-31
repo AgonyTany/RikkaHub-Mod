@@ -124,6 +124,66 @@ class JvmReportsTest(unittest.TestCase):
             source.write_text(original.replace('@Test fun', '@Test private fun',1))
             with self.assertRaisesRegex(ValueError,'Unsupported test declaration'):
                 gate.verify_source_inventory(root)
+    def test_selected_variants_have_agp_9_4_host_tests_and_exact_xml_roots(self):
+        # AGP 9.4.1 BooleanOption/VariantManager enable host unit tests only
+        # for the tested (debug) build type by default. AI intentionally tests
+        # release, where BuildConfig.DEBUG is false and Android log calls are
+        # absent from the ordinary provider request path.
+        expected={
+            'restore-journal': ':app:testGithubDebugUnitTest',
+            'common': ':common:testDebugUnitTest',
+            'speech': ':speech:testDebugUnitTest',
+            'ai': ':ai:testReleaseUnitTest',
+            'search': ':search:testDebugUnitTest',
+            'oauth': ':oauth:testDebugUnitTest',
+            'mediagen': ':mediagen:testDebugUnitTest',
+        }
+        option='-Pandroid.onlyEnableUnitTestForTheTestedBuildType=false'
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            for module,paths in gate.SOURCE_FILES.items():
+                classes={split_identity(i)[0] for i in REQUIRED[module]}
+                for path in paths:
+                    source=root/path
+                    source.parent.mkdir(parents=True,exist_ok=True)
+                    owner=next(c for c in classes if c.rsplit('.',1)[1]==source.stem)
+                    package,cls=owner.rsplit('.',1)
+                    source.write_text(f'package {package}\nclass {cls} {{}}\n')
+            commands=gate.selected_commands(root)
+            self.assertEqual(len(commands),len(expected))
+            self.assertEqual(gate.TASKS,expected)
+            actual={command[1]:command for command in commands}
+            self.assertEqual(set(actual),set(expected.values()))
+            for module,task in expected.items():
+                command=actual[task]
+                module_path=Path(*task.split(':')[1:-1])
+                self.assertEqual(gate.REPORT_ROOTS[module],module_path/'build/test-results'/task.split(':')[-1])
+                args=command[2:]
+                # Model the documented registration prerequisite, not a
+                # substitute for invoking real Android Gradle tasks in CI.
+                opts=[x for x in args if x.startswith('-P')]
+                self.assertEqual(opts,[option] if module=='ai' else [],module)
+                if module=='ai':
+                    self.assertIn(option,args)
+                filters=[x for x in args if not x.startswith('-P')]
+                classes={split_identity(i)[0] for i in REQUIRED[module]}
+                self.assertEqual(len(filters),2*len(classes),module)
+                self.assertTrue(all(x=='--tests' for x in filters[::2]),module)
+                self.assertEqual(set(filters[1::2]),classes,module)
+            for module in gate.MODS:
+                self.assertEqual(gate.REPORT_ROOTS[module],Path('mod')/module/'build/test-results/testDebugUnitTest')
+        # A complete AI report from debug cannot satisfy the selected
+        # release variant's exact XML gate.
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);self.fixture(root)
+            release=root/gate.REPORT_ROOTS['ai']
+            release.rename(release.with_name('testDebugUnitTest'))
+            wrong=self.checked(root)
+            self.assertNotEqual(wrong.returncode,0)
+            self.assertIn('JVM FAILURE required test missing/duplicated ai',wrong.stdout)
+            release.with_name('testDebugUnitTest').rename(release)
+            self.assertEqual(self.checked(root).returncode,0)
+
     def test_parameterized_inventory_requires_each_actual_named_case(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'ExampleParameterizedTest.kt'

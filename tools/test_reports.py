@@ -102,6 +102,12 @@ def selected_commands(root):
         if len(classes)!=len(set(classes)):
             raise ValueError(f'Duplicate Gradle class filter: {module}')
         args=['./gradlew',task]
+        if module == 'ai':
+            # AGP 9.0+ defaults host unit tests to only the tested build type
+            # (debug). Keep AI's intentional release variant: request logging
+            # is disabled there, rather than mocking Android APIs in JVM tests.
+            # This supported option is scoped to this test invocation only.
+            args.append('-Pandroid.onlyEnableUnitTestForTheTestedBuildType=false')
         for classname in classes:
             args += ['--tests',classname]
         results.append(args)
