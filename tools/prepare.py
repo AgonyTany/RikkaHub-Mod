@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +14,23 @@ BASE = json.loads((ROOT / 'baseline.json').read_text())
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def sdk_fixtures():
+    """Build the public SDK inputs before patching; never include them in main assets."""
+    from plugin_sdk import pack
+    sources = {
+        'basic-tool.zip': ROOT / 'sdk/templates/basic-tool',
+        'text-count.zip': ROOT / 'sdk/examples/text-count',
+        'text-format.zip': ROOT / 'sdk/examples/text-format',
+    }
+    with tempfile.TemporaryDirectory(prefix='rikka-sdk-') as tmp:
+        result = {}
+        for name, source in sources.items():
+            archive = Path(tmp) / name
+            pack(source, archive)
+            result[name] = archive.read_bytes()
+        return result
 
 
 def compose(target, version, expected):
@@ -42,6 +60,7 @@ def compose(target, version, expected):
     require({'10-build.patch','20-chatgpt.patch','30-telemetry.patch','40-updates.patch','50-isolation.patch','60-chat-extensions.patch','70-manager.patch','80-quick-panel.patch','90-inline.patch','95-dispatch.patch','100-backup.patch','110-recovery.patch'}.issubset({p.name for p in patches}), 'missing patch set')
     # One git-apply operation: conflicts reject the whole set, no partial application.
     git('apply', '--check', '--whitespace=error', *map(str, patches))
+    fixtures = sdk_fixtures()
     git('apply', '--whitespace=error', *map(str, patches))
     new = gradle.read_text()
     for key, value in [('versionName',json.dumps(f'{version}.{rev}')),('versionCode',str(code*100+rev))]:
@@ -49,6 +68,11 @@ def compose(target, version, expected):
         require(n == 1, 'missing version field')
     gradle.write_text(new)
     shutil.copytree(ROOT / 'modules', target / 'mod', ignore=shutil.ignore_patterns('build','.gradle'))
+    sdk_assets = target / 'mod/host/src/androidTest/assets/sdk'
+    sdk_assets.mkdir(parents=True, exist_ok=False)
+    for name, data in fixtures.items():
+        with (sdk_assets / name).open('xb') as output:
+            output.write(data)
     (target/'MODIFICATIONS.md').write_text((ROOT/'docs/changes.md').read_text()+f'\nUpstream: {version} ({expected})\n')
     git('diff','--check')
     print(f'{version}.{rev} versionCode={code*100+rev} patches={len(patches)}')

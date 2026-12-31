@@ -42,6 +42,9 @@ for i in {1..120}; do
     grep -r --include='*.xml' 'unsupportedLocalArchiveDoesNotInstall' mod/host/build/outputs/androidTest-results
     grep -r --include='*.xml' 'importedStaticSkillsRunAndRemainReversible' mod/host/build/outputs/androidTest-results
     grep -r --include='*.xml' 'corruptNativeZipUsesOriginalError' mod/host/build/outputs/androidTest-results
+    grep -r --include='*.xml' 'loadExampleRunsAfterNativeInstall' mod/host/build/outputs/androidTest-results
+    grep -r --include='*.xml' 'directExampleRequiresPermissionAndReturnsResult' mod/host/build/outputs/androidTest-results
+    grep -r --include='*.xml' 'templateExampleRunsAfterNativeInstall' mod/host/build/outputs/androidTest-results
     exit 0
   fi
   sleep 3

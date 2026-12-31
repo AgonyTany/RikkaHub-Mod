@@ -1,7 +1,7 @@
 """Regression gates for the original four integrations, applied to the generated tree."""
 import sys
 from pathlib import Path
-from prepare import BASE, require
+from prepare import BASE, require, sdk_fixtures
 
 
 def verify(target, version):
@@ -54,6 +54,12 @@ def verify(target, version):
                  "R.string.chat_generation_network_retrying,\n            context.getString(reason),",
                  "attempt.retry,", "attempt.maxRetries,")
     require("NetworkReason.describe(" not in chat, "retry wording must come from upstream")
+    # SDK sample Android tests must run the exact public packer output.
+    fixtures = sdk_fixtures()
+    sdk = target/'mod/host/src/androidTest/assets/sdk'
+    require(sdk.is_dir() and {p.name for p in sdk.iterdir()} == set(fixtures), 'missing or extra SDK test fixture')
+    require(all((sdk/name).read_bytes()==data for name,data in fixtures.items()), 'SDK test fixture differs from developer ZIP')
+    require(not (target/'mod/host/src/main/assets/sdk').exists(), 'SDK fixtures must not be installed as app resources')
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':

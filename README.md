@@ -21,4 +21,4 @@ APK 签名证书 SHA-256：`67:AB:7A:2F:65:91:75:7F:D7:00:D5:D4:ED:F1:16:12:F6:5
 
 `patches/` 仅保存宿主接入差异，按序统一预检；不得跳过冲突。`modules/` 原样映射到上游 `mod/`，现有 `:mod:host`、`:mod:plugin-api`、`:mod:plugin-core`，后续按实际实现增加模块。`tools/resolve.py` 负责校验发布目标，`tools/manifest.py` 生成原包名版清单；旧共存版沿用 `legacy.json`。正式发行需递增修订号或采用更新的上游版本。更新前先在开发分支重跑验证。正式签名只在独立的发布任务执行。
 
-[阶段 02：宿主 SDK 与生命周期](docs/phase02.md)
+[阶段 02：宿主 SDK 与生命周期](docs/phase02.md) · [阶段 13：第三方静态技能兼容](docs/phase13.md) · [SDK v1 开发指南、模板与示例](docs/sdk.md)

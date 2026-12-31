@@ -1,0 +1,17 @@
+{
+  "id": "example.echo",
+  "name": "Echo example",
+  "version": "1.0.0",
+  "api": 1,
+  "category": "TOOL",
+  "description": "Return supplied text without using network or external services.",
+  "permissions": ["script.run", "chat.current"],
+  "contributions": [
+    {
+      "key": "echo",
+      "kind": "CHAT_TOOL",
+      "invocation": "DIRECT",
+      "description": "Return the supplied text unchanged."
+    }
+  ]
+}

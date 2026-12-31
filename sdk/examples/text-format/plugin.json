@@ -1,0 +1,17 @@
+{
+  "id": "example.sdk.text-format",
+  "name": "Text Format",
+  "version": "1.0.0",
+  "category": "TOOL",
+  "api": 1,
+  "description": "Trim lines, discard empty lines and add numbering to the supplied text.",
+  "permissions": ["script.run", "chat.current"],
+  "contributions": [
+    {
+      "key": "main",
+      "kind": "CHAT_TOOL",
+      "invocation": "DIRECT",
+      "description": "Number non-empty lines in text. Accepts CRLF, LF and CR. Input limit: 4096 UTF-16 code units."
+    }
+  ]
+}

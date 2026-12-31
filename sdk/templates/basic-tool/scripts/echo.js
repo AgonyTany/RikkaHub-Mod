@@ -1,0 +1,1 @@
+args => ({text: args.input})

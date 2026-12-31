@@ -1,0 +1,17 @@
+{
+  "id": "example.sdk.text-count",
+  "name": "Text Count",
+  "version": "1.0.0",
+  "category": "TOOL",
+  "api": 1,
+  "description": "Count Unicode code points and non-whitespace code points in supplied text.",
+  "permissions": ["script.run"],
+  "contributions": [
+    {
+      "key": "main",
+      "kind": "CHAT_TOOL",
+      "invocation": "LOAD",
+      "description": "Count Unicode code points (not grapheme clusters) and non-whitespace code points. Input limit: 4096 UTF-16 code units."
+    }
+  ]
+}
