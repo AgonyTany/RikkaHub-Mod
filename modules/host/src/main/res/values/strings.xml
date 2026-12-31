@@ -31,6 +31,8 @@
     <string name="mod_allow">Always allow</string>
     <string name="mod_deny">Always deny</string>
     <string name="mod_notice">Only install trusted packages. New or updated versions start disabled. Updates disable dependent plugins.</string>
+    <string name="mod_compat_preview">Only static skill text is imported. The plugin starts disabled. Once enabled, select a skill manually with $ in chat. Hooks and external code are not supported.</string>
+    <string name="mod_compat_unsupported">Invalid or unsupported ZIP. Third-party imports must be static skill packages without hooks or executable files.</string>
     <string name="mod_invalid">Could not complete. Check the package, source, permissions and dependencies.</string>
     <string name="mod_ready">Up to date</string>
     <string name="mod_unsafe">Some plugins could not be restored. Automatic activation stopped.</string>

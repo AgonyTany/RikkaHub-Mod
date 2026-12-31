@@ -31,6 +31,8 @@
     <string name="mod_allow">始终允许</string>
     <string name="mod_deny">始终拒绝</string>
     <string name="mod_notice">仅安装可信来源的插件。新装或更新后默认关闭，依赖它的插件也会停用。</string>
+    <string name="mod_compat_preview">仅导入静态技能文本，安装后默认停用。启用后，请在聊天中输入 $ 手动选择技能。不支持钩子或外部代码。</string>
+    <string name="mod_compat_unsupported">ZIP 无效或不受支持。第三方包仅支持静态技能，不支持钩子或可执行文件。</string>
     <string name="mod_invalid">操作未完成，请检查安装包、来源、权限和依赖。</string>
     <string name="mod_ready">已是最新版本</string>
     <string name="mod_unsafe">部分插件恢复失败，已停止自动启用。</string>

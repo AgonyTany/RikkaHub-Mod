@@ -38,6 +38,10 @@ for i in {1..120}; do
     grep -r --include='*.xml' 'marketInstallOffline' mod/host/build/outputs/androidTest-results
     grep -r --include='*.xml' 'reviewBatchBeforeUpdating' mod/host/build/outputs/androidTest-results
     grep -r --include='*.xml' 'cachedDetailsBlockUpgradeUntilRefresh' mod/host/build/outputs/androidTest-results
+    grep -r --include='*.xml' 'localCompatiblePreviewThenInstall' mod/host/build/outputs/androidTest-results
+    grep -r --include='*.xml' 'unsupportedLocalArchiveDoesNotInstall' mod/host/build/outputs/androidTest-results
+    grep -r --include='*.xml' 'importedStaticSkillsRunAndRemainReversible' mod/host/build/outputs/androidTest-results
+    grep -r --include='*.xml' 'corruptNativeZipUsesOriginalError' mod/host/build/outputs/androidTest-results
     exit 0
   fi
   sleep 3

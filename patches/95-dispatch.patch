@@ -1,12 +1,14 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
-index bbfe2bd..8f23dc1 100644
+index bbfe2bd..5200d42 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
-@@ -50,6 +50,13 @@ class ChatToolFactory(
+@@ -50,6 +50,15 @@ class ChatToolFactory(
      private val backgroundShellManager: BackgroundShellManager,
      private val documentReader: DocumentReader,
  ) {
-+    suspend fun loadSelectedSkill(name: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++    suspend fun loadSelectedSkill(id: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++        if (me.rerere.mod.CompatibleSkills.recognizes(id)) return@withContext me.rerere.mod.CompatibleSkills.load(context, id)
++        val name = me.rerere.mod.CompatibleSkills.localName(id)
 +        val skill = requireNotNull(skillManager.findSkill(name)) { "Skill unavailable: $name" }
 +        val file = skill.skillFile.canonicalFile
 +        require(file.parentFile == skill.skillDir.canonicalFile && file.isFile && file.length() <= 1024 * 1024) { "Invalid skill: $name" }
@@ -16,7 +18,7 @@ index bbfe2bd..8f23dc1 100644
      suspend fun createTools(
          settings: Settings,
          assistant: Assistant,
-@@ -57,6 +64,7 @@ class ChatToolFactory(
+@@ -57,6 +66,7 @@ class ChatToolFactory(
          conversationId: Uuid,
          workspaceCwd: String? = null,
          documents: List<UIMessagePart.Document> = emptyList(),
@@ -24,7 +26,7 @@ index bbfe2bd..8f23dc1 100644
      ): List<Tool> {
          val workspaces = workspaceRepository.readyWorkspacesOf(assistant, workspaceCwd)
          val tools = buildList {
-@@ -79,7 +87,7 @@ class ChatToolFactory(
+@@ -79,7 +89,7 @@ class ChatToolFactory(
                  createSkillTools(
                      enabledSkills = assistant.enabledSkills,
                      allSkills = if (assistant.enabledSkills.isEmpty()) emptyList() else skillManager.listSkills(),

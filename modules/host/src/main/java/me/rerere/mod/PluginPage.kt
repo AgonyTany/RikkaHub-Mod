@@ -53,7 +53,7 @@ object PluginBootstrap {
     }
 }
 
-private data class Candidate(val bytes:ByteArray,val origin:String?,val spec:PluginManifest,val updating:String?,val catalog:Boolean)
+private data class Candidate(val bytes:ByteArray,val origin:String?,val spec:PluginManifest,val updating:String?,val catalog:Boolean,val converted:Boolean)
 
 @Composable
 fun PluginPage(back:()->Unit) {
@@ -109,14 +109,23 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
         scope.launch {
             try { operation() }
             catch (e:CancellationException) { throw e }
+            catch (_:CompatiblePackage.Unsupported) { scope.launch { snack.showSnackbar(context.getString(R.string.mod_compat_unsupported)) } }
             catch (_:Exception) { scope.launch { snack.showSnackbar(context.getString(R.string.mod_invalid)) } }
             finally { busy=false }
         }
     }
     fun modify(action:()->Unit) = perform { withContext(Dispatchers.IO) { action() } }
-    fun inspect(origin:String?,expected:String?,catalog:Boolean=false,read:()->ByteArray) = perform {
+    fun inspect(origin:String?,expected:String?,catalog:Boolean=false,localZip:Boolean=false,read:()->ByteArray) = perform {
         val candidate=withContext(Dispatchers.IO) {
-            val bytes=read();val spec=PluginPackage.read(bytes).spec
+            val original=read()
+            val (bytes,spec)=try { original to PluginPackage.read(original).spec } catch (e:Exception) {
+                if(!localZip || origin!=null || catalog || expected!=null) throw e
+                // Only known local third-party formats get the compatibility warning.
+                // Preserve the original native error when no foreign format was recognized.
+                val converted=try { CompatiblePackage.convert(original) }
+                    catch (_:CompatiblePackage.Unrecognized) { throw e }
+                converted to PluginPackage.read(converted).spec
+            }
             require(expected==null || spec.id==expected)
             val current=state.rows.find { it.spec.id==spec.id }
             val repo=origin?.let { GitHubSource.normalize(it).substringBefore("/releases/") }
@@ -125,12 +134,12 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
                 if (current.version.hash==bytes.digest()) return@withContext null
                 require(!PluginManifest.meets(current.spec.version,spec.version))
             }
-            Candidate(bytes,repo,spec,current?.spec?.id,catalog)
+            Candidate(bytes,repo,spec,current?.spec?.id,catalog,bytes!==original)
         }
         if (candidate==null) snack.showSnackbar(context.getString(R.string.mod_ready)) else pending=candidate
     }
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if(uri!=null) inspect(null,null) { requireNotNull(context.contentResolver.openInputStream(uri)).use { it.bounded(PluginPackage.MAX) } }
+        if(uri!=null) inspect(null,null,localZip=true) { requireNotNull(context.contentResolver.openInputStream(uri)).use { it.bounded(PluginPackage.MAX) } }
     }
     if (modal=="permissions") {
         PermissionPage(lib,row,{modal=""}) { next->modify { lib.runtime.permissions.replace(next) } }
@@ -246,6 +255,7 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
             val spec=candidate.spec
             Text("${spec.name} · ${spec.version}",style=MaterialTheme.typography.titleMedium)
             Text(spec.id + " · " + (candidate.origin ?: stringResource(R.string.mod_local)),color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(candidate.converted) Text(stringResource(R.string.mod_compat_preview))
             Text(Access.entries.filter { it.key in spec.permissions }.map { permissionName(it) }.joinToString())
             val old=state.rows.firstOrNull { it.spec.id==spec.id }
             if (old!=null) {

@@ -123,7 +123,7 @@ index a70deab..1f27846 100644
                              .padding(bottom = 2.dp)
                              .fillMaxSize(),
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/completion/ChatCompletionProvider.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/completion/ChatCompletionProvider.kt
-index 2c7a73b..41510f5 100644
+index 2c7a73b..283f197 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/completion/ChatCompletionProvider.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/completion/ChatCompletionProvider.kt
 @@ -23,6 +23,7 @@ data class ChatCompletionItem(
@@ -150,8 +150,8 @@ index 2c7a73b..41510f5 100644
 +        val refs = if (query.type == "plugin") me.rerere.mod.pluginCandidates(app) else {
 +            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
 +                skills.listSkills().mapNotNull { skill ->
-+                    runCatching { me.rerere.mod.Mention("skill", skill.name, skill.name) }.getOrNull()
-+                }
++                    runCatching { me.rerere.mod.Mention("skill", me.rerere.mod.CompatibleSkills.localId(skill.name), skill.name) }.getOrNull()
++                } + me.rerere.mod.CompatibleSkills.candidates(app)
 +            }
 +        }
 +        val matches = refs.filter { it.name.contains(query.term, ignoreCase = true) }

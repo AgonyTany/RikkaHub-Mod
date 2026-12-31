@@ -67,7 +67,7 @@ internal object PluginPackage {
             require(name.matches(Regex("[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,96}")))
             name to content.decodeToString(throwOnInvalidSequence=true)
         }.toMap()
-        return BundleInfo(spec,raw,scripts,icon,resources)
+        return BundleInfo(spec,raw,scripts,icon,resources).also { CompatiblePackage.validateNative(it,data.keys) }
     }
 }
 
