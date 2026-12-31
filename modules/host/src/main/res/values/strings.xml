@@ -97,6 +97,8 @@
     <string name="mod_backup_failure">Backup failed. Check storage and file access.</string>
     <string name="mod_safe_plugins">Pause and manage plugins</string>
     <string name="mod_safe_desc">Plugins are paused. Disable or roll back affected plugins. Resume from plugin settings after entering the app.</string>
+    <string name="mod_policy_recover">Recover plugin permissions</string>
+    <string name="mod_policy_recover_desc">Permission data is missing or damaged. Rebuild safe defaults without restoring any old grants. Plugins remain paused until you explicitly review and resume them.</string>
     <string name="mod_safe_export">Export full crash report</string>
     <string name="mod_safe_done">Report exported. Review personal information before sharing.</string>
     <string name="mod_safe_failure">Could not export crash report</string>

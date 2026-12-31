@@ -22,6 +22,23 @@ internal data class Installed(val hash:String, val previous:String?=null, val en
 internal data class PluginRow(val spec: PluginManifest, val version: Installed, val subject: Identity)
 internal data class LibraryState(val rows:List<PluginRow> = emptyList(),val paused:Boolean=false,val error:Boolean=false)
 
+// Keep unrecognized records as evidence rather than treating them as installable rows.
+internal fun JsonElement.isQuarantinedRecord() =
+    (this as? JsonObject)?.get("quarantined")==JsonPrimitive(true)
+internal fun JsonElement.quarantinedRecord():JsonObject =
+    if(this is JsonObject) JsonObject(this+("quarantined" to JsonPrimitive(true)))
+    else buildJsonObject { put("quarantined",true);put("record",this@quarantinedRecord) }
+internal fun JsonElement.declaredPluginId():String? {
+    val id=(this as? JsonObject)?.get("id") as? JsonPrimitive ?: return null
+    return id.content.takeIf { id.isString && it.length in 1..96 && it.matches(Regex("[a-z][a-z0-9_-]*(?:[.][a-z0-9_-]+)*")) }
+}
+internal fun JsonElement.declaredPackageHashes():List<String> {
+    val obj=this as? JsonObject ?: return emptyList()
+    return listOf("hash","previous").mapNotNull { key ->
+        (obj[key] as? JsonPrimitive)?.takeIf { it.isString && it.content.matches(Regex("[0-9a-f]{64}")) }?.content
+    }
+}
+
 /** Immutable blob store + atomically replaced index. Installation never evaluates a downloaded script. */
 internal class PluginLibrary(private val root: File,private val registry:PluginRegistry,val runtime:ScriptRuntime) {
     private val index=File(root,"index.json")
@@ -64,22 +81,22 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
     private fun write() {
         val data=buildJsonObject {
             put("schema",1);put("paused",paused)
-            putJsonArray("items") { quarantine.forEach { add(it) }; rows.forEach { (id,row) -> addJsonObject {
+            putJsonArray("items") { rows.forEach { (id,row) -> addJsonObject {
                 val v=row.version
                 put("id",id);put("hash",v.hash);put("enabled",v.enabled);put("pinned",v.pinned);put("catalog",v.catalog)
                 v.fault?.let { put("fault",it.name) }
                 v.previous?.let { put("previous",it) };v.origin?.let { put("origin",it) }
-            } } }
+            } }; quarantine.forEach { add(it.quarantinedRecord()) } }
         }
         atomic(index,data.toString().toByteArray())
     }
-    private fun announce(error:Boolean=false) { mutable.value=LibraryState(rows.values.toList(),paused,error || quarantine.isNotEmpty()) }
+    private fun announce(error:Boolean=false) { mutable.value=LibraryState(rows.values.toList(),paused,error || quarantine.isNotEmpty() || !runtime.permissions.isHealthy()) }
     private fun attach(info:BundleInfo,v:Installed): PluginRow {
         val identity=runtime.install(info.source,info.handlers,info.resources)
         return PluginRow(info.spec,v,identity)
     }
     private fun activate() {
-        if (!paused) registry.enableAll(rows.filterValues { it.version.enabled }.keys)
+        if (!paused) { check(runtime.permissions.isHealthy()); registry.enableAll(rows.filterValues { it.version.enabled }.keys) }
     }
     @Synchronized fun emergencyPause() {
         registry.disableAll()
@@ -93,41 +110,79 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
     }
     @Synchronized fun load(forcePaused:Boolean = false) {
         if (loaded) return
-        if (!index.exists()) { loaded=true;return }
+        if (!index.exists()) { loaded=true;paused=forcePaused || !runtime.permissions.isHealthy();announce();return }
         try {
             val data=Json.parseToJsonElement(index.inputStream().use { it.bounded(512*1024) }.decodeToString()).jsonObject
             require(data.getValue("schema").jsonPrimitive.int==1)
-            paused=forcePaused || data.getValue("paused").jsonPrimitive.boolean
+            paused=forcePaused || data.getValue("paused").jsonPrimitive.boolean || !runtime.permissions.isHealthy()
             val items=data.getValue("items").jsonArray
             require(items.size<=128)
             quarantine.clear()
+            // Count all declared unmarked identities before loading any package; a
+            // missing or damaged archive must not remove a recorded ambiguity.
+            val ambiguous=items.asSequence().filterNot { it.isQuarantinedRecord() }
+                .mapNotNull { it.declaredPluginId() }.groupingBy { it }.eachCount()
+                .filterValues { it>1 }.keys
+            var normalized=false
             for (item in items) try {
                 val obj=item.jsonObject
+                if(obj.isQuarantinedRecord()) { quarantine.add(item);continue }
                 fun field(key:String)=obj[key]?.jsonPrimitive?.contentOrNull
-                val id=requireNotNull(field("id"))
+                val id=requireNotNull(obj.declaredPluginId())
                 val v=Installed(requireNotNull(field("hash")),field("previous"),field("enabled").toBoolean(),field("origin"),field("pinned").toBoolean(),Fault.entries.find { it.name==field("fault") },field("catalog").toBoolean())
                 val info=read(v.hash)
-                require(id==info.spec.id && id !in rows)
+                require(id==info.spec.id)
+                if(id in rows) { quarantine.add(item);normalized=true;continue }
                 rows[id]=attach(info,v)
-            } catch (_: Exception) { quarantine.add(item) }
+            } catch (_: Exception) { quarantine.add(item);normalized=true }
+            // A legacy unmarked duplicate cannot prove which version was intentionally enabled.
+            // Preserve the accepted row, but require explicit reenable for ambiguous IDs.
+            ambiguous.forEach(::syncDisabled)
+            // Commit normalized quarantine metadata before activation so ordinary
+            // export can preserve it without needing damaged/missing blobs. On an
+            // unavailable index, keep all records in memory and fail paused.
+            if(normalized || ambiguous.isNotEmpty()) {
+                try { write() } catch (_:Exception) { paused=true }
+            }
             loaded=true
             try { activate();announce() } catch (_: Exception) { paused=true;announce(true) }
         } catch (e:Exception) {
             rows.keys.toList().forEach { registry.uninstall(it) };rows.clear();paused=true;announce(true);throw e
         }
     }
+    private fun activeIds()=registry.catalog().plugins.filter { it.state==PluginState.ACTIVE }.mapTo(linkedSetOf()) { it.manifest.id }
     private fun transaction(action:()->Unit) {
         load()
-        val old=LinkedHashMap(rows);val oldPaused=paused; val broken=quarantine.toList()
+        val old=LinkedHashMap(rows);val oldPaused=paused;val broken=quarantine.toList();val oldActive=activeIds()
         try { action();write();announce() }
         catch (e:Exception) {
-            registry.disableAll()
-            (rows.keys+old.keys).distinct().forEach { id -> if(registry.catalog().plugins.any { it.manifest.id==id }) registry.uninstall(id) }
-            rows.clear();paused=oldPaused;quarantine.clear();quarantine.addAll(broken)
-            for ((id,row) in old) rows[id]=attach(read(row.version.hash),row.version)
-            activate();announce();throw e
+            try {
+                // Failed validation or an index write must not tear down unrelated registrations.
+                // Replace only installed definitions that changed or disappeared, then restore the
+                // former active set. Already-active unchanged sessions retain their generation.
+                val actual=registry.catalog().plugins.associateBy { it.manifest.id }
+                val changed=(actual.keys+old.keys).filter { id ->
+                    val before=old[id];before==null || actual[id]?.manifest!=before.spec ||
+                        rows[id]?.version?.hash!=before.version.hash
+                }
+                changed.filter { it in actual }.forEach(registry::uninstall)
+                val restored=LinkedHashMap(old)
+                for (id in changed) old[id]?.let { restored[id]=attach(read(it.version.hash),it.version) }
+                rows=restored;paused=oldPaused;quarantine.clear();quarantine.addAll(broken)
+                (activeIds()-oldActive).forEach(registry::disable)
+                if(activeIds()!=oldActive) registry.enableAll(oldActive)
+                announce()
+            } catch (rollback:Exception) {
+                e.addSuppressed(rollback)
+                // A real recovery failure is different from an ordinary rejected mutation.
+                // Fail closed rather than expose a partially restored registration table.
+                paused=true
+                runCatching { registry.disableAll() }.exceptionOrNull()?.let(e::addSuppressed)
+                announce(true)
+            }
+            throw e
         }
-        val keep=rows.values.flatMap { listOfNotNull(it.version.hash,it.version.previous) }.toSet()
+        val keep=(rows.values.flatMap { listOfNotNull(it.version.hash,it.version.previous) }+quarantine.flatMap { it.declaredPackageHashes() }).toSet()
         old.values.flatMap { listOfNotNull(it.version.hash,it.version.previous) }.distinct().filterNot { it in keep }.forEach { blob(it).delete() }
     }
     @Synchronized fun install(payload: ByteArray, source:String?=null, updateOf:String?=null, catalog:Boolean=false) {
@@ -149,7 +204,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
             if (old!=null) { registry.uninstall(id);syncDisabled(id) }
             rows[id]=attach(info,Installed(hash,old?.version?.hash,origin=origin,catalog=catalog))
             if(repair!=null) quarantine.remove(repair)
-        } } catch(e:Exception) { if(rows.values.none { it.version.hash==hash || it.version.previous==hash }) blob(hash).delete();throw e }
+        } } catch(e:Exception) { if(rows.values.none { it.version.hash==hash || it.version.previous==hash } && quarantine.none { hash in it.declaredPackageHashes() }) blob(hash).delete();throw e }
     }
     private fun syncDisabled(id:String) {
         val off=mutableSetOf(id)
@@ -160,14 +215,21 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
         off.forEach { key -> rows[key]?.let { rows[key]=it.copy(version=it.version.copy(enabled=false)) } }
     }
     @Synchronized fun toggle(id:String,on:Boolean) = transaction {
-        check(!paused)
+        check(!paused && runtime.permissions.isHealthy())
         val row=rows.getValue(id)
         if(on) { registry.enable(id);rows[id]=row.copy(version=row.version.copy(enabled=true,fault=null)) }
         else {registry.disable(id);syncDisabled(id)}
     }
     @Synchronized fun pause(value:Boolean) = transaction {
+        check(value || runtime.permissions.isHealthy())
         paused=value
         if(value) registry.disableAll() else activate()
+    }
+    @Synchronized fun recoverPermissions() {
+        load()
+        check(paused && !runtime.permissions.isHealthy())
+        // Commit the paused index before replacing unavailable policy data.
+        write();runtime.permissions.recover();announce()
     }
     @Synchronized fun pin(id:String,value:Boolean) = transaction {
         val row=rows.getValue(id); rows[id]=row.copy(version=row.version.copy(pinned=value))

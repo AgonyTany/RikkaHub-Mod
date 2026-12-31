@@ -1,0 +1,163 @@
+diff --git a/speech/build.gradle.kts b/speech/build.gradle.kts
+index d5a74c6..ec4d718 100644
+--- a/speech/build.gradle.kts
++++ b/speech/build.gradle.kts
+@@ -7,6 +7,10 @@ plugins {
+ 
+ android {
+     namespace = "me.rerere.speech"
++    // Unit tests exercise real JVM provider HTTP/serialization paths, not Android
++    // framework services. ContextWrapper and android.util.Log are unused/mockable
++    // platform boundaries (no replacement in production sources).
++    testOptions { unitTests.isReturnDefaultValues = true }
+     tasks.withType<KotlinCompile>().configureEach {
+         compilerOptions.optIn.add("androidx.compose.material3.ExperimentalMaterial3Api")
+         compilerOptions.optIn.add("androidx.compose.material3.ExperimentalMaterial3ExpressiveApi")
+diff --git a/speech/src/test/java/me/rerere/tts/provider/providers/SpeechSseFixtureTest.kt b/speech/src/test/java/me/rerere/tts/provider/providers/SpeechSseFixtureTest.kt
+new file mode 100644
+index 0000000..5a41626
+--- /dev/null
++++ b/speech/src/test/java/me/rerere/tts/provider/providers/SpeechSseFixtureTest.kt
+@@ -0,0 +1,142 @@
++package me.rerere.tts.provider.providers
++
++import android.content.ContextWrapper
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.Flow
++import kotlinx.coroutines.flow.collect
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withTimeout
++import me.rerere.tts.model.AudioChunk
++import me.rerere.tts.model.AudioFormat
++import me.rerere.tts.model.TTSRequest
++import me.rerere.tts.provider.TTSProviderException
++import me.rerere.tts.provider.TTSProviderSetting
++import org.junit.Assert.*
++import org.junit.Test
++import java.io.Closeable
++import java.io.IOException
++import java.io.InputStream
++import java.net.InetAddress
++import java.net.ServerSocket
++import java.net.Socket
++import java.util.Base64
++import java.util.concurrent.CompletableFuture
++import java.util.concurrent.TimeUnit
++import kotlin.concurrent.thread
++
++/** Full provider implementations and real OkHttp, not an audio renderer. HTTP is loopback only. */
++class SpeechSseFixtureTest {
++    private class Peer(private val payload: String, private val code: Int) : Closeable {
++        private val listener=ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))
++        @Volatile private var peer:Socket?=null
++        val base="http://127.0.0.1:${listener.localPort}"
++        val sent=CompletableFuture<Unit>()
++        private fun line(input: InputStream): String {
++            val b=StringBuilder()
++            while(true) {
++                val c=input.read()
++                check(c>=0)
++                if(c==10) return b.toString().trimEnd('\r')
++                b.append(c.toChar())
++            }
++        }
++        private val worker=thread(isDaemon=true,name="tts-fixture") {
++            try {
++                listener.accept().use { socket ->
++                    peer=socket
++                    socket.soTimeout=3000
++                    val input=socket.getInputStream()
++                    check(line(input).startsWith("POST "))
++                    var bodyLength=0
++                    while(true) {
++                        val header=line(input)
++                        if(header.isBlank()) break
++                        if(header.startsWith("Content-Length:",true)) bodyLength=header.substringAfter(':').trim().toInt()
++                    }
++                    check(bodyLength>0)
++                    check(input.readNBytes(bodyLength).size==bodyLength)
++                    val bytes=payload.toByteArray(Charsets.UTF_8)
++                    socket.getOutputStream().apply{
++                        val type=if(code==200) "text/event-stream" else "application/json"
++                        val reason=if(code==200) "OK" else "Unavailable"
++                        write("HTTP/1.1 $code $reason\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
++                        write(bytes)
++                        flush()
++                    }
++                    sent.complete(Unit)
++                }
++            }catch(e:Exception){sent.completeExceptionally(e)}
++        }
++        override fun close(){peer?.close();listener.close();worker.join(2000)}
++    }
++    private fun bytes(i:Int)=byteArrayOf((i ushr 8).toByte(),i.toByte())
++    private fun payload(kind:String):String=buildString {
++        for(i in 0 until 300) {
++            val b=bytes(i)
++            val b64=Base64.getEncoder().encodeToString(b)
++            val hex=b.joinToString(""){"%02x".format(it.toInt() and 255)}
++            val json=when(kind){
++                "mimo" -> """{"choices":[{"delta":{"audio":{"data":"$b64"}}}]}"""
++                "minimax" -> """{"data":{"audio":"$hex","status":1,"ced":"fixture"}}"""
++                else -> """{"code":${if(i==299)20000000 else 0},"data":"$b64"}"""
++            }
++            append("id: $i\ndata: $json\n\n")
++        }
++        if(kind=="mimo") append("data: [DONE]\n\n")
++    }
++    private fun flow(kind:String,base:String):Flow<AudioChunk> {
++        // Providers under test do not use Context. The local JVM test uses AGP's
++        // mockable Android framework only at this unused API boundary; the real
++        // provider, OkHttp, serialization and loopback transport remain under test.
++        val context=ContextWrapper(null);val request=TTSRequest("synthetic speech")
++        return when(kind){
++            "mimo" -> MiMoTTSProvider().generateSpeech(context,TTSProviderSetting.MiMo(baseUrl=base,apiKey="fixture"),request)
++            "minimax" -> MiniMaxTTSProvider().generateSpeech(context,TTSProviderSetting.MiniMax(baseUrl=base,apiKey="fixture"),request)
++            else -> VolcengineTTSProvider().generateSpeech(context,TTSProviderSetting.Volcengine(baseUrl=base,apiKey="fixture"),request)
++        }
++    }
++    private fun verify(kind:String)=runBlocking {
++        Peer(payload(kind),200).use {peer ->
++            val seen=mutableListOf<AudioChunk>()
++            withTimeout(5_000) {
++                flow(kind,peer.base).collect {chunk ->
++                    seen+=chunk
++                    if(seen.size==1) delay(300)
++                }
++            }
++            peer.sent.get(3,TimeUnit.SECONDS)
++            val audio=seen.filter{it.data.isNotEmpty()}
++            println("TTS $kind audio=${audio.size}/300 terminal=${seen.count {it.isLast}} format=${seen.firstOrNull()?.format}")
++            assertEquals(300,audio.size)
++            assertEquals((0 until 300).map{bytes(it).toList()},audio.map{it.data.toList()})
++            assertEquals(1,seen.count {it.isLast})
++            assertTrue(seen.last().isLast)
++            assertEquals(if(kind=="mimo") AudioFormat.PCM else AudioFormat.MP3, seen.first().format)
++            if(kind=="volcengine") assertArrayEquals(bytes(299),seen.last().data)
++        }
++    }
++    @Test fun mimoAudioSurvivesSlowPlaybackConsumer(){verify("mimo")}
++    @Test fun miniMaxAudioSurvivesSlowPlaybackConsumer(){verify("minimax")}
++    @Test fun volcengineTerminalAudioSurvivesSlowPlaybackConsumer(){verify("volcengine")}
++    @Test fun miniMaxPropagatesTheOriginalDownstreamErrorWithoutContinuing()=runBlocking {
++        Peer(payload("minimax"),200).use {peer ->
++            val sentinel=IOException("synthetic playback failure")
++            var emissions=0
++            val failure=runCatching {
++                withTimeout(5_000) {flow("minimax",peer.base).collect {emissions++;throw sentinel} }
++            }.exceptionOrNull()
++            println("TTS MiniMax downstream failure same=${failure===sentinel} emissions=$emissions")
++            assertSame(sentinel,failure)
++            assertEquals(1,emissions)
++        }
++    }
++    @Test fun allThreeProvidersKeepHttpStatusError()=runBlocking {
++        for(kind in listOf("mimo","minimax","volcengine")) {
++            Peer("""{"error":"fixture"}""",503).use {peer ->
++                val failure=runCatching {withTimeout(5_000){flow(kind,peer.base).collect{error("Unexpected audio")}}}.exceptionOrNull()
++                assertTrue(kind,failure is TTSProviderException)
++                assertEquals(503,(failure as TTSProviderException).statusCode)
++            }
++        }
++    }
++}

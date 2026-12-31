@@ -36,17 +36,21 @@ fun RescuePanel() {
     var rows by remember { mutableStateOf<List<PluginRow>>(emptyList()) }
     var problem by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<String?>(null) }
+    var needsPolicyRepair by remember { mutableStateOf(false) }
+    var confirmPolicyRepair by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     fun run(action:(PluginLibrary)->Unit) {
         if (busy) return
         busy=true
         scope.launch {
             try {
-                rows=withContext(Dispatchers.IO) {
+                val restored=withContext(Dispatchers.IO) {
                     Recovery.freeze(context)
                     val lib=Libraries.get(context)
-                    lib.emergencyPause();action(lib);lib.state.value.rows
+                    lib.emergencyPause();action(lib)
+                    lib.state.value.rows to !lib.runtime.permissions.isHealthy()
                 }
+                rows=restored.first;needsPolicyRepair=restored.second
                 problem=false
             } catch(e:CancellationException) { throw e } catch(_:Exception) {problem=true}
             finally { busy=false }
@@ -60,6 +64,9 @@ fun RescuePanel() {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(stringResource(if(problem) R.string.mod_unsafe else R.string.mod_safe_desc))
+            if(needsPolicyRepair) TextButton(enabled=!busy,onClick={confirmPolicyRepair=true}) {
+                Text(stringResource(R.string.mod_policy_recover))
+            }
             rows.forEach { row ->
                 Text(row.spec.name+" · "+row.spec.version,style=MaterialTheme.typography.titleMedium)
                 row.version.fault?.let { Text(stringResource(R.string.mod_suspended)+" · "+it.name,color=MaterialTheme.colorScheme.error) }
@@ -70,8 +77,20 @@ fun RescuePanel() {
             }
         }
     }
+    if(confirmPolicyRepair) PolicyRecoveryConfirmation(
+        confirm={confirmPolicyRepair=false;run { it.recoverPermissions() }},
+        dismiss={confirmPolicyRepair=false}
+    )
     pending?.let { id ->
         me.rerere.ui.components.RikkaConfirmDialog(true,stringResource(R.string.mod_rollback),stringResource(R.string.mod_confirm),stringResource(R.string.mod_cancel),
             onConfirm={pending=null;run {it.rollback(id)}},onDismiss={pending=null}) {Text(stringResource(R.string.mod_rollback_msg))}
     }
+}
+
+
+@Composable
+internal fun PolicyRecoveryConfirmation(confirm:()->Unit,dismiss:()->Unit) {
+    me.rerere.ui.components.RikkaConfirmDialog(true,stringResource(R.string.mod_policy_recover),
+        stringResource(R.string.mod_confirm),stringResource(R.string.mod_cancel),
+        onConfirm=confirm,onDismiss=dismiss) { Text(stringResource(R.string.mod_policy_recover_desc)) }
 }

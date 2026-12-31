@@ -28,19 +28,17 @@ internal object PluginPackage {
     const val MAX = 4 * 1024 * 1024
     fun read(bytes: ByteArray): BundleInfo {
         require(bytes.size in 22..MAX)
-        // No extraction. Reject truncation, multi-volume archives, duplicate/ambiguous paths and oversized entries.
-        val end = bytes.size - 22
-        fun word(i: Int) = (bytes[i].toInt() and 255) or ((bytes[i+1].toInt() and 255) shl 8)
-        require(word(end)==0x4b50 && word(end+2)==0x0605 && word(end+4)==0 && word(end+6)==0 && word(end+20)==0)
-        val count = word(end+10)
-        require(count in 1..160 && count==word(end+8))
+        val directory=ZipStructure.read(bytes)
+        val count=directory.size
         val data = linkedMapOf<String,ByteArray>()
         var remaining = MAX
         ZipInputStream(bytes.inputStream()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
+                val expected=directory.getOrNull(data.size) ?: error("Unexpected local ZIP entry")
                 val name = entry.name
-                require(name.length in 1..256 && name.trimEnd('/').split('/').all {
+                require(name==expected.name)
+                require(name.length in 1..256 && name.removeSuffix("/").split('/').all {
                     it.matches(Regex("[A-Za-z0-9_][a-zA-Z0-9._-]*"))
                 }) { "Invalid path" }
                 require(name !in data && data.size < count)
@@ -49,9 +47,15 @@ internal object PluginPackage {
                 remaining -= payload.size
                 data[name] = payload
                 zip.closeEntry()
+                require(payload.size.toLong()==expected.size && entry.crc==expected.crc && entry.compressedSize==expected.compressed)
             }
         }
         require(data.size==count)
+        val keys=data.keys.associateWith { it.removeSuffix("/").lowercase(java.util.Locale.ROOT) }
+        require(keys.values.distinct().size==keys.size) { "Ambiguous archive path" }
+        for((path,folded) in keys) if(!path.endsWith('/')) {
+            require(keys.values.none { it.startsWith("$folded/") }) { "File used as archive directory" }
+        }
         val raw = data.getValue("plugin.json").decodeToString(throwOnInvalidSequence=true)
         val spec = PluginManifest.parse(raw)
         require(spec.contributions.isNotEmpty() && Access.RUN.key in spec.permissions)

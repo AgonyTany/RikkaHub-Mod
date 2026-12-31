@@ -47,4 +47,40 @@ class PluginArchiveTest {
             assertFalse(File(dir,"escape").exists())
         } finally {dir.deleteRecursively()}
     }
+
+    @Test fun quarantinedHistoryDoesNotPreventOrdinaryBackup() {
+        val dir=Files.createTempDirectory("archived-quarantine").toFile()
+        try {
+            val files=File(dir,"files");val packages=File(files,"plugins/packages");packages.mkdirs()
+            fun bundle(v:Int):String {
+                val raw=ByteArrayOutputStream()
+                ZipOutputStream(raw).use { zip ->
+                    zip.entry("plugin.json","""{"id":"fixture","name":"Fixture","api":1,"version":"1.0.$v","category":"TOOL","permissions":["script.run"],"contributions":[{"key":"run","kind":"CHAT_TOOL","invocation":"LOAD"}]}""".toByteArray())
+                    zip.entry("scripts/run.js","x=>x".toByteArray())
+                }
+                val bytes=raw.toByteArray();val hash=bytes.digest()
+                File(packages,"$hash.zip").writeBytes(bytes);return hash
+            }
+            val current=bundle(3);val previous=bundle(2);val retained=bundle(1);val missing="e".repeat(64)
+            fun row(hash:String,quarantined:Boolean=false)=buildJsonObject {
+                put("id","fixture");put("hash",hash);put("enabled",!quarantined)
+                if(quarantined) put("quarantined",true) else put("previous",previous)
+            }
+            val items=JsonArray(listOf(row(current),row(retained,true),row(missing,true)))
+            val original=buildJsonObject {put("schema",1);put("paused",false);put("items",items)}
+            File(files,"plugins/index.json").writeText(original.toString())
+            val archive=File(dir,"backup.zip")
+            ZipOutputStream(archive.outputStream()).use { PluginArchive.export(files,it) }
+            val target=File(dir,"staged")
+            ZipFile(archive).use { zip ->
+                assertEquals(setOf("plugins/index.json","plugins/packages/$current.zip","plugins/packages/$previous.zip","plugins/packages/$retained.zip"),zip.entries().asSequence().map{it.name}.toSet())
+                assertEquals(4,PluginArchive.stage(zip,target))
+            }
+            val restored=Json.parseToJsonElement(File(target,"plugins/index.json").readText()).jsonObject
+            assertTrue(restored.getValue("paused").jsonPrimitive.boolean)
+            assertEquals(items,restored.getValue("items"))
+            assertFalse(File(target,"plugins/packages/$missing.zip").exists())
+            for (hash in listOf(current,previous,retained)) assertEquals(hash,File(target,"plugins/packages/$hash.zip").readBytes().digest())
+        } finally {dir.deleteRecursively()}
+    }
 }

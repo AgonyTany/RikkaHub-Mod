@@ -108,6 +108,8 @@ jobs:
           chmod +x gradlew
           ./gradlew :mod:plugin-api:testDebugUnitTest :mod:plugin-core:testDebugUnitTest :mod:plugin-runtime:testDebugUnitTest :mod:host:testDebugUnitTest assembleGithubRelease
           ./gradlew :app:testGithubDebugUnitTest --tests me.rerere.rikkahub.data.sync.PendingRestoreTest
+          ./gradlew :common:testDebugUnitTest --tests me.rerere.common.http.sse.RealEventSourceTest --tests me.rerere.common.http.SseFlowReliabilityTest
+          ./gradlew :speech:testDebugUnitTest --tests me.rerere.tts.provider.providers.MiMoTTSProviderTest --tests me.rerere.tts.provider.providers.VolcengineTTSProviderTest --tests me.rerere.tts.provider.providers.SpeechSseFixtureTest
           python3 ../tools/test_reports.py .
           cp app/build/outputs/apk/github/release/*-arm64-v8a-release*.apk ../unsigned.apk
       - name: Verify package and release identity

@@ -20,7 +20,7 @@ sealed interface Outcome {
 }
 internal fun failure(reason: Fault) = Outcome.Failure(reason)
 
-/** Internal transport. Never install host functions or fetch in this VM. */
+/** Internal transport. Never install host functions or fetch in this VM. Cancellation completes only after execution is drained or further execution is blocked. */
 internal fun interface Engine {
     suspend fun run(source: String, input: String, timeout: Long): Outcome
 }

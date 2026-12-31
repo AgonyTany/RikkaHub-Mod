@@ -1,0 +1,429 @@
+diff --git a/common/src/main/java/me/rerere/common/http/SSE.kt b/common/src/main/java/me/rerere/common/http/SSE.kt
+--- a/common/src/main/java/me/rerere/common/http/SSE.kt
++++ b/common/src/main/java/me/rerere/common/http/SSE.kt
+@@ -1,7 +1,10 @@
+ package me.rerere.common.http
+ 
+ import kotlinx.coroutines.channels.awaitClose
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.runBlocking
+ import kotlinx.coroutines.flow.Flow
++import kotlinx.coroutines.flow.buffer
+ import kotlinx.coroutines.flow.callbackFlow
+ import me.rerere.common.http.sse.newEventSource
+ import okhttp3.OkHttpClient
+@@ -9,6 +12,9 @@
+ import okhttp3.Response
+ import okhttp3.sse.EventSource
+ import okhttp3.sse.EventSourceListener
++import java.io.IOException
++
++private const val SSE_BUFFER_CAPACITY = 64
+ 
+ /**
+  * 代表 SSE 连接中的各种事件
+@@ -35,7 +41,7 @@
+     /**
+      * 发生错误
+      * @param throwable 异常信息
+-     * @param response 错误时的响应（可能为null）
++     * @param response 错误时的响应元数据（可能为null；响应体由事件源关闭）
+      */
+     data class Failure(val throwable: Throwable?, val response: Response?) : SseEvent()
+ }
+@@ -50,43 +56,56 @@
+  */
+ fun OkHttpClient.sseFlow(request: Request): Flow<SseEvent> {
+     return callbackFlow {
+-        // 1. 创建 EventSourceListener
+-        // 监听 SSE 连接的各种事件并转换为 Flow 事件
++        // OkHttp invokes these callbacks on a background reader thread. Backpressure must reach
++        // that reader: when the bounded queue fills, wait for the consumer instead of dropping
++        // audio deltas or terminal events. Cancellation closes the channel and unblocks the send.
++        val producerJob = checkNotNull(coroutineContext[Job])
++
++        fun deliver(eventSource: EventSource, event: SseEvent): Boolean {
++            val immediate = trySend(event)
++            if (immediate.isSuccess) return true
++            if (!immediate.isClosed) {
++                try {
++                    // Only a full buffer needs to block the OkHttp reader. Unlike an
++                    // independent blocking send, this wait is a child of the producer;
++                    // a stopped collector cancels it even with buffered events left.
++                    runBlocking(producerJob) { channel.send(event) }
++                    return true
++                } catch (e: InterruptedException) {
++                    Thread.currentThread().interrupt()
++                    channel.close(e)
++                } catch (e: Exception) {
++                    channel.close(e)
++                }
++            }
++            eventSource.cancel()
++            return false
++        }
++
+         val listener = object : EventSourceListener() {
+             override fun onOpen(eventSource: EventSource, response: Response) {
+-                // 从回调中安全地发送事件到 Flow
+-                // 连接成功建立时触发
+-                trySend(SseEvent.Open)
++                deliver(eventSource, SseEvent.Open)
+             }
+ 
+             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
+-                // 收到服务器发送的数据事件时触发
+-                // 将事件数据封装后发送到 Flow
+-                trySend(SseEvent.Event(id, type, data))
++                deliver(eventSource, SseEvent.Event(id, type, data))
+             }
+ 
+             override fun onClosed(eventSource: EventSource) {
+-                // 连接正常关闭时触发
+-                trySend(SseEvent.Closed)
+-                channel.close() // 关闭 Flow 通道
++                if (deliver(eventSource, SseEvent.Closed)) channel.close()
+             }
+ 
+             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+-                // 连接发生错误时触发
+-                trySend(SseEvent.Failure(t, response))
+-                channel.close(t) // 以异常关闭 Flow 通道
++                // Preserve the original error event for consumers that inspect HTTP status.
++                // A rejected HTTP request has no Throwable from EventSource; the Flow still
++                // must end exceptionally, never report success to a consumer that ignores it.
++                if (deliver(eventSource, SseEvent.Failure(t, response))) {
++                    channel.close(t ?: IOException(response?.let { "HTTP ${it.code}" } ?: "SSE stream failed"))
++                }
+             }
+         }
+ 
+-        // 2. 创建 EventSource
+-        // 使用当前 OkHttpClient 创建 EventSource 工厂
+         val eventSource = this@sseFlow.newEventSource(request, listener)
+-
+-        // 3. awaitClose 用于在 Flow 被取消时执行清理操作
+-        // 当收集 Flow 的协程被取消时，这个块会被调用
+-        awaitClose {
+-            // 关闭 SSE 连接，释放资源
+-            eventSource.cancel()
+-        }
+-    }
++        awaitClose { eventSource.cancel() }
++    }.buffer(SSE_BUFFER_CAPACITY)
+ }
+diff --git a/common/src/test/java/me/rerere/common/http/SseFlowReliabilityTest.kt b/common/src/test/java/me/rerere/common/http/SseFlowReliabilityTest.kt
+new file mode 100644
+--- /dev/null
++++ b/common/src/test/java/me/rerere/common/http/SseFlowReliabilityTest.kt
+@@ -0,0 +1,226 @@
++package me.rerere.common.http
++
++import kotlinx.coroutines.CompletableDeferred
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.async
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.collect
++import kotlinx.coroutines.flow.take
++import kotlinx.coroutines.flow.toList
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeout
++import okhttp3.Call
++import okhttp3.Dns
++import okhttp3.EventListener
++import okhttp3.MediaType
++import okhttp3.MediaType.Companion.toMediaType
++import okhttp3.OkHttpClient
++import okhttp3.Protocol
++import okhttp3.Request
++import okhttp3.Response
++import okhttp3.ResponseBody
++import okhttp3.ResponseBody.Companion.toResponseBody
++import okio.Buffer
++import okio.BufferedSource
++import okio.Source
++import okio.Timeout
++import okio.buffer
++import org.junit.Assert.*
++import org.junit.Test
++import java.io.IOException
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++
++/** Real OkHttp callbacks and real SSE reader, with only the remote response supplied in-process. */
++class SseFlowReliabilityTest {
++    private val request = Request.Builder().url("https://fixture.invalid/stream").build()
++
++    private class BurstBody(private val count: Int, private val readFailure: IOException? = null) : ResponseBody() {
++        val reachedFullBuffer = CountDownLatch(1)
++        val closed = CountDownLatch(1)
++        private val source = object : Source {
++            private var emitted = 0
++            private val pending = Buffer()
++            override fun read(sink: Buffer, byteCount: Long): Long {
++                if (pending.exhausted()) {
++                    if (emitted == count) {
++                        if (readFailure != null) throw readFailure
++                        return -1
++                    }
++                    val index = emitted++
++                    pending.writeUtf8("id: $index\nevent: audio\ndata: $index\n\n")
++                    // The original default buffer can hold 64 entries, with one more in the reader.
++                    if (emitted == 65) reachedFullBuffer.countDown()
++                }
++                return pending.read(sink, minOf(byteCount, pending.size))
++            }
++            override fun timeout() = Timeout.NONE
++            override fun close() { closed.countDown() }
++        }.buffer()
++        override fun contentType(): MediaType = "text/event-stream".toMediaType()
++        override fun contentLength() = -1L
++        override fun source(): BufferedSource = source
++    }
++
++    private fun client(body: ResponseBody, cancelled: CountDownLatch = CountDownLatch(1), code: Int = 200) =
++        OkHttpClient.Builder()
++            .dns(Dns { error("External DNS forbidden in fixture: $it") })
++            .eventListener(object : EventListener() {
++                override fun canceled(call: Call) { cancelled.countDown() }
++            })
++            .addInterceptor { chain ->
++                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
++                    .code(code).message("fixture").body(body).build()
++            }.build()
++
++    private fun OkHttpClient.release() {
++        dispatcher.cancelAll()
++        dispatcher.executorService.shutdownNow()
++        connectionPool.evictAll()
++    }
++
++    private suspend fun CountDownLatch.reached(): Boolean = withContext(Dispatchers.IO) { await(3, TimeUnit.SECONDS) }
++    private suspend fun OkHttpClient.waitForEnded() = withTimeout(3_000) {
++        while (dispatcher.runningCallsCount() != 0) delay(5)
++    }
++
++    @Test fun slowConsumerGetsAll300OrderedEventsAndClosedWithoutUnboundedBuffering() = runBlocking {
++        val body = BurstBody(300)
++        val client = client(body)
++        val open = CompletableDeferred<Unit>()
++        val release = CompletableDeferred<Unit>()
++        val seen = mutableListOf<SseEvent>()
++        try {
++            val collector = async {
++                client.sseFlow(request).collect { event ->
++                    seen += event
++                    if (event == SseEvent.Open) {
++                        open.complete(Unit)
++                        release.await()
++                    }
++                }
++            }
++            withTimeout(3_000) { open.await() }
++            assertTrue("Reader did not reach buffer capacity", body.reachedFullBuffer.reached())
++            // A filled buffer must pause the callback. Give a fast reader the opportunity to
++            // demonstrate an incorrect unbounded queue or dropped sends before releasing it.
++            val drainedWhilePaused = withContext(Dispatchers.IO) { body.closed.await(250, TimeUnit.MILLISECONDS) }
++            release.complete(Unit)
++            withTimeout(3_000) { collector.await() }
++            val expected = listOf(SseEvent.Open) + (0 until 300).map {
++                SseEvent.Event(it.toString(), "audio", it.toString())
++            } + SseEvent.Closed
++            println("SSE slow: received=${seen.filterIsInstance<SseEvent.Event>().size}/300 closed=${seen.lastOrNull() == SseEvent.Closed} drainedWhilePaused=$drainedWhilePaused")
++            assertEquals(expected, seen)
++            assertFalse("Producer consumed entire burst despite paused collector", drainedWhilePaused)
++            assertTrue(body.closed.reached())
++            client.waitForEnded()
++        } finally {
++            release.complete(Unit)
++            client.release()
++        }
++    }
++
++    @Test fun cancellingACollectorWhileBufferFullUnblocksCallbackAndClosesResponse() = runBlocking {
++        val body = BurstBody(300)
++        val cancelled = CountDownLatch(1)
++        val client = client(body, cancelled)
++        val open = CompletableDeferred<Unit>()
++        val neverRelease = CompletableDeferred<Unit>()
++        try {
++            val collector = async {
++                client.sseFlow(request).collect { event ->
++                    if (event == SseEvent.Open) {
++                        open.complete(Unit)
++                        neverRelease.await()
++                    }
++                }
++            }
++            withTimeout(3_000) { open.await() }
++            assertTrue(body.reachedFullBuffer.reached())
++            val drainedBeforeCancel = withContext(Dispatchers.IO) { body.closed.await(250, TimeUnit.MILLISECONDS) }
++            collector.cancel()
++            withTimeout(3_000) { collector.join() }
++            assertTrue(collector.isCancelled)
++            assertTrue("Actual Call was not cancelled", cancelled.reached())
++            assertTrue("Response body was retained", body.closed.reached())
++            client.waitForEnded()
++            assertFalse("The intended full-buffer cancellation was bypassed", drainedBeforeCancel)
++        } finally {
++            neverRelease.complete(Unit)
++            client.release()
++        }
++    }
++
++    @Test fun earlyTerminalConsumerCancelsTheSource() = runBlocking {
++        val body = BurstBody(300)
++        val cancelled = CountDownLatch(1)
++        val client = client(body, cancelled)
++        try {
++            assertEquals(listOf(SseEvent.Open), withTimeout(3_000) { client.sseFlow(request).take(1).toList() })
++            assertTrue(cancelled.reached())
++            assertTrue(body.closed.reached())
++            client.waitForEnded()
++        } finally {
++            client.release()
++        }
++    }
++
++    @Test fun httpFailureIsDeliveredWithStatusAndAlsoTerminatesExceptionally() = runBlocking {
++        val client = client("synthetic HTTP failure".toResponseBody("text/plain".toMediaType()), code = 503)
++        try {
++            val seen = mutableListOf<SseEvent>()
++            val failure = runCatching { withTimeout(3_000) { client.sseFlow(request).collect { seen += it } } }.exceptionOrNull()
++            assertEquals(1, seen.size)
++            val event = seen.single() as SseEvent.Failure
++            assertEquals(503, event.response?.code)
++            // Preserve the original EventSource HTTP-failure event contract (null throwable).
++            assertNull(event.throwable)
++            println("SSE HTTP failure: status=${event.response?.code} terminal=${failure?.javaClass?.simpleName}")
++            assertTrue("HTTP failure completed as a successful Flow", failure is IOException)
++            client.waitForEnded()
++        } finally {
++            client.release()
++        }
++    }
++
++    @Test fun readFailureWithFullBufferIsDeliveredAfterEveryPriorEventAndNeverAsClosed() = runBlocking {
++        val original = IOException("fixture interrupted body")
++        val body = BurstBody(120, original)
++        val client = client(body)
++        val open = CompletableDeferred<Unit>()
++        val release = CompletableDeferred<Unit>()
++        val seen = mutableListOf<SseEvent>()
++        try {
++            val collector = async {
++                runCatching {
++                    client.sseFlow(request).collect { event ->
++                        seen += event
++                        if (event == SseEvent.Open) {
++                            open.complete(Unit)
++                            release.await()
++                        }
++                    }
++                }.exceptionOrNull()
++            }
++            withTimeout(3_000) { open.await() }
++            assertTrue(body.reachedFullBuffer.reached())
++            withContext(Dispatchers.IO) { body.closed.await(250, TimeUnit.MILLISECONDS) }
++            release.complete(Unit)
++            val thrown = withTimeout(3_000) { collector.await() }
++            val data = seen.filterIsInstance<SseEvent.Event>()
++            println("SSE read failure: preceding=${data.size}/120 terminal=${seen.lastOrNull()?.javaClass?.simpleName}")
++            assertEquals((0 until 120).map { it.toString() }, data.map { it.data })
++            assertTrue(seen.first() == SseEvent.Open)
++            assertSame(original, (seen.last() as SseEvent.Failure).throwable)
++            assertSame(original, thrown)
++            assertFalse(seen.any { it == SseEvent.Closed })
++            assertTrue(body.closed.reached())
++            client.waitForEnded()
++        } finally {
++            release.complete(Unit)
++            client.release()
++        }
++    }
++}
+diff --git a/speech/src/main/java/me/rerere/tts/provider/providers/MiniMaxTTSProvider.kt b/speech/src/main/java/me/rerere/tts/provider/providers/MiniMaxTTSProvider.kt
+--- a/speech/src/main/java/me/rerere/tts/provider/providers/MiniMaxTTSProvider.kt
++++ b/speech/src/main/java/me/rerere/tts/provider/providers/MiniMaxTTSProvider.kt
+@@ -2,6 +2,7 @@
+ 
+ import android.content.Context
+ import android.util.Log
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.flow
+ import kotlinx.serialization.Serializable
+@@ -80,31 +81,32 @@
+             when (it) {
+                 is SseEvent.Open -> Log.i(TAG, "SSE connection opened")
+                 is SseEvent.Event -> {
+-                    try {
++                    val chunk = try {
+                         val data = json.decodeFromString<MiniMaxResponse>(it.data)
+ 
+-                        // Convert hex string to bytes
+-                        val audioBytes = hexStringToBytes(data.data.audio)
+-
+-                        emit(
+-                            AudioChunk(
+-                                data = audioBytes,
+-                                format = AudioFormat.MP3, // MiniMax returns MP3 format
+-                                sampleRate = 32000, // Default sample rate from MiniMax
+-                                isLast = false, // Will be set to true on last chunk
+-                                metadata = mapOf(
+-                                    "provider" to "minimax",
+-                                    "model" to providerSetting.model,
+-                                    "voice" to providerSetting.voiceId,
+-                                    "status" to data.data.status.toString(),
+-                                    "ced" to data.data.ced
+-                                )
++                        AudioChunk(
++                            data = hexStringToBytes(data.data.audio),
++                            format = AudioFormat.MP3, // MiniMax returns MP3 format
++                            sampleRate = 32000, // Default sample rate from MiniMax
++                            isLast = false, // Will be set to true on last chunk
++                            metadata = mapOf(
++                                "provider" to "minimax",
++                                "model" to providerSetting.model,
++                                "voice" to providerSetting.voiceId,
++                                "status" to data.data.status.toString(),
++                                "ced" to data.data.ced
+                             )
+                         )
+-                        hasEmittedAudio = true
++                    } catch (e: CancellationException) {
++                        throw e
+                     } catch (e: Exception) {
+                         Log.e(TAG, "Failed to process audio chunk", e)
++                        return@collect
+                     }
++                    // A downstream failure or cancellation must stop the stream, not be
++                    // mistaken for an undecodable provider event and silently swallowed.
++                    emit(chunk)
++                    hasEmittedAudio = true
+                 }
+ 
+                 is SseEvent.Closed -> {
+diff --git a/speech/src/main/java/me/rerere/tts/provider/providers/VolcengineTTSProvider.kt b/speech/src/main/java/me/rerere/tts/provider/providers/VolcengineTTSProvider.kt
+--- a/speech/src/main/java/me/rerere/tts/provider/providers/VolcengineTTSProvider.kt
++++ b/speech/src/main/java/me/rerere/tts/provider/providers/VolcengineTTSProvider.kt
+@@ -1,9 +1,7 @@
+ package me.rerere.tts.provider.providers
+ 
+ import android.content.Context
+-import kotlinx.coroutines.channels.Channel
+ import kotlinx.coroutines.flow.Flow
+-import kotlinx.coroutines.flow.buffer
+ import kotlinx.coroutines.flow.flow
+ import kotlinx.coroutines.flow.transformWhile
+ import kotlinx.serialization.Serializable
+@@ -108,8 +106,6 @@
+     ): Flow<AudioChunk> = flow {
+         val processor = VolcengineTTSStreamProcessor()
+         httpClient.sseFlow(buildVolcengineTTSRequest(providerSetting, request.text))
+-            // sseFlow uses trySend; fuse an unlimited buffer so audio bursts are not dropped.
+-            .buffer(Channel.UNLIMITED)
+             .transformWhile { event ->
+                 val chunk = processor.process(event)
+                 if (chunk != null) emit(chunk)

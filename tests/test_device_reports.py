@@ -25,10 +25,10 @@ class DeviceReportsTest(unittest.TestCase):
     def checked(self,root):
         with contextlib.redirect_stdout(io.StringIO()):
             return reports.verify(root)
-    def test_all_original_and_eight_new_device_tests_required(self):
-        self.assertEqual(37,sum(map(len,reports.REQUIRED.values())))
-        self.assertEqual(1,len(reports.REQUIRED['plugin-runtime']))
-        self.assertEqual(31,len(reports.REQUIRED['host']))
+    def test_all_original_and_new_device_tests_required(self):
+        self.assertEqual(44,sum(map(len,reports.REQUIRED.values())))
+        self.assertEqual(4,len(reports.REQUIRED['plugin-runtime']))
+        self.assertEqual(35,len(reports.REQUIRED['host']))
         self.assertEqual(5,len(reports.REQUIRED['app']))
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);self.fixture(root)

@@ -13,6 +13,9 @@ REPORT_ROOTS = {
 REQUIRED = {
     'plugin-runtime': {
         'me.rerere.mod.runtime.WorkerTest.isolatedAndRecoverable',
+        'me.rerere.mod.runtime.WorkerTest.cancelledWorkerDrainsBeforeNextInvocation',
+        'me.rerere.mod.runtime.PolicyRecoveryTest.lostPreviouslySavedPolicyDoesNotAllowExecution',
+        'me.rerere.mod.runtime.PolicyRecoveryTest.legacyPolicyMigratesWithoutChangingDecisionsAndLaterIncompleteFileIsClosed',
     },
     'host': {
         'me.rerere.mod.BackupServiceTest.serviceSurvivesCallerAndCancels',
@@ -35,6 +38,10 @@ REQUIRED = {
         'me.rerere.mod.PerformanceProbeTest.offlineVmAndCatalogDiagnostics',
         'me.rerere.mod.PermissionUiTest.askAgainAfterGrant',
         'me.rerere.mod.PluginLibraryIntegrityTest.corruptHistoryRecordIsQuarantinedAndRepairable',
+        'me.rerere.mod.PluginLibraryIntegrityTest.failedDependencyKeepsOtherActiveRegistration',
+        'me.rerere.mod.PluginLibraryIntegrityTest.failedIndexWriteDoesNotRestartAnUnchangedPlugin',
+        'me.rerere.mod.PluginLibraryIntegrityTest.quarantinedOlderVersionCannotReplaceAcceptedVersionOnRestart',
+        'me.rerere.mod.PluginLibraryIntegrityTest.missingLegacyHistoryNeverAutomaticallyEnablesAnotherVersion',
         'me.rerere.mod.QuickTabTest.longPressMovesWithoutStealingTap',
         'me.rerere.mod.QuickTabTest.narrowModeSelectorsLocalizedAndIndependent',
         'me.rerere.mod.RecoveryTest.frozenStartRollbackAndReport',
@@ -55,6 +62,18 @@ REQUIRED = {
         f'{DISPLAY_CLASS}.chatFontPreviewRatioDoesNotResizeSettings',
     },
 }
+
+def verify_source_inventory(root):
+    from test_reports import source_test_ids
+    for module,required in REQUIRED.items():
+        paths=sorted((root/'mod'/module/'src/androidTest').rglob('*.kt')) if module!='app' else [
+            root/'app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt']
+        actual=Counter(identity for path in paths for identity in source_test_ids(path))
+        wanted=Counter(required)
+        if actual!=wanted:
+            raise ValueError(f'{module}: device test source inventory differs: missing={list((wanted-actual).elements())}; extra={list((actual-wanted).elements())}')
+    print(f'Device source inventory: {sum(map(len,REQUIRED.values()))} exact declarations')
+
 
 def verify(root=Path('.')):
     failed = False

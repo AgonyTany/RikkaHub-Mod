@@ -181,7 +181,14 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
         snackbarHost={ SnackbarHost(snack) }) { pad ->
         key(selected) { LazyColumn(Modifier.padding(pad).fillMaxSize().testTag("plugins"),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            if (state.error) item { Text(stringResource(R.string.mod_unsafe),color=MaterialTheme.colorScheme.error) }
+            if (state.error) item {
+                Column {
+                    Text(stringResource(R.string.mod_unsafe),color=MaterialTheme.colorScheme.error)
+                    if(!lib.runtime.permissions.isHealthy()) TextButton(enabled=!busy,onClick={modal="repair-policy"}) {
+                        Text(stringResource(R.string.mod_policy_recover))
+                    }
+                }
+            }
             if (row==null) {
                 item {
                     val masterLabel=stringResource(R.string.mod_master)
@@ -290,6 +297,10 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
             if (expanded) Text(candidate.bytes.digest(),style=MaterialTheme.typography.bodySmall)
         }
     }
+    if(modal=="repair-policy") PolicyRecoveryConfirmation(
+        confirm={modal="";modify { lib.recoverPermissions() }},
+        dismiss={modal=""}
+    )
     if (modal in listOf("remove","rollback","github")) me.rerere.ui.components.RikkaConfirmDialog(
         show = true,
         title = stringResource(when(modal){"github"->R.string.mod_github;"rollback"->R.string.mod_rollback;else->R.string.mod_remove}),

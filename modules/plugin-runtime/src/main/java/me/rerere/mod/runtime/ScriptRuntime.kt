@@ -16,7 +16,7 @@ class ScriptRuntime internal constructor(
     private val engine: Engine,
 ) {
     constructor(context: Context, registry: PluginRegistry) : this(
-        registry, PermissionEngine(LocalPolicyStore(context.applicationContext.filesDir)), IsolatedEngine(context)
+        registry, PermissionEngine(LocalPolicyStore(context.applicationContext.filesDir,context.applicationContext.noBackupFilesDir)), IsolatedEngine(context)
     )
     private class Session(val spec: PluginManifest,val who: Identity,val scripts: Map<String,String>) : Binding {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -112,7 +112,7 @@ class ScriptRuntime internal constructor(
                 currentCoroutineContext().ensureActive()
                 return failure(Fault.INACTIVE)
             } catch (_: Exception) { failure(Fault.WORKER) }
-            finally { work.cancel() }
+            finally { withContext(NonCancellable) { work.cancelAndJoin() } }
             if (!registry.owns(entry,session)) return failure(Fault.INACTIVE)
             if (revision != permissions.revision()) return failure(Fault.DENIED)
             if (result is Outcome.Success) session.failures = 0

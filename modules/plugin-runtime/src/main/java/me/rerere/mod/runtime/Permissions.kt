@@ -3,6 +3,7 @@ package me.rerere.mod.runtime
 import android.util.AtomicFile
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.*
 import me.rerere.mod.plugins.PluginManifest
 import java.io.File
 
@@ -35,16 +36,34 @@ data class Identity(val id: String, val digest: String) {
 interface PolicyStore {
     fun load(): String?
     fun save(value: String)
+    /** True when an existing policy must not be replaced by first-use defaults. */
+    fun requiresExistingPolicy(): Boolean = false
+    fun requiresCompletePolicy(): Boolean = false
+    fun initialize(value: String) = Unit
+    fun migrate(value: String) = Unit
 }
 
-class LocalPolicyStore(directory: File) : PolicyStore {
+class LocalPolicyStore(private val directory: File,markerDirectory:File=directory) : PolicyStore {
     private val file = AtomicFile(File(directory, "plugin-permissions-v1.json"))
+    private val marker = File(markerDirectory,"plugin-policy-initialized-v1")
+    private val completeMarker = File(markerDirectory,"plugin-policy-complete-v1")
+    private fun mark(file:File) {
+        check(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs())
+        check(file.isFile || file.createNewFile() || file.isFile) { "Cannot record policy format" }
+    }
+    override fun requiresCompletePolicy()=completeMarker.exists()
+    override fun requiresExistingPolicy() = marker.exists() || requiresCompletePolicy() || File(directory,"plugins/index.json").exists()
+    override fun initialize(value:String) = save(value)
+    override fun migrate(value:String) { if(!requiresCompletePolicy()) save(value) }
     override fun load(): String? = try {
-        file.readFully().toString(Charsets.UTF_8)
+        file.readFully().decodeToString(throwOnInvalidSequence=true).also { mark(marker) }
     } catch (_: java.io.FileNotFoundException) {
         check(!file.baseFile.exists()) { "Unreadable plugin policy" }; null
     }
     override fun save(value: String) {
+        // Record the requirement first; absent data after an interrupted write must fail closed.
+        mark(marker)
+        mark(completeMarker)
         val out = file.startWrite()
         try {
             out.write(value.toByteArray())
@@ -56,25 +75,93 @@ class LocalPolicyStore(directory: File) : PolicyStore {
 }
 
 class PermissionEngine(private val store: PolicyStore) {
+    private val storedJson=Json { encodeDefaults=true }
+    private val identityKey=Regex("[a-z][a-z0-9_-]*(?:[.][a-z0-9_-]+)*:[0-9a-f]{64}")
+    private val accessKeys=Access.entries.mapTo(hashSetOf()) { it.key }
+    private fun validateUniqueFields(text:String) {
+        // Tree parsing alone collapses repeated fields. Validate names as decoded JSON
+        // strings before handing the document to the ordinary serializer.
+        val stack=mutableListOf<MutableSet<String>?>()
+        var i=0
+        while(i<text.length) {
+            when(text[i]) {
+                '{','[' -> { stack.add(if(text[i]=='{') hashSetOf() else null);require(stack.size<=16);i++ }
+                '}',']' -> { require(stack.isNotEmpty());stack.removeAt(stack.lastIndex);i++ }
+                '"' -> {
+                    val start=i++
+                    while(i<text.length && text[i]!='"') {
+                        if(text[i]=='\\') i++
+                        i++
+                    }
+                    require(i<text.length);i++
+                    var end=i
+                    while(end<text.length && text[end].isWhitespace()) end++
+                    if(end<text.length && text[end]==':') {
+                        val keys=requireNotNull(stack.lastOrNull())
+                        val key=Json.parseToJsonElement(text.substring(start,i)).jsonPrimitive
+                        require(key.isString && keys.add(key.content)) { "Duplicate policy field" }
+                    }
+                }
+                else -> i++
+            }
+        }
+        require(stack.isEmpty())
+    }
     private fun parse(text: String): Policy {
-        val p = Json.decodeFromString(Policy.serializer(),text)
-        require(p.schema == 1)
+        validateUniqueFields(text)
+        val raw=Json.parseToJsonElement(text).jsonObject
+        val p=storedJson.decodeFromJsonElement(Policy.serializer(),raw)
+        require(p.schema==1)
+        require(p.defaults.keys.all(accessKeys::contains))
+        require(p.plugins.all { (key,rule) ->
+            key.substringBefore(':').length in 1..96 && identityKey.matches(key) &&
+                rule.choices.keys.all(accessKeys::contains)
+        })
+        // Accept the two representations actually written by this app: full schema
+        // with defaults, or the old nonempty sparse serializer representation.
+        // Equality of typed trees also rejects coerced primitive types, partial
+        // schema records, and otherwise ambiguous all-default sparse documents.
+        val complete=storedJson.encodeToJsonElement(Policy.serializer(),p)
+        val legacy=Json.encodeToJsonElement(Policy.serializer(),p)
+        require(raw==complete || !store.requiresCompletePolicy() && raw.isNotEmpty() && raw==legacy) { "Incomplete policy declaration" }
         return p
     }
-    private var rules = store.load()?.let(::parse) ?: Policy()
+    private fun closed()=Policy(defaults=Access.entries.associate { it.key to Choice.DENY })
+    private var healthy=true
+    private var rules = try {
+        val text=store.load()
+        if(text==null) {
+            check(!store.requiresExistingPolicy()) { "Existing policy missing" }
+            Policy().also { store.initialize(encode(it)) }
+        } else parse(text).also { store.migrate(encode(it)) }
+    } catch (_:Exception) {
+        healthy=false
+        closed()
+    }
     private var epoch = 0L
-    private fun encode(p: Policy) = Json.encodeToString(Policy.serializer(),p)
+    private fun encode(p: Policy) = storedJson.encodeToString(Policy.serializer(),p)
     @Synchronized fun snapshot() = parse(encode(rules))
-    @Synchronized fun replace(next: Policy) {
-        val text = encode(next)
-        val copy = parse(text)
+    @Synchronized fun isHealthy()=healthy
+    @Synchronized private fun persist(next:Policy) {
+        val text=encode(next)
+        val copy=parse(text)
         store.save(text)
-        rules = copy
+        rules=copy
+        healthy=true
         epoch++
+    }
+    @Synchronized fun replace(next: Policy) {
+        check(healthy) { "Recover unavailable plugin policy explicitly" }
+        persist(next)
+    }
+    /** Explicit recovery never restores old grants or automatically approves script execution. */
+    @Synchronized fun recover() {
+        check(!healthy)
+        persist(Policy(defaults=mapOf(Access.RUN.key to Choice.ASK,Access.STORE.key to Choice.ASK)))
     }
     @Synchronized internal fun revision() = epoch
     @Synchronized fun decide(subject: Identity, manifest: PluginManifest, key: String): Choice {
-        if (subject.id != manifest.id || key !in manifest.permissions) return Choice.DENY
+        if (!healthy || subject.id != manifest.id || key !in manifest.permissions) return Choice.DENY
         val access = Access.entries.singleOrNull { it.key == key } ?: return Choice.DENY
         val rule = rules.plugins[subject.key]
         val mode = rule?.mode ?: rules.mode

@@ -64,16 +64,14 @@ internal object CompatiblePackage {
     /** The native reader is intentionally unchanged (no hidden paths allowed there). */
     private data class Archive(val files:Map<String,ByteArray>,val safePaths:Boolean)
     private fun read(payload:ByteArray):Archive {
-        need(payload.size in 22..PluginPackage.MAX)
-        val end=payload.size-22
-        fun word(i:Int)=(payload[i].toInt() and 255) or ((payload[i+1].toInt() and 255) shl 8)
-        val count=word(end+10)
-        need(word(end)==0x4b50 && word(end+2)==0x0605 && word(end+4)==0 && word(end+6)==0 &&
-            word(end+20)==0 && count in 1..160 && count==word(end+8))
+        val directory=ZipStructure.read(payload)
+        val count=directory.size
         val all=linkedMapOf<String,ByteArray>(); val names=hashSetOf<String>(); var remaining=PluginPackage.MAX; var seen=0; var safePaths=true
         ZipInputStream(payload.inputStream()).use { zip ->
             while(true) {
                 val item=zip.nextEntry ?: break
+                val expected=directory.getOrNull(seen) ?: throw Unsupported()
+                need(item.name==expected.name)
                 val name=item.name.trimEnd('/')
                 val segments=name.split('/')
                 // Only bounded in-memory inspection here. Never extract source paths.
@@ -86,6 +84,7 @@ internal object CompatiblePackage {
                 need(!item.isDirectory || content.isEmpty())
                 if(!item.isDirectory) all.putIfAbsent(name,content)
                 zip.closeEntry()
+                need(content.size.toLong()==expected.size && item.crc==expected.crc && item.compressedSize==expected.compressed)
             }
         }
         need(seen==count)

@@ -1,7 +1,9 @@
 """Regression gates for the original four integrations, applied to the generated tree."""
 import sys
+import runpy
 from pathlib import Path
 from prepare import BASE, require, sdk_fixtures
+from test_reports import verify_source_inventory
 
 
 def verify(target, version):
@@ -79,6 +81,8 @@ def verify(target, version):
     extension_test=target/'mod/host/src/androidTest/java/me/rerere/mod/ExtensionFitTest.kt'
     check(extension_test,'narrowLargeFontCandidatesRemainDistinctAndSelectable',
           'shortInstallSheetAllowsAllChoicesWithLargeFont','shortEmptyPluginPanelKeepsManagementReachable')
+    verify_source_inventory(target)
+    runpy.run_path(str(Path(__file__).with_name("device-reports.py")))["verify_source_inventory"](target)
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':

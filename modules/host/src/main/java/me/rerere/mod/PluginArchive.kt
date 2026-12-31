@@ -9,16 +9,17 @@ import kotlinx.serialization.json.*
 object PluginArchive {
     private const val INDEX="plugins/index.json"
     private const val LIMIT=512*1024
-    private fun index(bytes:ByteArray):Pair<JsonObject,Map<String,String>> {
+    private data class IndexPlan(val root:JsonObject,val required:Map<String,String>,val optional:Map<String,String>)
+    private fun index(bytes:ByteArray):IndexPlan {
         val root=Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence=true)).jsonObject
         require(root.getValue("schema").jsonPrimitive.int==1)
         root.getValue("paused").jsonPrimitive.boolean
         val items=root.getValue("items").jsonArray
         require(items.size<=128)
         val files=linkedMapOf<String,String>();val ids=mutableSetOf<String>()
-        for (entry in items) {
+        for (entry in items.filterNot { it.isQuarantinedRecord() }) {
             val row=entry.jsonObject
-            val id=row.getValue("id").jsonPrimitive.content
+            val id=requireNotNull(row.declaredPluginId())
             require(ids.add(id))
             row["origin"]?.jsonPrimitive?.contentOrNull?.let { GitHubSource.normalize(it) }
             for (key in listOf("hash","previous")) {
@@ -28,7 +29,18 @@ object PluginArchive {
                 require(files.put("plugins/packages/$hash.zip",id)==null)
             }
         }
-        return root to files
+        // Explicitly quarantined records are inert metadata. Preserve verified
+        // historical bundles when still available, but a missing or damaged
+        // quarantine blob must not prevent a normal backup of accepted data.
+        val optional=linkedMapOf<String,String>()
+        for (entry in items.filter { it.isQuarantinedRecord() }) {
+            val id=entry.declaredPluginId() ?: continue
+            for(hash in entry.declaredPackageHashes()) {
+                val name="plugins/packages/$hash.zip"
+                if(name !in files) optional.putIfAbsent(name,id)
+            }
+        }
+        return IndexPlan(root,files,optional)
     }
     private fun validate(name:String,owner:String,bytes:ByteArray) {
         require(name=="plugins/packages/${bytes.digest()}.zip") { "Corrupted plugin archive" }
@@ -52,10 +64,17 @@ object PluginArchive {
             out.putNextEntry(ZipEntry(name));out.write(data);out.closeEntry()
         }
         val data=read(INDEX,LIMIT)
-        val (_,expected)=index(data)
+        val plan=index(data)
         put(INDEX,data)
-        for ((name,id) in expected) {
+        for ((name,id) in plan.required) {
             val bytes=read(name,PluginPackage.MAX);validate(name,id,bytes);put(name,bytes)
+        }
+        for ((name,id) in plan.optional) {
+            // Ordinary ZIP keeps only bytes that pass the same integrity and
+            // identity checks as accepted packages; the original row is retained.
+            val bytes=try { read(name,PluginPackage.MAX).also { validate(name,id,it) } }
+                catch (_:Exception) { continue }
+            put(name,bytes)
         }
     }
     fun stage(zip:ZipFile,stagingFiles:File):Int {
@@ -73,8 +92,9 @@ object PluginArchive {
             require(entries.size<257 && entries.put(entry.name,entry)==null)
         }
         if(entries.isEmpty()) return matches.size
-        val (root,expected)=index(zip.getInputStream(entries.getValue(INDEX)).use { it.bounded(LIMIT) })
-        require(entries.keys==expected.keys+INDEX)
+        val plan=index(zip.getInputStream(entries.getValue(INDEX)).use { it.bounded(LIMIT) })
+        require(entries.keys.containsAll(plan.required.keys+INDEX) &&
+            entries.keys.all { it==INDEX || it in plan.required || it in plan.optional })
         require(!File(stagingFiles,"plugins").exists())
         fun stageFile(name:String,data:ByteArray) {
             val file=File(stagingFiles,name)
@@ -82,12 +102,12 @@ object PluginArchive {
             require(!Files.isSymbolicLink(file.toPath()) && file.createNewFile())
             file.outputStream().use { it.write(data);it.fd.sync() }
         }
-        for ((name,id) in expected) {
+        for ((name,id) in (plan.required+plan.optional.filterKeys(entries::containsKey))) {
             val bytes=zip.getInputStream(entries.getValue(name)).use {it.bounded(PluginPackage.MAX)}
             validate(name,id,bytes);stageFile(name,bytes)
         }
         // Keep the previous per-plugin toggle choices but suspend automatic activation until review.
-        val safe=JsonObject(root+ ("paused" to JsonPrimitive(true)))
+        val safe=JsonObject(plan.root+ ("paused" to JsonPrimitive(true)))
         stageFile(INDEX,safe.toString().toByteArray())
         return entries.size+matches.size
     }
