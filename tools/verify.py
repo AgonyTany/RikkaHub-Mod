@@ -33,7 +33,7 @@ def verify(target, version):
     check(app/"ui/pages/extensions/ExtensionsPage.kt", "Screen.Plugins", "me.rerere.mod.PluginIcon")
     check(app/"ui/components/ui/ExtensionSelector.kt", "ExtensionTab.PLUGINS", "extensionPanelOrder", "PluginQuickList(")
     check(app/"ui/components/ai/FilesPicker.kt", "onNavigateToPlugins =")
-    check(app/"data/ai/ChatRequestFactory.kt", "enabledOwners = dispatch.plugins")
+    check(app/"data/ai/ChatRequestFactory.kt", "enabledOwners = dispatch.plugins", "PluginHost.availableToolOwners()", "turn.payload?.start(")
     check(app/"ui/components/ai/ChatInput.kt", "me.rerere.mod.InlineField(", "inlineRefs.insert(")
     check(app/"ui/hooks/ChatInputState.kt", "inlineRefs.restore(", "inlineRefs.message(")
     check(app/"data/ai/ChatRequestFactory.kt", "TurnDispatch.resolve(", "dispatch.prepare(", "it.attach(request.messages)")
@@ -48,6 +48,8 @@ def verify(target, version):
     check(app/"ui/activity/SafeModeActivity.kt", "ArchiveImport.stage(", "restoreLocal(archive)")
     check(app/"utils/CrashHandler.kt", "CrashReport.persist(", "Recovery.freeze(")
     check(app/"ui/activity/SafeModeActivity.kt", "RescuePanel()", "CrashReport.export(")
+    check(app/"ui/components/ui/ExtensionSelector.kt", "panel.toggle", "panel.items")
+    check(app/"service/ChatService.kt", "NetworkReason.describe(")
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':

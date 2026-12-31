@@ -111,4 +111,12 @@
     <string name="market_other">Different origin</string>
     <string name="market_changes">Changes</string>
     <string name="market_update">Update</string>
+    <string name="mod_quick_paused">Plugins are paused. Resume from Manage.</string>
+    <string name="mod_net_handshake">TLS handshake failed</string>
+    <string name="mod_net_tls">Secure connection interrupted</string>
+    <string name="mod_net_eof">Response stream ended early</string>
+    <string name="mod_net_reset">Connection reset</string>
+    <string name="mod_net_http">HTTP protocol error</string>
+    <string name="mod_net_socket">Connection interrupted</string>
+    <string name="mod_net_other">Network request failed</string>
 </resources>

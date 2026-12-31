@@ -111,4 +111,12 @@
     <string name="market_other">来自其他来源</string>
     <string name="market_changes">更新内容</string>
     <string name="market_update">更新</string>
+    <string name="mod_quick_paused">插件系统已暂停，请在管理页面恢复</string>
+    <string name="mod_net_handshake">TLS 握手失败</string>
+    <string name="mod_net_tls">安全连接中断</string>
+    <string name="mod_net_eof">响应流提前结束</string>
+    <string name="mod_net_reset">连接被重置</string>
+    <string name="mod_net_http">HTTP 协议异常</string>
+    <string name="mod_net_socket">连接中断</string>
+    <string name="mod_net_other">网络请求失败</string>
 </resources>

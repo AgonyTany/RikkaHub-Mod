@@ -70,7 +70,7 @@ index 47b4f41..0499a95 100644
                  onDismissAll()
                  navController.navigate(Screen.Skills)
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt
-index 211ce18..960ecf4 100644
+index 211ce18..ffda003 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt
 @@ -32,6 +32,13 @@ import me.rerere.rikkahub.ui.components.ai.ModeInjectionsContent
@@ -156,17 +156,15 @@ index 211ce18..960ecf4 100644
              when (tab) {
                  ExtensionTab.QUICK_MESSAGES -> {
                      if (settings.quickMessages.isNotEmpty()) {
-@@ -160,6 +194,22 @@ fun ExtensionSelector(
+@@ -160,6 +194,20 @@ fun ExtensionSelector(
                      }
                  }
 
 +                ExtensionTab.PLUGINS -> {
-+                    val plugins = rememberQuickPlugins()
-+                    if (plugins.isNotEmpty()) {
-+                        PluginQuickList(plugins, assistant.enabledPlugins, { id, checked ->
-+                            val enabled = if (checked) assistant.enabledPlugins + id else assistant.enabledPlugins - id
-+                            onUpdate(assistant.copy(enabledPlugins = enabled))
-+                        }, onNavigateToPlugins)
++                    val panel = rememberQuickPlugins()
++                    if (panel.items.isNotEmpty()) {
++                        val enabled = panel.items.filter { it.enabled }.map { it.id }.toSet()
++                        PluginQuickList(panel.items, enabled, panel.toggle, onNavigateToPlugins)
 +                    } else {
 +                        ExtensionEmptyState(
 +                            message = stringResource(me.rerere.mod.R.string.mod_empty),

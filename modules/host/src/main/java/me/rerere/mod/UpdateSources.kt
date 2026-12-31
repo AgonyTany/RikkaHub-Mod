@@ -7,6 +7,7 @@ import java.util.Locale
 
 object UpdateSources {
     const val api="https://api.github.com/repos/AgonyTany/RikkaHub-Mod/releases/latest"
+    const val rawFeed="https://raw.githubusercontent.com/AgonyTany/RikkaHub-Mod/updates/original.json"
     const val mirror="https://cdn.jsdelivr.net/gh/AgonyTany/RikkaHub-Mod@updates/original.json"
     private fun release(text:String):String {
         val root=Json.parseToJsonElement(text).jsonObject
@@ -30,7 +31,7 @@ object UpdateSources {
     }
     suspend fun <T> read(fetch:suspend (String)->String, parse:(String)->T): T {
         var last:Exception?=null
-        for (source in listOf(api,UpdateChannel.feed,mirror)) {
+        for (source in listOf(api,UpdateChannel.feed,rawFeed,mirror)) {
             try {
                 val text=fetch(source)
                 val raw=if(source==api) release(text) else text

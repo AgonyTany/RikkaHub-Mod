@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import me.rerere.mod.plugins.Kind
 
 /** Stable IDs survive localization; newly introduced tabs are appended, never lost. */
@@ -26,19 +27,30 @@ fun <T> moveTab(items:List<T>,from:Int,to:Int):List<T> {
     return items.toMutableList().apply { add(to,removeAt(from)) }
 }
 
-data class QuickPlugin(val id:String,val name:String,val description:String)
+data class QuickPlugin(val id:String,val name:String,val description:String,val enabled:Boolean)
+internal fun LibraryState.quickRows() = rows.map { row ->
+    QuickPlugin(row.spec.id,row.spec.name,row.spec.description.orEmpty(),!paused && row.version.enabled)
+}
+class QuickPanel(val items:List<QuickPlugin>,val toggle:(String,Boolean)->Unit)
 
 @Composable
-fun rememberQuickPlugins():List<QuickPlugin> {
+fun rememberQuickPlugins():QuickPanel {
     val app=LocalContext.current.applicationContext
+    val scope=rememberCoroutineScope()
     val lib by produceState<PluginLibrary?>(null,app) {
         value=withContext(Dispatchers.IO) { runCatching { Libraries.get(app).also { it.load() } }.getOrNull() }
     }
-    val state=lib?.state?.collectAsState()?.value ?: return emptyList()
-    if(state.paused) return emptyList()
-    return remember(state) {
-        state.rows.filter { row -> row.version.enabled && row.spec.contributions.any { it.kind==Kind.CHAT_TOOL } }
-            .map { QuickPlugin(it.spec.id,it.spec.name,it.spec.description.orEmpty()) }
+    val library=lib ?: return QuickPanel(emptyList()){_,_->}
+    val state by library.state.collectAsState()
+    return QuickPanel(state.quickRows()) { id,enabled ->
+        scope.launch {
+            if (library.state.value.paused) {
+                android.widget.Toast.makeText(app,R.string.mod_quick_paused,android.widget.Toast.LENGTH_SHORT).show()
+            } else try {
+                withContext(Dispatchers.IO) { library.toggle(id,enabled) }
+            } catch(e:kotlinx.coroutines.CancellationException) { throw e }
+              catch(_:Exception) {android.widget.Toast.makeText(app,R.string.mod_invalid,android.widget.Toast.LENGTH_SHORT).show()}
+        }
     }
 }
 

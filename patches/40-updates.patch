@@ -37,7 +37,7 @@ index 9a805f4..be4b4fb 100644
      state.onSuccess { info ->
          var showDetail by remember { mutableStateOf(false) }
 diff --git a/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt b/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
-index 42e4e4e..0f8722f 100644
+index 42e4e4e..344e155 100644
 --- a/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
 @@ -26,7 +26,7 @@ import me.rerere.rikkahub.data.datastore.Settings
@@ -61,7 +61,7 @@ index 42e4e4e..0f8722f 100644
          scope = appScope,
          started = SharingStarted.Lazily,
          initialValue = UiState.Loading,
-@@ -54,34 +57,28 @@ class UpdateChecker(
+@@ -54,34 +57,29 @@ class UpdateChecker(
              if (enabled) updateState else flowOf(UiState.Loading)
          }
 
@@ -96,7 +96,8 @@ index 42e4e4e..0f8722f 100644
 -    }.catch {
 -        emit(UiState.Error(it))
 -    }.flowOn(Dispatchers.IO)
-+        val network = client.newBuilder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build()
++        val network = client.newBuilder().connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
++            .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build()
 +        val info = me.rerere.mod.UpdateSources.read(fetch = { url ->
 +            val request = Request.Builder().url(url)
 +                .header("User-Agent", "RikkaHub/${BuildConfig.VERSION_NAME}").build()

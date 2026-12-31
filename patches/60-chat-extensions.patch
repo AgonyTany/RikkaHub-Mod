@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
-index 114fbfa..8bdeeba 100644
+index 114fbfa..0fe384c 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 @@ -2,6 +2,16 @@ package me.rerere.rikkahub.data.ai
@@ -50,9 +50,9 @@ index 114fbfa..8bdeeba 100644
              ?: throw IllegalStateException("No chat model selected")
          val provider = model.findProvider(settings.providers) ?: error("Provider not found")
 +        val tags = if (activeTurn) TurnTags.read(history) else TurnTags.EMPTY
-+        val dispatch = TurnDispatch.resolve(tags, UsageMode.read(assistant.skillMode), UsageMode.read(assistant.pluginMode),
-+            assistant.enabledSkills, assistant.enabledPlugins)
 +        if (activeTurn) PluginHost.ready(context)
++        val dispatch = TurnDispatch.resolve(tags, UsageMode.read(assistant.skillMode), UsageMode.read(assistant.pluginMode),
++            assistant.enabledSkills, PluginHost.availableToolOwners())
 +        val extensions = if (activeTurn && assistant.pluginMode != "OFF") PluginHost.plan(
 +            CallScope(assistant.id.toString(), conversation.id.toString(), assistant.workspaceId?.toString()),
 +            enabledOwners = dispatch.plugins,
@@ -97,6 +97,15 @@ index 114fbfa..8bdeeba 100644
          )
      }
 
+@@ -167,7 +208,7 @@ class ChatRequestFactory(
+                 UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
+             ),
+             providerSetting = turn.providerSetting,
+-            messages = messages,
++            messages = turn.payload?.start(messages, turn.tools) ?: messages,
+             tools = turn.tools,
+             stream = turn.assistant.streamOutput,
+             retry = turn.settings.retryPolicy(),
 @@ -175,7 +216,8 @@ class ChatRequestFactory(
          val hooks = object : AgentHooks {
              override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {

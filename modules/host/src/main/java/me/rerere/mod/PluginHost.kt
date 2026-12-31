@@ -20,6 +20,8 @@ object PluginHost {
     internal fun bridge(scope: CallScope, ports: Map<Port,NativeAdapter>) =
         worker?.let { NativeBridge(it,scope,ports,PluginApprovals) }
 
+    fun availableToolOwners() = registry.catalog().chatTools().mapTo(linkedSetOf()) { it.owner }
+
     /** Only active hooks are automatic at this layer. Tool selection is explicit. */
     fun plan(scope: CallScope, selected: Set<String> = emptySet(), enabledOwners: Set<String> = emptySet()): ExtensionPlan? {
         val runtime = worker ?: return null
