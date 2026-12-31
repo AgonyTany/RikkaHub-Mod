@@ -83,4 +83,9 @@
     <string name="mod_backup_keep">在此设备上记住密码</string>
     <string name="mod_backup_forget">忘记本机保存的备份密码</string>
     <string name="mod_backup_wrong">密码错误或备份已损坏，未替换现有数据。</string>
+    <string name="mod_backup_select">请先勾选聊天记录和文件</string>
+    <string name="mod_backup_all">完整备份</string>
+    <string name="mod_backup_all_desc">加密打包常规备份、全部本地工作区和 Rootfs。不包括远程文件和手机共享存储。请先停止工作区中正在写入文件的任务。</string>
+    <string name="mod_backup_full_restore">恢复完整备份</string>
+    <string name="mod_backup_restore_desc">将替换当前设备的设置、聊天记录、插件及全部本地工作区。远程文件不受影响。</string>
 </resources>

@@ -83,4 +83,9 @@
     <string name="mod_backup_keep">Remember on this device</string>
     <string name="mod_backup_forget">Forget saved backup password</string>
     <string name="mod_backup_wrong">Wrong password or damaged backup. Existing data was not replaced.</string>
+    <string name="mod_backup_select">Select chat history and files first</string>
+    <string name="mod_backup_all">Full backup</string>
+    <string name="mod_backup_all_desc">Encrypt the normal backup, local workspaces and Rootfs. Remote files and shared storage are excluded. Stop active file writers first.</string>
+    <string name="mod_backup_full_restore">Restore full backup</string>
+    <string name="mod_backup_restore_desc">Replace settings, chat history, plugins and all local workspaces. Remote files are not changed.</string>
 </resources>

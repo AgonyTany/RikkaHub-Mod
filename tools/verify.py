@@ -41,6 +41,8 @@ def verify(target, version):
     updater = check(app/"utils/UpdateChecker.kt", "private val muted", "combine(checkUpdate(), muted)")
     require(updater.index("private val muted") < updater.index("combine(checkUpdate(), muted)"), "update state initialization order")
     check(app/"data/sync/BackupManager.kt", "PluginArchive.export(", "PluginArchive.stage(", "withoutChatGPTCredentials()")
+    check(app/"ui/pages/backup/tabs/ImportExportTab.kt", "FullBackup.write(", "FullBackup.read(", "onLongClick =", "confirmRestore")
+    check(app/"data/sync/PendingRestore.kt", "files/workspaces", "WorkspaceArchive.discard")
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':
