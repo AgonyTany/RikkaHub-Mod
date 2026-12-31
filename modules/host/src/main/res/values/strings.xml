@@ -88,4 +88,8 @@
     <string name="mod_backup_all_desc">Encrypt the normal backup, local workspaces and Rootfs. Remote files and shared storage are excluded. Stop active file writers first.</string>
     <string name="mod_backup_full_restore">Restore full backup</string>
     <string name="mod_backup_restore_desc">Replace settings, chat history, plugins and all local workspaces. Remote files are not changed.</string>
+    <string name="mod_backup_job">App backup</string>
+    <string name="mod_backup_done">Backup complete</string>
+    <string name="mod_backup_cancelled">Backup cancelled</string>
+    <string name="mod_backup_failure">Backup failed. Check storage and file access.</string>
 </resources>

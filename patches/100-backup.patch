@@ -188,16 +188,17 @@ index 4bc762c..641abe4 100644
              settings.copy(
                  backupReminderConfig = settings.backupReminderConfig.copy(
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
-index 951bd5e..232b6a0 100644
+index 951bd5e..956796d 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
-@@ -24,6 +24,17 @@ import androidx.compose.ui.unit.dp
+@@ -24,6 +24,18 @@ import androidx.compose.ui.unit.dp
  import androidx.lifecycle.compose.collectAsStateWithLifecycle
  import me.rerere.ui.toast.ToastType
  import kotlinx.coroutines.launch
 +import kotlinx.coroutines.ensureActive
 +import androidx.compose.foundation.combinedClickable
 +import me.rerere.mod.FullBackup
++import me.rerere.mod.BackupJobs
 +import me.rerere.mod.R as ModR
 +import kotlinx.coroutines.Dispatchers
 +import kotlinx.coroutines.withContext
@@ -209,7 +210,18 @@ index 951bd5e..232b6a0 100644
  import me.rerere.hugeicons.HugeIcons
  import me.rerere.hugeicons.stroke.FileExport
  import me.rerere.hugeicons.stroke.FileImport
-@@ -58,32 +69,76 @@ fun ImportExportTab(
+@@ -50,7 +62,9 @@ fun ImportExportTab(
+     val scope = rememberCoroutineScope()
+     val context = LocalContext.current
+     val selectedBackupItems by vm.localBackupItems.collectAsStateWithLifecycle()
+-    var isExporting by remember { mutableStateOf(false) }
++    var starting by remember { mutableStateOf(false) }
++    val background by BackupJobs.progress.collectAsStateWithLifecycle()
++    val isExporting = starting || background != null
+     var isRestoring by remember { mutableStateOf(false) }
+     var showImportConfirmDialog by remember { mutableStateOf(false) }
+     var deepSeekImportResult by remember { mutableStateOf<DeepSeekImportResult?>(null) }
+@@ -58,49 +72,116 @@ fun ImportExportTab(
      // 导入类型：local、chatbox、cherry、deepseek
      var importType by remember { mutableStateOf("local") }
 
@@ -251,9 +263,10 @@ index 951bd5e..232b6a0 100644
      ) { uri ->
          uri?.let { targetUri ->
 -            scope.launch {
+-                isExporting = true
 +            operation = scope.launch {
 +                report = ""
-                 isExporting = true
++                starting = true
                  runCatching {
 -                    // 导出文件
 -                    val exportFile = vm.exportToFile()
@@ -262,31 +275,37 @@ index 951bd5e..232b6a0 100644
 -                    context.contentResolver.openOutputStream(targetUri)?.use { outputStream ->
 -                        FileInputStream(exportFile).use { inputStream ->
 -                            inputStream.copyTo(outputStream)
+-                        }
+-                    }
+-
+-                    // 清理临时文件
+-                    exportFile.delete()
 +                    val db = WebDavConfig.BackupItem.DATABASE in selectedBackupItems
 +                    val files = WebDavConfig.BackupItem.FILES in selectedBackupItems
 +                    require(!full || (db && files))
 +                    val password = if (full || (db && manager.hasSsh())) key(true) else null
 +                    try {
-+                        val exportFile = if (password == null) vm.exportToFile() else manager.createBackup(db,files,password.first,full) { bytes ->
-+                            report = "${bytes / 1048576} MiB"
-                         }
--                    }
--
--                    // 清理临时文件
--                    exportFile.delete()
-+                        try {
-+                            withContext(Dispatchers.IO) {
-+                                requireNotNull(context.contentResolver.openOutputStream(targetUri)).use { output ->
++                        val app = context.applicationContext
++                        val complete = full
++                        val keep = password?.second == true
++                        BackupJobs.start(app, password?.first) { secret, publish ->
++                            val exportFile = manager.createBackup(db,files,secret,complete) { bytes ->
++                                publish("${bytes / 1048576} MiB")
++                            }
++                            try {
++                                requireNotNull(app.contentResolver.openOutputStream(targetUri)).use { output ->
 +                                    FileInputStream(exportFile).use { input ->
-+                                        if (full) FullBackup.write(input,output,checkNotNull(password).first) { bytes ->
-+                                            ensureActive(); report = "${bytes * 100 / exportFile.length().coerceAtLeast(1)}%"
-+                                        } else me.rerere.mod.BackupCopy.transfer(input,output,exportFile.length()) { report = "${it / 1048576} MiB" }
++                                        val length = exportFile.length().coerceAtLeast(1L)
++                                        if (complete) FullBackup.write(input,output,checkNotNull(secret)) { bytes ->
++                                            publish("${bytes * 100 / length}%")
++                                        } else me.rerere.mod.BackupCopy.transfer(input,output,length) { publish("${it * 100 / length}%") }
 +                                    }
 +                                }
-+                            }
-+                            if (password != null) vm.recordBackupTime()
-+                            rememberKey(password)
-+                        } finally { exportFile.delete() }
++                                vm.recordBackupTime()
++                                if (keep && secret != null) BackupPassword.remember(app,secret,SecretCipher::encrypt)
++                            } finally { exportFile.delete() }
++                        }.await()
++                        if (keep) saved = true
 +                    } finally { password?.first?.fill('\u0000') }
 
                      toaster.show(
@@ -298,7 +317,12 @@ index 951bd5e..232b6a0 100644
                      e.printStackTrace()
                      toaster.show(
                          context.getString(R.string.backup_page_restore_failed, e.message ?: ""),
-@@ -95,12 +150,30 @@ fun ImportExportTab(
+                         type = ToastType.Error
+                     )
+                 }
+-                isExporting = false
++                starting = false
+             }
          }
      }
 
@@ -330,7 +354,7 @@ index 951bd5e..232b6a0 100644
                  isRestoring = true
                  runCatching {
                      when (importType) {
-@@ -109,17 +182,56 @@ fun ImportExportTab(
+@@ -109,17 +190,56 @@ fun ImportExportTab(
                              val tempFile =
                                  File(context.cacheDir, "temp_restore_${System.currentTimeMillis()}.zip")
 
@@ -397,7 +421,7 @@ index 951bd5e..232b6a0 100644
                          }
 
                          "chatbox" -> {
-@@ -171,6 +283,7 @@ fun ImportExportTab(
+@@ -171,6 +291,7 @@ fun ImportExportTab(
                          onShowRestartDialog()
                      }
                  }.onFailure { e ->
@@ -405,13 +429,13 @@ index 951bd5e..232b6a0 100644
                      e.printStackTrace()
                      toaster.show(
                          context.getString(R.string.backup_page_restore_failed, e.message ?: ""),
-@@ -202,14 +315,23 @@ fun ImportExportTab(
+@@ -202,14 +323,23 @@ fun ImportExportTab(
                      WebDavConfig.BackupItem.FILES -> stringResource(R.string.backup_page_files)
                  }
              }
 +            if (isExporting || isRestoring) item(
-+                headlineContent = { Text(report.ifBlank { stringResource(if (isRestoring) R.string.backup_page_importing else R.string.backup_page_exporting) }) },
-+                trailingContent = { TextButton(onClick={operation?.cancel()}) { Text(stringResource(R.string.cancel)) } },
++                headlineContent = { Text(background ?: report.ifBlank { stringResource(if (isRestoring) R.string.backup_page_importing else R.string.backup_page_exporting) }) },
++                trailingContent = { TextButton(onClick={if (background!=null) BackupJobs.cancel() else operation?.cancel()}) { Text(stringResource(R.string.cancel)) } },
 +            )
 +            if (saved) item(
 +                onClick = if (isExporting || isRestoring) null else ({ BackupPassword.forget(context); saved = false }),
@@ -436,7 +460,7 @@ index 951bd5e..232b6a0 100644
                  headlineContent = { Text(stringResource(R.string.backup_page_local_backup_export)) },
                  supportingContent = {
                      Text(
-@@ -224,7 +346,7 @@ fun ImportExportTab(
+@@ -224,7 +354,7 @@ fun ImportExportTab(
              )
 
              item(
@@ -445,7 +469,7 @@ index 951bd5e..232b6a0 100644
                      {
                          showImportConfirmDialog = true
                      }
-@@ -249,7 +371,7 @@ fun ImportExportTab(
+@@ -249,7 +379,7 @@ fun ImportExportTab(
              title = { Text(stringResource(R.string.backup_page_import_from_other_app)) },
          ) {
              item(
@@ -454,7 +478,7 @@ index 951bd5e..232b6a0 100644
                      {
                          importType = "deepseek"
                          openDocumentLauncher.launch(arrayOf("application/zip"))
-@@ -265,7 +387,7 @@ fun ImportExportTab(
+@@ -265,7 +395,7 @@ fun ImportExportTab(
              )
 
              item(
@@ -463,7 +487,7 @@ index 951bd5e..232b6a0 100644
                      {
                          importType = "chatbox"
                          openDocumentLauncher.launch(arrayOf("application/zip"))
-@@ -279,7 +401,7 @@ fun ImportExportTab(
+@@ -279,7 +409,7 @@ fun ImportExportTab(
              )
 
              item(

@@ -43,6 +43,8 @@ def verify(target, version):
     check(app/"data/sync/BackupManager.kt", "PluginArchive.export(", "PluginArchive.stage(", "withoutChatGPTCredentials()")
     check(app/"ui/pages/backup/tabs/ImportExportTab.kt", "FullBackup.write(", "FullBackup.read(", "onLongClick =", "confirmRestore")
     check(app/"data/sync/PendingRestore.kt", "files/workspaces", "WorkspaceArchive.discard")
+    check(app/"ui/pages/backup/tabs/ImportExportTab.kt", "BackupJobs.start(", "BackupJobs.cancel()")
+    check(target/"mod/host/src/main/AndroidManifest.xml", "BackupService", 'android:exported="false"')
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':

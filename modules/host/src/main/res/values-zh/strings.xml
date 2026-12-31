@@ -88,4 +88,8 @@
     <string name="mod_backup_all_desc">加密打包常规备份、全部本地工作区和 Rootfs。不包括远程文件和手机共享存储。请先停止工作区中正在写入文件的任务。</string>
     <string name="mod_backup_full_restore">恢复完整备份</string>
     <string name="mod_backup_restore_desc">将替换当前设备的设置、聊天记录、插件及全部本地工作区。远程文件不受影响。</string>
+    <string name="mod_backup_job">应用备份</string>
+    <string name="mod_backup_done">备份完成</string>
+    <string name="mod_backup_cancelled">已取消备份</string>
+    <string name="mod_backup_failure">备份失败，请检查空间和文件权限</string>
 </resources>
