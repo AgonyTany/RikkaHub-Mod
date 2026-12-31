@@ -1,0 +1,3423 @@
+diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt b/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt
+index 090e2b3..ee40e2b 100644
+--- a/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt
++++ b/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt
+@@ -251,12 +251,12 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
+                 .get()
+                 .build()
+ 
+-            val response = client.newCall(request).execute()
+-            if (!response.isSuccessful) {
+-                error("Failed to get models: ${response.code} ${response.body?.string()}")
++            val bodyStr = client.newCall(request).awaitConsumed { response ->
++                if (!response.isSuccessful) {
++                    error("Failed to get models: ${response.code} ${response.body?.string()}")
++                }
++                response.body?.string() ?: ""
+             }
+-
+-            val bodyStr = response.body?.string() ?: ""
+             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+             val data = bodyJson["data"]?.jsonArray ?: return@withContext emptyList()
+ 
+diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/google/vertex/ServiceAccountTokenProvider.kt b/ai/src/main/java/me/rerere/ai/provider/providers/google/vertex/ServiceAccountTokenProvider.kt
+index c4dd554..c48504d 100644
+--- a/ai/src/main/java/me/rerere/ai/provider/providers/google/vertex/ServiceAccountTokenProvider.kt
++++ b/ai/src/main/java/me/rerere/ai/provider/providers/google/vertex/ServiceAccountTokenProvider.kt
+@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
+ import kotlinx.serialization.SerialName
+ import kotlinx.serialization.Serializable
+ import kotlinx.serialization.json.Json
++import me.rerere.common.http.awaitConsumed
+ import okhttp3.FormBody
+ import okhttp3.OkHttpClient
+ import okhttp3.Request
+@@ -100,22 +101,22 @@ class ServiceAccountTokenProvider(
+             .header("Content-Type", "application/x-www-form-urlencoded")
+             .build()
+ 
+-        http.newCall(req).execute().use { resp ->
++        val body = http.newCall(req).awaitConsumed { resp ->
++            val body = resp.body.string()
+             if (!resp.isSuccessful) {
+-                val body = resp.body.string()
+                 throw IllegalStateException("Token endpoint ${resp.code}: $body")
+             }
+-            val body = resp.body.string()
+-            val tokenResp = json.decodeFromString(TokenResponse.serializer(), body)
+-            val accessToken = tokenResp.accessToken ?: error("No access_token in response")
++            body
++        }
++        val tokenResp = json.decodeFromString(TokenResponse.serializer(), body)
++        val accessToken = tokenResp.accessToken ?: error("No access_token in response")
+ 
+-            // Cache the token with expiration time
+-            val expiresIn = tokenResp.expiresIn ?: 3600 // Default 1 hour if not provided
+-            val expiresAt = now + expiresIn
+-            tokenCache[cacheKey] = CachedToken(accessToken, expiresAt)
++        // Cache the token with expiration time
++        val expiresIn = tokenResp.expiresIn ?: 3600 // Default 1 hour if not provided
++        val expiresAt = now + expiresIn
++        tokenCache[cacheKey] = CachedToken(accessToken, expiresAt)
+ 
+-            accessToken
+-        }
++        accessToken
+     }
+ 
+     @Serializable
+diff --git a/ai/src/test/java/me/rerere/ai/provider/providers/google/vertex/VertexConsumedResponseTest.kt b/ai/src/test/java/me/rerere/ai/provider/providers/google/vertex/VertexConsumedResponseTest.kt
+new file mode 100644
+index 0000000..a154c60
+--- /dev/null
++++ b/ai/src/test/java/me/rerere/ai/provider/providers/google/vertex/VertexConsumedResponseTest.kt
+@@ -0,0 +1,88 @@
++package me.rerere.ai.provider.providers.google.vertex
++
++import java.io.IOException
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.*
++import kotlinx.coroutines.*
++import okhttp3.*
++import okio.*
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.junit.runners.Parameterized
++import java.security.KeyPairGenerator
++import java.util.Base64
++
++@RunWith(Parameterized::class)
++class VertexConsumedResponseTest(private val c: Case) {
++    class Case(val label:String, val body:String, val checkResult:(Any?)->Boolean, val invoke:suspend (OkHttpClient)->Any?, val nullError:Boolean=false) {
++        override fun toString()=label
++    }
++    companion object {
++        private const val endpoint="https://fixture.invalid"
++        private const val token="""{"access_token":"fixture-token","expires_in":3600,"refresh_token":"fixture-refresh"}"""
++        private val privatePem by lazy {
++            val pair=KeyPairGenerator.getInstance("RSA").apply{initialize(2048)}.generateKeyPair()
++            "-----BEGIN PRIVATE KEY-----\n"+Base64.getEncoder().encodeToString(pair.private.encoded)+"\n-----END PRIVATE KEY-----"
++        }
++        @JvmStatic @Parameterized.Parameters(name="{0}") fun all():List<Array<Case>> = listOf(
++            Case("vertex/token",token,{it=="fixture-token"},{ServiceAccountTokenProvider(it).fetchAccessToken("fixture@example.invalid",privatePem)}),
++        ).map{arrayOf(it)}
++    }
++    private class F(body:String,code:Int,blocked:Boolean) {
++        val entered=CountDownLatch(1);val release=CountDownLatch(if(blocked)1 else 0);val closed=AtomicBoolean();val count=AtomicInteger();val call=AtomicReference<Call>()
++        private val payload=Buffer().writeUtf8(body)
++        private val source=object:Source{
++            override fun timeout()=Timeout.NONE
++            override fun close(){closed.set(true);release.countDown()}
++            override fun read(sink:Buffer,byteCount:Long):Long {
++                entered.countDown()
++                while(!release.await(10,TimeUnit.MILLISECONDS)){if(call.get().isCanceled()) throw IOException("cancelled fixture")}
++                if(call.get().isCanceled()) throw IOException("cancelled fixture")
++                return payload.read(sink,byteCount)
++            }
++        }.buffer()
++        val client=OkHttpClient.Builder().dns { error("UNEXPECTED DNS") }.addInterceptor { chain ->
++            count.incrementAndGet();call.set(chain.call())
++            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
++             .body(object:ResponseBody(){override fun contentType():MediaType?=null;override fun contentLength()=-1L;override fun source():BufferedSource=source}).build()
++        }.build()
++        fun dispose(){release.countDown();client.dispatcher.executorService.shutdown();client.connectionPool.evictAll()}
++    }
++    @Test fun exactSuccessCloses()=runBlocking{
++        val f=F(c.body,200,false)
++        try{assertTrue("wrong detached result",c.checkResult(c.invoke(f.client)));assertEquals(1,f.count.get());assertTrue(f.closed.get())}finally{f.dispose()}
++    }
++    @Test fun statusFailureClosesAndDoesNotRetry()=runBlocking{
++        val f=F("""{"message":"fixture"}""",503,false)
++        try{
++            val result=runCatching{c.invoke(f.client)}
++            if(c.nullError){
++                assertNull(result.getOrThrow())
++            }else{assertTrue("wrong failure "+result.exceptionOrNull(),result.exceptionOrNull()?.message.orEmpty().contains("503"))}
++            assertEquals(1,f.count.get());assertTrue("response not closed on HTTP error",f.closed.get())
++        }finally{f.dispose()}
++    }
++    @Test fun callerCancellationReachesOriginalCall()=runBlocking{
++        val f=F(c.body,200,true)
++        val job=launch(Dispatchers.IO){c.invoke(f.client)}
++        try{
++            assertTrue("response body read didn't start",withContext(Dispatchers.IO){f.entered.await(5,TimeUnit.SECONDS)})
++            job.cancel();repeat(100){if(!f.call.get().isCanceled())delay(10)}
++            assertTrue("caller cancelled but HTTP Call still active",f.call.get().isCanceled())
++        }finally{f.release.countDown();job.join();f.dispose()}
++        repeat(100){if(!f.closed.get())delay(10)}
++        assertTrue(f.closed.get());assertEquals(1,f.count.get())
++    }
++
++    @Test fun successfulCachedTokenDoesNotRepeatTheRequest()=runBlocking {
++        val f=F(token,200,false)
++        try{
++            val provider=ServiceAccountTokenProvider(f.client)
++            val first=provider.fetchAccessToken("fixture@example.invalid",privatePem)
++            val second=provider.fetchAccessToken("fixture@example.invalid",privatePem)
++            assertEquals("fixture-token",first);assertEquals(first,second);assertEquals(1,f.count.get());assertTrue(f.closed.get())
++        }finally{f.dispose()}
++    }
++}
+diff --git a/app/src/androidTest/java/me/rerere/rikkahub/data/ai/mcp/McpDiscoveryLifecycleTest.kt b/app/src/androidTest/java/me/rerere/rikkahub/data/ai/mcp/McpDiscoveryLifecycleTest.kt
+new file mode 100644
+index 0000000..1b209c1
+--- /dev/null
++++ b/app/src/androidTest/java/me/rerere/rikkahub/data/ai/mcp/McpDiscoveryLifecycleTest.kt
+@@ -0,0 +1,77 @@
++package me.rerere.rikkahub.data.ai.mcp
++import java.io.IOException
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.*
++import kotlinx.coroutines.*
++import okhttp3.*
++import okio.*
++import org.junit.Assert.*
++import org.junit.Test
++class McpDiscoveryLifecycleTest {
++    private class F(body:String,code:Int,blocked:Boolean) {
++        val entered=CountDownLatch(1);val release=CountDownLatch(if(blocked)1 else 0);val closed=AtomicBoolean();val count=AtomicInteger();val call=AtomicReference<Call>()
++        private val payload=Buffer().writeUtf8(body)
++        private val source=object:Source{
++            override fun timeout()=Timeout.NONE
++            override fun close(){closed.set(true);release.countDown()}
++            override fun read(sink:Buffer,byteCount:Long):Long {
++                entered.countDown()
++                while(!release.await(10,TimeUnit.MILLISECONDS)){if(call.get().isCanceled()) throw IOException("cancelled fixture")}
++                if(call.get().isCanceled()) throw IOException("cancelled fixture")
++                return payload.read(sink,byteCount)
++            }
++        }.buffer()
++        val client=OkHttpClient.Builder().dns { error("UNEXPECTED DNS") }.addInterceptor { chain ->
++            count.incrementAndGet();call.set(chain.call())
++            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
++             .body(object:ResponseBody(){override fun contentType():MediaType?=null;override fun contentLength()=-1L;override fun source():BufferedSource=source}).build()
++        }.build()
++        fun dispose(){release.countDown();client.dispatcher.executorService.shutdown();client.connectionPool.evictAll()}
++    }
++
++    private val base="https://fixture.invalid"
++    private val json="""{"authorization_endpoint":"https://fixture.invalid/authorize","token_endpoint":"https://fixture.invalid/token"}"""
++    @Test fun discoverySuccessClosesAndCancellationStopsWithoutExtraCall()=runBlocking {
++        val f=F(json,200,false)
++        try {
++            val metadata=me.rerere.rikkahub.data.ai.mcp.McpOAuthDiscoveryClient(f.client).discoverAuthorizationServer(base)
++            assertEquals("$base/token",metadata.tokenEndpoint);assertTrue(f.closed.get());assertEquals(1,f.count.get())
++        }finally{f.dispose()}
++        val b=F(json,200,true)
++        val job=launch(Dispatchers.IO){me.rerere.rikkahub.data.ai.mcp.McpOAuthDiscoveryClient(b.client).discoverAuthorizationServer(base)}
++        try{
++            assertTrue(withContext(Dispatchers.IO){b.entered.await(5,TimeUnit.SECONDS)})
++            job.cancel();repeat(100){if(!b.call.get().isCanceled())delay(10)}
++            assertTrue("caller cancelled but HTTP Call still active",b.call.get().isCanceled())
++        }finally{b.release.countDown();job.join();b.dispose()}
++        repeat(100){if(!b.closed.get())delay(10)}
++        assertTrue(b.closed.get());assertEquals(1,b.count.get())
++    }
++
++    @Test fun normalDiscoveryFallbackClosesBothResponses()=runBlocking {
++        val count=AtomicInteger()
++        val closed=AtomicInteger()
++        val client=OkHttpClient.Builder().dns{error("unexpected DNS")}.addInterceptor{chain->
++            val attempt=count.incrementAndGet()
++            val bytes=Buffer().writeUtf8(if(attempt==1) "fixture error" else json)
++            val source=object:Source{
++                private var done=false
++                override fun timeout()=Timeout.NONE
++                override fun close(){if(!done){done=true;closed.incrementAndGet()}}
++                override fun read(sink:Buffer,byteCount:Long)=bytes.read(sink,byteCount)
++            }.buffer()
++            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
++                .code(if(attempt==1)503 else 200).message("fixture").body(object:ResponseBody(){
++                    override fun contentType():MediaType?=null
++                    override fun contentLength()=-1L
++                    override fun source():BufferedSource=source
++                }).build()
++        }.build()
++        try{
++            val m=me.rerere.rikkahub.data.ai.mcp.McpOAuthDiscoveryClient(client).discoverAuthorizationServer(base)
++            assertEquals("$base/token",m.tokenEndpoint)
++            assertEquals(2,count.get());assertEquals(2,closed.get())
++        }finally{client.dispatcher.executorService.shutdown();client.connectionPool.evictAll()}
++    }
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt
+index 4d06b39..db3fbfa 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt
+@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.Job
+ import kotlinx.coroutines.NonCancellable
+ import kotlinx.coroutines.async
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+@@ -23,7 +25,7 @@ import me.rerere.ai.provider.ChatGPTLoginMethod
+ import me.rerere.ai.provider.ChatGPTRegistration
+ import me.rerere.ai.provider.OAuthCredential
+ import me.rerere.ai.provider.ProviderSetting
+-import me.rerere.common.http.await
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
+ import me.rerere.oauth.OAuthCallback
+ import me.rerere.oauth.OAuthHttpClient
+@@ -211,8 +213,10 @@ class ProviderAccountManager(
+         findAccount(setting.id)?.credential
+             ?.takeUnless { it.needsRefresh(rejectedAccessToken) }
+             ?.let { return it }
++        val requester = currentCoroutineContext()[Job]
++        requester?.ensureActive()
+         return appScope.async(Dispatchers.IO) {
+-            refreshIfNeeded(setting, rejectedAccessToken)
++            refreshIfNeeded(setting, rejectedAccessToken, requester)
+         }.await()
+     }
+ 
+@@ -222,12 +226,16 @@ class ProviderAccountManager(
+     private suspend fun refreshIfNeeded(
+         setting: ProviderSetting.Account,
+         rejectedAccessToken: String?,
++        requester: Job?,
+     ): OAuthCredential {
+         return refreshLock(setting.id).withLock {
+             val latest = findAccount(setting.id) ?: setting
+             val credential = latest.credential ?: error("${latest.name}: not signed in")
+             if (!credential.needsRefresh(rejectedAccessToken)) return@withLock credential
+ 
++            // A cancelled waiter must not initiate a new rotation when it finally gets the lock.
++            // An already dispatched refresh continues under appScope and persists as before.
++            requester?.ensureActive()
+             val refreshToken = credential.refreshToken
+                 ?: error("${latest.name}: session expired, please sign in again")
+             val refreshed = try {
+@@ -392,7 +400,7 @@ class ProviderAccountManager(
+ 
+     private suspend fun fetchChatGPTJwks(): JsonObject {
+         val request = Request.Builder().url(ChatGPTAuth.JWKS_URL).header("Accept", "application/json").build()
+-        return client.newCall(request).await().use { response ->
++        return client.newCall(request).awaitConsumed { response ->
+             check(response.isSuccessful) { "Failed to fetch signing keys: HTTP ${response.code}" }
+             JsonInstant.parseToJsonElement(response.body.string()).jsonObject
+         }
+@@ -425,11 +433,14 @@ class ProviderAccountManager(
+             .header("Authorization", "Bearer ${credential.accessToken}")
+             .header("Accept", "application/json")
+             .build()
+-        client.newCall(request).await().use { response ->
+-            if (!response.isSuccessful) return@use null
++        client.newCall(request).awaitConsumed { response ->
++            if (!response.isSuccessful) return@awaitConsumed null
+             JsonInstant.parseToJsonElement(response.body.string()).jsonObject.claimString("email")
+         }
+-    }.onFailure { Log.w(TAG, "Failed to fetch Grok userinfo", it) }.getOrNull()
++    }.onFailure {
++        if (it is CancellationException) throw it
++        Log.w(TAG, "Failed to fetch Grok userinfo", it)
++    }.getOrNull()
+ 
+     private suspend fun updateAccount(
+         providerId: Uuid,
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/mcp/McpOAuthCoordinator.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/mcp/McpOAuthCoordinator.kt
+index b2f92c0..fbeeeb4 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/ai/mcp/McpOAuthCoordinator.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/ai/mcp/McpOAuthCoordinator.kt
+@@ -6,12 +6,15 @@ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.Job
+ import kotlinx.coroutines.NonCancellable
++import kotlinx.coroutines.async
+ import kotlinx.coroutines.cancelAndJoin
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.sync.Mutex
+ import kotlinx.coroutines.sync.withLock
+ import kotlinx.coroutines.withContext
+ import mcp4k.types.McpHttpException
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
+ import me.rerere.oauth.OAuthAuthorizationLauncher
+ import me.rerere.oauth.OAuthHttpClient
+ import me.rerere.oauth.OAuthLoopbackCallbackServer
+@@ -97,43 +100,68 @@ internal class McpOAuthCoordinator(
+      * 按 serverId 串行刷新。获得锁后重新读取配置，避免并发工具调用重复使用同一个 refresh token。
+      */
+     suspend fun ensureFreshToken(configInput: McpServerConfig): McpServerConfig {
+-        val lock = refreshLocks.computeIfAbsent(configInput.id) { Mutex() }
+-        return lock.withLock {
+-            val config = settingsStore.settingsFlow.value.mcpServers.find { it.id == configInput.id }
+-                ?: configInput
+-            val oauth = config.commonOptions.oauth ?: return@withLock config
+-            if (!oauth.enabled || oauth.refreshToken.isNullOrBlank()) return@withLock config
++        val requester = currentCoroutineContext()[Job]
++        currentCoroutineContext().ensureActive()
++        // As with provider account refresh, the rotating token request and persistence must
++        // finish together. Awaiting it belongs to the requesting turn, not the transaction.
++        return appScope.async(Dispatchers.IO) {
++            val lock = refreshLocks.computeIfAbsent(configInput.id) { Mutex() }
++            lock.withLock {
++                val config = settingsStore.settingsFlow.value.mcpServers.find { it.id == configInput.id }
++                    ?: return@withLock configInput.clone(commonOptions = configInput.commonOptions.copy(oauth = null))
++                val oauth = config.commonOptions.oauth ?: return@withLock config
++                if (!oauth.enabled || oauth.refreshToken.isNullOrBlank()) return@withLock config
+ 
+-            val expired = oauth.expiresAt > 0 &&
+-                System.currentTimeMillis() >= oauth.expiresAt - TOKEN_REFRESH_LEEWAY_MS
+-            if (!oauth.accessToken.isNullOrBlank() && !expired) return@withLock config
++                val expired = oauth.expiresAt > 0 &&
++                    System.currentTimeMillis() >= oauth.expiresAt - TOKEN_REFRESH_LEEWAY_MS
++                if (!oauth.accessToken.isNullOrBlank() && !expired) return@withLock config
+ 
+-            val tokenEndpoint = oauth.tokenEndpoint ?: return@withLock config
+-            val clientId = oauth.clientId ?: return@withLock config
+-            runCatching {
+-                val token = oauthClient.refreshToken(
+-                    OAuthHttpClient.RefreshTokenRequest(
+-                        tokenEndpoint = tokenEndpoint,
+-                        clientId = clientId,
+-                        clientSecret = oauth.clientSecret,
+-                        refreshToken = oauth.refreshToken,
+-                        resources = listOf(McpOAuthDiscoveryClient.canonicalResource(config.serverUrl)),
+-                        scope = oauth.scope,
++                val tokenEndpoint = oauth.tokenEndpoint ?: return@withLock config
++                val clientId = oauth.clientId ?: return@withLock config
++                // A turn cancelled while waiting for another refresh has no new transaction.
++                if (requester?.isActive == false) return@withLock config
++                runCatching {
++                    val token = oauthClient.refreshToken(
++                        OAuthHttpClient.RefreshTokenRequest(
++                            tokenEndpoint = tokenEndpoint,
++                            clientId = clientId,
++                            clientSecret = oauth.clientSecret,
++                            refreshToken = oauth.refreshToken,
++                            resources = listOf(McpOAuthDiscoveryClient.canonicalResource(config.serverUrl)),
++                            scope = oauth.scope,
++                        )
+                     )
+-                )
+-                val updated = oauth.copy(
+-                    accessToken = token.accessToken,
+-                    refreshToken = token.refreshToken ?: oauth.refreshToken,
+-                    expiresAt = computeExpiry(token.expiresIn),
+-                    scope = token.scope ?: oauth.scope,
+-                )
+-                persistOAuthState(config, updated)
+-                config.clone(commonOptions = config.commonOptions.copy(oauth = updated))
+-            }.getOrElse {
+-                Log.w(TAG, "Token refresh failed for ${config.commonOptions.name}: ${it.message}")
+-                config
++                    val updated = oauth.copy(
++                        accessToken = token.accessToken,
++                        refreshToken = token.refreshToken ?: oauth.refreshToken,
++                        expiresAt = computeExpiry(token.expiresIn),
++                        scope = token.scope ?: oauth.scope,
++                    )
++                    // Revocation or a new authorization can occur while the request is in
++                    // flight. Compare the exact prior credential in SettingsStore's update.
++                    var applied: McpServerConfig? = null
++                    settingsStore.update { old ->
++                        old.copy(mcpServers = old.mcpServers.map { server ->
++                            if (server.id == config.id && server.serverUrl == config.serverUrl &&
++                                server.commonOptions.oauth == oauth
++                            ) {
++                                server.clone(commonOptions = server.commonOptions.copy(oauth = updated))
++                                    .also { applied = it }
++                            } else {
++                                server
++                            }
++                        })
++                    }
++                    applied ?: settingsStore.settingsFlow.value.mcpServers.firstOrNull {
++                        it.id == config.id && it.serverUrl == config.serverUrl
++                    } ?: config.clone(commonOptions = config.commonOptions.copy(oauth = null))
++                }.getOrElse {
++                    if (it is CancellationException) throw it
++                    Log.w(TAG, "Token refresh failed for ${config.commonOptions.name}: ${it.message}")
++                    config
++                }
+             }
+-        }
++        }.await()
+     }
+ 
+     suspend fun needsAuthorization(config: McpServerConfig, error: Throwable): Boolean {
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/mcp/McpOAuthDiscoveryClient.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/mcp/McpOAuthDiscoveryClient.kt
+index 4183bae..10cf246 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/ai/mcp/McpOAuthDiscoveryClient.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/ai/mcp/McpOAuthDiscoveryClient.kt
+@@ -1,22 +1,18 @@
+ package me.rerere.rikkahub.data.ai.mcp
+ 
+ import android.util.Log
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.Dispatchers
+-import kotlinx.coroutines.suspendCancellableCoroutine
+ import kotlinx.coroutines.withContext
+ import kotlinx.serialization.SerialName
+ import kotlinx.serialization.Serializable
+ import kotlinx.serialization.json.Json
+-import okhttp3.Call
+-import okhttp3.Callback
++import me.rerere.common.http.awaitConsumed
+ import okhttp3.HttpUrl
+ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+ import okhttp3.OkHttpClient
+ import okhttp3.Request
+-import okhttp3.Response
+ import java.io.IOException
+-import kotlin.coroutines.resume
+-import kotlin.coroutines.resumeWithException
+ 
+ private const val TAG = "McpOAuthDiscovery"
+ 
+@@ -58,7 +54,9 @@ internal class McpOAuthDiscoveryClient(
+                 addAll(wellKnownProtectedResourceUrls(serverUrl))
+             }.distinct()
+             for (url in candidates) {
+-                val metadata = runCatching { getJson<ProtectedResourceMetadata>(url) }.getOrNull()
++                val metadata = runCatching { getJson<ProtectedResourceMetadata>(url) }
++                    .onFailure { if (it is CancellationException) throw it }
++                    .getOrNull()
+                 if (metadata != null && metadata.authorizationServers.isNotEmpty()) {
+                     Log.i(TAG, "Protected resource metadata: $url -> ${metadata.authorizationServers}")
+                     return@withContext metadata
+@@ -71,7 +69,9 @@ internal class McpOAuthDiscoveryClient(
+     suspend fun discoverAuthorizationServer(issuer: String): AuthorizationServerMetadata =
+         withContext(Dispatchers.IO) {
+             for (url in wellKnownAuthorizationServerUrls(issuer)) {
+-                val metadata = runCatching { getJson<AuthorizationServerMetadata>(url) }.getOrNull()
++                val metadata = runCatching { getJson<AuthorizationServerMetadata>(url) }
++                    .onFailure { if (it is CancellationException) throw it }
++                    .getOrNull()
+                 if (metadata?.authorizationEndpoint != null && metadata.tokenEndpoint != null) {
+                     Log.i(TAG, "Authorization server metadata: $url")
+                     return@withContext metadata
+@@ -87,12 +87,12 @@ internal class McpOAuthDiscoveryClient(
+             .get()
+             .build()
+         return runCatching {
+-            executeRaw(request).use { response ->
+-                if (response.code != 401) return null
+-                val header = response.header("WWW-Authenticate") ?: return null
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.code != 401) return@awaitConsumed null
++                val header = response.header("WWW-Authenticate") ?: return@awaitConsumed null
+                 RESOURCE_METADATA_REGEX.find(header)?.groupValues?.getOrNull(1)
+             }
+-        }.getOrNull()
++        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+     }
+ 
+     private fun wellKnownProtectedResourceUrls(serverUrl: String): List<String> {
+@@ -138,30 +138,15 @@ internal class McpOAuthDiscoveryClient(
+     }
+ 
+     private suspend fun execute(request: Request): String {
+-        executeRaw(request).use { response ->
++        return httpClient.newCall(request).awaitConsumed { response ->
+             val body = response.body.string()
+             if (!response.isSuccessful) {
+                 throw IOException("HTTP ${response.code} for ${request.url}: ${body.take(300)}")
+             }
+-            return body
++            body
+         }
+     }
+ 
+-    private suspend fun executeRaw(request: Request): Response =
+-        suspendCancellableCoroutine { continuation ->
+-            val call = httpClient.newCall(request)
+-            continuation.invokeOnCancellation { call.cancel() }
+-            call.enqueue(object : Callback {
+-                override fun onFailure(call: Call, e: IOException) {
+-                    if (continuation.isActive) continuation.resumeWithException(e)
+-                }
+-
+-                override fun onResponse(call: Call, response: Response) {
+-                    if (continuation.isActive) continuation.resume(response) else response.close()
+-                }
+-            })
+-        }
+-
+     companion object {
+         private val RESOURCE_METADATA_REGEX = Regex("resource_metadata=\"([^\"]+)\"")
+ 
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/ProxyConnectionProbe.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/ProxyConnectionProbe.kt
+new file mode 100644
+index 0000000..f4a78bd
+--- /dev/null
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/ProxyConnectionProbe.kt
+@@ -0,0 +1,41 @@
++package me.rerere.rikkahub.ui.pages.setting
++
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import me.rerere.common.http.awaitConsumed
++import okhttp3.OkHttpClient
++import okhttp3.Request
++import java.io.IOException
++import java.net.Proxy
++import java.util.concurrent.TimeUnit
++
++private const val PROXY_TEST_URL = "https://www.google.com/generate_204"
++
++/** Keep the original proxy, HEAD/status and finite timeouts, but stop its Call with the page scope. */
++internal suspend fun probeProxyConnection(httpClient: OkHttpClient, proxy: Proxy): Result<Unit> =
++    withContext(Dispatchers.IO) {
++        try {
++            val testClient = httpClient.newBuilder()
++                .proxy(proxy)
++                .connectTimeout(10, TimeUnit.SECONDS)
++                .readTimeout(10, TimeUnit.SECONDS)
++                .callTimeout(15, TimeUnit.SECONDS)
++                .build()
++            testClient.newCall(
++                Request.Builder()
++                    .url(PROXY_TEST_URL)
++                    .head()
++                    .build()
++            ).awaitConsumed { response ->
++                if (response.code != 204) {
++                    throw IOException("HTTP ${response.code} ${response.message}")
++                }
++            }
++            Result.success(Unit)
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Throwable) {
++            Result.failure(e)
++        }
++    }
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesNetworkPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesNetworkPage.kt
+index ec82fff..59a9e0d 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesNetworkPage.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesNetworkPage.kt
+@@ -39,11 +39,9 @@ import androidx.compose.ui.text.input.VisualTransformation
+ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import me.rerere.ui.toast.ToastType
+-import java.io.IOException
+-import java.util.concurrent.TimeUnit
+-import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.withContext
+ import me.rerere.hugeicons.HugeIcons
+ import me.rerere.hugeicons.stroke.ArrowRight01
+ import me.rerere.hugeicons.stroke.View
+@@ -60,12 +58,9 @@ import me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceBoolean
+ import me.rerere.rikkahub.ui.theme.CustomColors
+ import me.rerere.rikkahub.utils.plus
+ import okhttp3.OkHttpClient
+-import okhttp3.Request
+ import org.koin.androidx.compose.koinViewModel
+ import org.koin.compose.koinInject
+ 
+-private const val PROXY_TEST_URL = "https://www.google.com/generate_204"
+-
+ @Composable
+ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
+     val httpClient = koinInject<OkHttpClient>()
+@@ -128,41 +123,27 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
+         if (proxyTesting) return
+         proxyTesting = true
+         scope.launch {
+-            val result = withContext(Dispatchers.IO) {
+-                runCatching {
+-                    val testClient = httpClient.newBuilder()
+-                        .proxy(proxy)
+-                        .connectTimeout(10, TimeUnit.SECONDS)
+-                        .readTimeout(10, TimeUnit.SECONDS)
+-                        .callTimeout(15, TimeUnit.SECONDS)
+-                        .build()
+-                    testClient.newCall(
+-                        Request.Builder()
+-                            .url(PROXY_TEST_URL)
+-                            .head()
+-                            .build()
+-                    ).execute().use { response ->
+-                        if (response.code != 204) {
+-                            throw IOException("HTTP ${response.code} ${response.message}")
+-                        }
+-                    }
++            try {
++                val result = probeProxyConnection(httpClient, proxy)
++                // Leaving this page must not deliver a stale success or failure notification.
++                currentCoroutineContext().ensureActive()
++                result.onSuccess {
++                    toaster.show(
++                        resources.getString(R.string.backup_page_connection_success),
++                        type = ToastType.Success,
++                    )
++                }.onFailure { error ->
++                    toaster.show(
++                        resources.getString(
++                            R.string.backup_page_connection_failed,
++                            error.message.orEmpty(),
++                        ),
++                        type = ToastType.Error,
++                    )
+                 }
++            } finally {
++                proxyTesting = false
+             }
+-            result.onSuccess {
+-                toaster.show(
+-                    resources.getString(R.string.backup_page_connection_success),
+-                    type = ToastType.Success,
+-                )
+-            }.onFailure { error ->
+-                toaster.show(
+-                    resources.getString(
+-                        R.string.backup_page_connection_failed,
+-                        error.message.orEmpty(),
+-                    ),
+-                    type = ToastType.Error,
+-                )
+-            }
+-            proxyTesting = false
+         }
+     }
+ 
+diff --git a/app/src/test/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManagerTest.kt b/app/src/test/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManagerTest.kt
+index 38ba354..5fdc7c1 100644
+--- a/app/src/test/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManagerTest.kt
++++ b/app/src/test/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManagerTest.kt
+@@ -7,6 +7,9 @@ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.async
+ import kotlinx.coroutines.cancelAndJoin
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.joinAll
+ import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.flow.map
+ import kotlinx.coroutines.job
+@@ -42,6 +45,7 @@ import java.io.File
+ import java.util.concurrent.CopyOnWriteArrayList
+ import java.util.concurrent.CountDownLatch
+ import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicInteger
+ 
+ class ProviderAccountManagerTest {
+     @get:Rule
+@@ -125,6 +129,60 @@ class ProviderAccountManagerTest {
+         assertEquals("account", saved?.accountId)
+     }
+ 
++    @Test
++    fun cancelledQueuedRefreshDoesNotDispatchAfterPriorFailure() = runBlocking {
++        verifyQueuedRefresh(cancelWaiting = true)
++    }
++
++    @Test
++    fun activeQueuedRefreshMayContinueAfterPriorFailure() = runBlocking {
++        verifyQueuedRefresh(cancelWaiting = false)
++    }
++
++    private suspend fun verifyQueuedRefresh(cancelWaiting: Boolean) = coroutineScope {
++        val store = createStore()
++        val arrived = CountDownLatch(1)
++        val unblock = CountDownLatch(1)
++        val attempts = AtomicInteger()
++        val testClient = OkHttpClient.Builder()
++            .dns { error("Unexpected DNS in synthetic refresh test") }
++            .addInterceptor { chain ->
++                val attempt = attempts.incrementAndGet()
++                if (attempt == 1) {
++                    arrived.countDown()
++                    check(unblock.await(10, TimeUnit.SECONDS))
++                }
++                val code = if (attempt == 1) 503 else 200
++                val body = if (code == 503) """{"error":"fixture"}"""
++                    else """{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}"""
++                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
++                    .code(code).message("fixture").body(body.toResponseBody("application/json".toMediaType())).build()
++            }.build()
++        val manager = ProviderAccountManager(store, appScope, testClient)
++        val first = async(Dispatchers.Default) { runCatching { manager.getCredential(provider, null) } }
++        try {
++            assertTrue(withContext(Dispatchers.IO) { arrived.await(10, TimeUnit.SECONDS) })
++            val waiting = async(Dispatchers.Default) { manager.getCredential(provider, null) }
++            // Both real appScope async tasks have started; the second is waiting for the first lock.
++            withTimeout(10_000) {
++                while (appScope.coroutineContext.job.children.count() < 2) delay(10)
++            }
++            if (cancelWaiting) waiting.cancelAndJoin()
++            unblock.countDown()
++            assertTrue(first.await().isFailure)
++            if (!cancelWaiting) assertEquals("new-access", waiting.await().accessToken)
++            withTimeout(10_000) { appScope.coroutineContext.job.children.toList().joinAll() }
++            assertEquals(if (cancelWaiting) 1 else 2, attempts.get())
++            assertEquals(if (cancelWaiting) "old-refresh" else "new-refresh", store.credential()?.refreshToken)
++        } finally {
++            unblock.countDown()
++            first.cancelAndJoin()
++            withTimeout(10_000) { appScope.coroutineContext.job.children.toList().joinAll() }
++            testClient.dispatcher.executorService.shutdown()
++            testClient.connectionPool.evictAll()
++        }
++    }
++
+     @Test
+     fun `refresh result is dropped if the user signs out meanwhile`() = runBlocking {
+         val store = createStore()
+diff --git a/app/src/test/java/me/rerere/rikkahub/ui/pages/setting/ProxyConnectionProbeTest.kt b/app/src/test/java/me/rerere/rikkahub/ui/pages/setting/ProxyConnectionProbeTest.kt
+new file mode 100644
+index 0000000..6dff25c
+--- /dev/null
++++ b/app/src/test/java/me/rerere/rikkahub/ui/pages/setting/ProxyConnectionProbeTest.kt
+@@ -0,0 +1,65 @@
++package me.rerere.rikkahub.ui.pages.setting
++
++import java.io.IOException
++import java.net.InetSocketAddress
++import java.net.Proxy
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.*
++import kotlinx.coroutines.*
++import okhttp3.*
++import okio.*
++import org.junit.Assert.*
++import org.junit.Test
++
++class ProxyConnectionProbeTest {
++    private val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved("fixture.invalid", 9))
++    @Test fun head204AndTimeoutsPreservedAndResponseClosedUnread() = runBlocking {
++        for (code in listOf(204, 200, 503)) {
++            val closed=AtomicBoolean(); val reads=AtomicInteger(); val calls=AtomicInteger()
++            val source=object:Source{
++                override fun timeout()=Timeout.NONE
++                override fun close(){closed.set(true)}
++                override fun read(sink:Buffer,byteCount:Long):Long { reads.incrementAndGet();return -1 }
++            }.buffer()
++            val client=OkHttpClient.Builder().dns{error("unexpected DNS")}.addInterceptor{chain->
++                calls.incrementAndGet()
++                assertEquals("HEAD",chain.request().method)
++                assertEquals("https://www.google.com/generate_204",chain.request().url.toString())
++                assertEquals(10_000,chain.connectTimeoutMillis())
++                assertEquals(10_000,chain.readTimeoutMillis())
++                assertEquals(TimeUnit.SECONDS.toNanos(15),chain.call().timeout().timeoutNanos())
++                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
++                    .body(object:ResponseBody(){override fun contentType():MediaType?=null;override fun contentLength()=0L;override fun source():BufferedSource=source}).build()
++            }.build()
++            try{
++                val probe=probeProxyConnection(client,proxy)
++                if(code==204)probe.getOrThrow()
++                else { val e=probe.exceptionOrNull();assertTrue(e is IOException);assertEquals("HTTP $code fixture",e?.message) }
++                assertEquals(1,calls.get());assertTrue(closed.get());assertEquals(0,reads.get())
++            }finally{client.dispatcher.executorService.shutdown();client.connectionPool.evictAll()}
++        }
++    }
++    @Test fun leavingPageBeforeHeadersCancelsCallImmediatelyAndReturnsNoFailureResult()= runBlocking{
++        val entered=CountDownLatch(1);val release=CountDownLatch(1);val ref=AtomicReference<Call>()
++        val calls=AtomicInteger();val delivered=AtomicBoolean()
++        val client=OkHttpClient.Builder().dns{error("unexpected DNS")}.addInterceptor{chain->
++            calls.incrementAndGet();ref.set(chain.call());entered.countDown()
++            while(!release.await(10,TimeUnit.MILLISECONDS)){if(chain.call().isCanceled())throw IOException("fixture cancelled")}
++            throw IOException("fixture released")
++        }.build()
++        val job=launch(Dispatchers.IO) {
++            probeProxyConnection(client,proxy)
++            delivered.set(true)
++        }
++        try{
++            assertTrue(withContext(Dispatchers.IO){entered.await(3,TimeUnit.SECONDS)})
++            job.cancel()
++            repeat(100){if(!ref.get().isCanceled())delay(10)}
++            assertTrue("cancelled page still has active HEAD Call",ref.get().isCanceled())
++            assertEquals("page cancellation waited on request",true,withTimeoutOrNull(500){job.join();true})
++        }finally{release.countDown();job.cancelAndJoin();client.dispatcher.executorService.shutdown();client.connectionPool.evictAll()}
++        assertFalse("cancelled request must not deliver a failure result/toast",delivered.get())
++        assertEquals(1,calls.get())
++    }
++}
+diff --git a/mediagen/src/main/java/me/rerere/mediagen/provider/providers/ProviderHttp.kt b/mediagen/src/main/java/me/rerere/mediagen/provider/providers/ProviderHttp.kt
+index f38d01a..fd8fed8 100644
+--- a/mediagen/src/main/java/me/rerere/mediagen/provider/providers/ProviderHttp.kt
++++ b/mediagen/src/main/java/me/rerere/mediagen/provider/providers/ProviderHttp.kt
+@@ -10,7 +10,7 @@ import kotlinx.serialization.json.intOrNull
+ import kotlinx.serialization.json.jsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.longOrNull
+-import me.rerere.common.http.await
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.mediagen.provider.MediaGenerationProviderSetting
+ import okhttp3.MediaType.Companion.toMediaType
+ import okhttp3.OkHttpClient
+@@ -43,7 +43,7 @@ internal suspend fun OkHttpClient.executeJson(
+     provider: String,
+ ): JsonObject =
+     withContext(Dispatchers.IO) {
+-        newCall(request.withCustomHeaders(setting)).await().use { response ->
++        newCall(request.withCustomHeaders(setting)).awaitConsumed { response ->
+             val text = response.body.string()
+             val body = runCatching { mediaGenerationJson.parseToJsonElement(text).jsonObject }
+                 .getOrElse { JsonObject(emptyMap()) }
+diff --git a/mediagen/src/test/java/me/rerere/mediagen/provider/providers/MediaConsumedResponseTest.kt b/mediagen/src/test/java/me/rerere/mediagen/provider/providers/MediaConsumedResponseTest.kt
+new file mode 100644
+index 0000000..5320581
+--- /dev/null
++++ b/mediagen/src/test/java/me/rerere/mediagen/provider/providers/MediaConsumedResponseTest.kt
+@@ -0,0 +1,76 @@
++package me.rerere.mediagen.provider.providers
++
++import java.io.IOException
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.*
++import kotlinx.coroutines.*
++import okhttp3.*
++import okio.*
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.junit.runners.Parameterized
++import kotlinx.serialization.json.jsonPrimitive
++import me.rerere.mediagen.provider.MediaGenerationProviderSetting
++
++@RunWith(Parameterized::class)
++class MediaConsumedResponseTest(private val c: Case) {
++    class Case(val label:String, val body:String, val checkResult:(Any?)->Boolean, val invoke:suspend (OkHttpClient)->Any?, val nullError:Boolean=false) {
++        override fun toString()=label
++    }
++    companion object {
++        private const val endpoint="https://fixture.invalid"
++        @JvmStatic @Parameterized.Parameters(name="{0}") fun all():List<Array<Case>> = listOf(
++            Case("media/json","""{"value":"fixture"}""",{(it as kotlinx.serialization.json.JsonObject)["value"]?.jsonPrimitive?.content=="fixture"},{it.executeJson(Request.Builder().url(endpoint).build(),MediaGenerationProviderSetting.OpenAI(apiKey="fixture"),"fixture")}),
++        ).map{arrayOf(it)}
++    }
++    private class F(body:String,code:Int,blocked:Boolean) {
++        val entered=CountDownLatch(1);val release=CountDownLatch(if(blocked)1 else 0);val closed=AtomicBoolean();val count=AtomicInteger();val call=AtomicReference<Call>()
++        private val payload=Buffer().writeUtf8(body)
++        private val source=object:Source{
++            override fun timeout()=Timeout.NONE
++            override fun close(){closed.set(true);release.countDown()}
++            override fun read(sink:Buffer,byteCount:Long):Long {
++                entered.countDown()
++                while(!release.await(10,TimeUnit.MILLISECONDS)){if(call.get().isCanceled()) throw IOException("cancelled fixture")}
++                if(call.get().isCanceled()) throw IOException("cancelled fixture")
++                return payload.read(sink,byteCount)
++            }
++        }.buffer()
++        val client=OkHttpClient.Builder().dns { error("UNEXPECTED DNS") }.addInterceptor { chain ->
++            count.incrementAndGet();call.set(chain.call())
++            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
++             .body(object:ResponseBody(){override fun contentType():MediaType?=null;override fun contentLength()=-1L;override fun source():BufferedSource=source}).build()
++        }.build()
++        fun dispose(){release.countDown();client.dispatcher.executorService.shutdown();client.connectionPool.evictAll()}
++    }
++    @Test fun exactSuccessCloses()=runBlocking{
++        val f=F(c.body,200,false)
++        try{assertTrue("wrong detached result",c.checkResult(c.invoke(f.client)));assertEquals(1,f.count.get());assertTrue(f.closed.get())}finally{f.dispose()}
++    }
++    @Test fun statusFailureClosesAndDoesNotRetry()=runBlocking{
++        val f=F("""{"message":"fixture"}""",503,false)
++        try{
++            val result=runCatching{c.invoke(f.client)}
++            if(c.nullError){
++                assertNull(result.getOrThrow())
++            }else if(c.label=="media/json"){
++                val error=result.exceptionOrNull() as MediaGenerationApiException
++                assertEquals(503,error.statusCode); assertEquals("fixture",error.message)
++            }else{assertTrue("wrong failure "+result.exceptionOrNull(),result.exceptionOrNull()?.message.orEmpty().contains("503"))}
++            assertEquals(1,f.count.get());assertTrue("response not closed on HTTP error",f.closed.get())
++        }finally{f.dispose()}
++    }
++    @Test fun callerCancellationReachesOriginalCall()=runBlocking{
++        val f=F(c.body,200,true)
++        val job=launch(Dispatchers.IO){c.invoke(f.client)}
++        try{
++            assertTrue("response body read didn't start",withContext(Dispatchers.IO){f.entered.await(5,TimeUnit.SECONDS)})
++            job.cancel();repeat(100){if(!f.call.get().isCanceled())delay(10)}
++            assertTrue("caller cancelled but HTTP Call still active",f.call.get().isCanceled())
++        }finally{f.release.countDown();job.join();f.dispose()}
++        repeat(100){if(!f.closed.get())delay(10)}
++        assertTrue(f.closed.get());assertEquals(1,f.count.get())
++    }
++}
+diff --git a/oauth/build.gradle.kts b/oauth/build.gradle.kts
+index 157d642..ff4585d 100644
+--- a/oauth/build.gradle.kts
++++ b/oauth/build.gradle.kts
+@@ -9,6 +9,7 @@ android {
+ 
+ dependencies {
+     api(libs.okhttp)
++    implementation(project(":common"))
+ 
+     implementation(libs.androidx.browser)
+     implementation(libs.androidx.core.ktx)
+diff --git a/oauth/src/main/java/me/rerere/oauth/OAuthHttpClient.kt b/oauth/src/main/java/me/rerere/oauth/OAuthHttpClient.kt
+index f469479..c6aaa56 100644
+--- a/oauth/src/main/java/me/rerere/oauth/OAuthHttpClient.kt
++++ b/oauth/src/main/java/me/rerere/oauth/OAuthHttpClient.kt
+@@ -2,7 +2,6 @@ package me.rerere.oauth
+ 
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.delay
+-import kotlinx.coroutines.suspendCancellableCoroutine
+ import kotlinx.coroutines.withContext
+ import kotlinx.serialization.SerialName
+ import kotlinx.serialization.Serializable
+@@ -12,8 +11,7 @@ import kotlinx.serialization.json.put
+ import kotlinx.serialization.json.contentOrNull
+ import kotlinx.serialization.json.jsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+-import okhttp3.Call
+-import okhttp3.Callback
++import me.rerere.common.http.awaitConsumed
+ import okhttp3.FormBody
+ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+ import okhttp3.MediaType.Companion.toMediaType
+@@ -21,13 +19,10 @@ import okhttp3.OkHttpClient
+ import okhttp3.Request
+ import okhttp3.RequestBody
+ import okhttp3.RequestBody.Companion.toRequestBody
+-import okhttp3.Response
+ import java.io.IOException
+ import java.security.MessageDigest
+ import java.security.SecureRandom
+ import java.util.Base64
+-import kotlin.coroutines.resume
+-import kotlin.coroutines.resumeWithException
+ 
+ /** OAuth 2.x 的通用 HTTP、PKCE、授权码和刷新令牌客户端。 */
+ class OAuthHttpClient(
+@@ -287,7 +282,7 @@ class OAuthHttpClient(
+                 .build()
+             // 响应体在回调所在的调度器上读，调用方可能在主线程，读网络放到 IO
+             val (code, body) = withContext(Dispatchers.IO) {
+-                executeRaw(httpRequest).use { it.code to it.body.string() }
++                httpClient.newCall(httpRequest).awaitConsumed { it.code to it.body.string() }
+             }
+             if (code in 200..299) return json.decodeFromString(TokenResponse.serializer(), body)
+             val error = runCatching {
+@@ -318,30 +313,15 @@ class OAuthHttpClient(
+     }
+ 
+     private suspend fun execute(request: Request): String {
+-        executeRaw(request).use { response ->
++        return httpClient.newCall(request).awaitConsumed { response ->
+             val body = response.body.string()
+             if (!response.isSuccessful) {
+                 throw IOException("HTTP ${response.code} for ${request.url}: ${body.take(300)}")
+             }
+-            return body
++            body
+         }
+     }
+ 
+-    private suspend fun executeRaw(request: Request): Response =
+-        suspendCancellableCoroutine { continuation ->
+-            val call = httpClient.newCall(request)
+-            continuation.invokeOnCancellation { call.cancel() }
+-            call.enqueue(object : Callback {
+-                override fun onFailure(call: Call, e: IOException) {
+-                    if (continuation.isActive) continuation.resumeWithException(e)
+-                }
+-
+-                override fun onResponse(call: Call, response: Response) {
+-                    if (continuation.isActive) continuation.resume(response) else response.close()
+-                }
+-            })
+-        }
+-
+     private fun base64Url(bytes: ByteArray): String =
+         Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+ 
+diff --git a/oauth/src/test/java/me/rerere/oauth/OAuthConsumedResponseTest.kt b/oauth/src/test/java/me/rerere/oauth/OAuthConsumedResponseTest.kt
+new file mode 100644
+index 0000000..d1c17d1
+--- /dev/null
++++ b/oauth/src/test/java/me/rerere/oauth/OAuthConsumedResponseTest.kt
+@@ -0,0 +1,78 @@
++package me.rerere.oauth
++
++import java.io.IOException
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.*
++import kotlinx.coroutines.*
++import okhttp3.*
++import okio.*
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.junit.runners.Parameterized
++
++@RunWith(Parameterized::class)
++class OAuthConsumedResponseTest(private val c: Case) {
++    class Case(val label:String, val body:String, val checkResult:(Any?)->Boolean, val invoke:suspend (OkHttpClient)->Any?, val nullError:Boolean=false) {
++        override fun toString()=label
++    }
++    companion object {
++        private const val endpoint="https://fixture.invalid"
++        private const val token="""{"access_token":"fixture-token","expires_in":3600,"refresh_token":"fixture-refresh"}"""
++        private val auth=OAuthHttpClient.DeviceAuthorization("fixture-device","fixture-code",endpoint,expiresIn=8,interval=1)
++        @JvmStatic @Parameterized.Parameters(name="{0}") fun all():List<Array<Case>> = listOf(
++            Case("oauth/device", """{"device_code":"fixture-device","user_code":"fixture-code","verification_uri":"https://fixture.invalid","interval":1}""",{(it as OAuthHttpClient.DeviceAuthorization).userCode=="fixture-code"},{OAuthHttpClient(it).requestDeviceAuthorization(OAuthHttpClient.DeviceAuthorizationRequest(endpoint,"fixture-client"))}),
++            Case("oauth/poll",token,{(it as OAuthHttpClient.TokenResponse).accessToken=="fixture-token"},{OAuthHttpClient(it).awaitDeviceToken(OAuthHttpClient.DeviceTokenRequest(endpoint,"fixture-client","fixture-device"),auth)}),
++            Case("oauth/exchange",token,{(it as OAuthHttpClient.TokenResponse).accessToken=="fixture-token"},{OAuthHttpClient(it).exchangeAuthorizationCode(OAuthHttpClient.AuthorizationCodeTokenRequest(endpoint,"fixture-client",code="fixture",codeVerifier="fixture",redirectUri=endpoint))}),
++            Case("oauth/refresh",token,{(it as OAuthHttpClient.TokenResponse).refreshToken=="fixture-refresh"},{OAuthHttpClient(it).refreshToken(OAuthHttpClient.RefreshTokenRequest(endpoint,"fixture-client",refreshToken="fixture-previous"))}),
++            Case("oauth/revoke","{}",{it==Unit},{OAuthHttpClient(it).revokeToken(OAuthHttpClient.RevokeTokenRequest(endpoint,"fixture-client","fixture-token"))}),
++            Case("oauth/register","""{"client_id":"fixture-client"}""",{(it as OAuthHttpClient.ClientRegistrationResponse).clientId=="fixture-client"},{OAuthHttpClient(it).registerClient(endpoint,OAuthHttpClient.ClientRegistrationRequest("fixture",listOf(endpoint)))}),
++        ).map{arrayOf(it)}
++    }
++    private class F(body:String,code:Int,blocked:Boolean) {
++        val entered=CountDownLatch(1);val release=CountDownLatch(if(blocked)1 else 0);val closed=AtomicBoolean();val count=AtomicInteger();val call=AtomicReference<Call>()
++        private val payload=Buffer().writeUtf8(body)
++        private val source=object:Source{
++            override fun timeout()=Timeout.NONE
++            override fun close(){closed.set(true);release.countDown()}
++            override fun read(sink:Buffer,byteCount:Long):Long {
++                entered.countDown()
++                while(!release.await(10,TimeUnit.MILLISECONDS)){if(call.get().isCanceled()) throw IOException("cancelled fixture")}
++                if(call.get().isCanceled()) throw IOException("cancelled fixture")
++                return payload.read(sink,byteCount)
++            }
++        }.buffer()
++        val client=OkHttpClient.Builder().dns { error("UNEXPECTED DNS") }.addInterceptor { chain ->
++            count.incrementAndGet();call.set(chain.call())
++            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
++             .body(object:ResponseBody(){override fun contentType():MediaType?=null;override fun contentLength()=-1L;override fun source():BufferedSource=source}).build()
++        }.build()
++        fun dispose(){release.countDown();client.dispatcher.executorService.shutdown();client.connectionPool.evictAll()}
++    }
++    @Test fun exactSuccessCloses()=runBlocking{
++        val f=F(c.body,200,false)
++        try{assertTrue("wrong detached result",c.checkResult(c.invoke(f.client)));assertEquals(1,f.count.get());assertTrue(f.closed.get())}finally{f.dispose()}
++    }
++    @Test fun statusFailureClosesAndDoesNotRetry()=runBlocking{
++        val f=F("""{"message":"fixture"}""",503,false)
++        try{
++            val result=runCatching{c.invoke(f.client)}
++            if(c.nullError){
++                assertNull(result.getOrThrow())
++            }else{assertTrue("wrong failure "+result.exceptionOrNull(),result.exceptionOrNull()?.message.orEmpty().contains("503"))}
++            assertEquals(1,f.count.get());assertTrue("response not closed on HTTP error",f.closed.get())
++        }finally{f.dispose()}
++    }
++    @Test fun callerCancellationReachesOriginalCall()=runBlocking{
++        val f=F(c.body,200,true)
++        val job=launch(Dispatchers.IO){c.invoke(f.client)}
++        try{
++            assertTrue("response body read didn't start",withContext(Dispatchers.IO){f.entered.await(5,TimeUnit.SECONDS)})
++            job.cancel();repeat(100){if(!f.call.get().isCanceled())delay(10)}
++            assertTrue("caller cancelled but HTTP Call still active",f.call.get().isCanceled())
++        }finally{f.release.countDown();job.join();f.dispose()}
++        repeat(100){if(!f.closed.get())delay(10)}
++        assertTrue(f.closed.get());assertEquals(1,f.count.get())
++    }
++}
+diff --git a/search/build.gradle.kts b/search/build.gradle.kts
+index 1291fa0..7666b9d 100644
+--- a/search/build.gradle.kts
++++ b/search/build.gradle.kts
+@@ -8,6 +8,9 @@ plugins {
+ android {
+     namespace = "me.rerere.search"
+ 
++    // Synthetic HTTP JVM tests use Android logging only; no platform behavior is mocked by the assertions.
++    testOptions.unitTests.isReturnDefaultValues = true
++
+     defaultConfig {
+         minSdk = 23
+     }
+diff --git a/search/src/main/java/me/rerere/search/AnySearchService.kt b/search/src/main/java/me/rerere/search/AnySearchService.kt
+index fa05f89..ad7b672 100644
+--- a/search/src/main/java/me/rerere/search/AnySearchService.kt
++++ b/search/src/main/java/me/rerere/search/AnySearchService.kt
+@@ -14,6 +14,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -134,7 +135,7 @@ object AnySearchService : SearchService<SearchServiceOptions.AnySearchOptions> {
+             }
+             .build()
+ 
+-        return httpClient.newCall(request).await().use { response ->
++        return httpClient.newCall(request).awaitConsumed { response ->
+             val bodyRaw = response.body.string()
+             if (!response.isSuccessful) {
+                 val message = runCatching {
+diff --git a/search/src/main/java/me/rerere/search/BochaSearchService.kt b/search/src/main/java/me/rerere/search/BochaSearchService.kt
+index 2429885..37f46c4 100644
+--- a/search/src/main/java/me/rerere/search/BochaSearchService.kt
++++ b/search/src/main/java/me/rerere/search/BochaSearchService.kt
+@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -71,22 +72,21 @@ object BochaSearchService : SearchService<SearchServiceOptions.BochaOptions> {
+                 .addHeader("Content-Type", "application/json")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).execute()
+-            if (response.isSuccessful) {
+-                val bodyRaw = response.body.string()
+-                val bochaResponse = runCatching {
+-                    json.decodeFromString<BochaResponse>(bodyRaw)
+-                }.onFailure {
+-                    it.printStackTrace()
+-                    println(bodyRaw)
+-                    error("Failed to decode response: $bodyRaw")
+-                }.getOrThrow()
+-
+-                if (bochaResponse.code != 200) {
+-                    error("Bocha API error: ${bochaResponse.msg ?: "Unknown error"}")
+-                }
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val bodyRaw = response.body.string()
++                    val bochaResponse = runCatching {
++                        json.decodeFromString<BochaResponse>(bodyRaw)
++                    }.onFailure {
++                        it.printStackTrace()
++                        println(bodyRaw)
++                        error("Failed to decode response: $bodyRaw")
++                    }.getOrThrow()
++
++                    if (bochaResponse.code != 200) {
++                        error("Bocha API error: ${bochaResponse.msg ?: "Unknown error"}")
++                    }
+ 
+-                return@withContext Result.success(
+                     SearchResult(
+                         items = bochaResponse.data?.webPages?.value?.map {
+                             SearchResultItem(
+@@ -96,10 +96,10 @@ object BochaSearchService : SearchService<SearchServiceOptions.BochaOptions> {
+                             )
+                         } ?: emptyList()
+                     )
+-                )
+-            } else {
+-                println(response.body.string())
+-                error("response failed #${response.code}")
++                } else {
++                    println(response.body.string())
++                    error("response failed #${response.code}")
++                }
+             }
+         }
+     }
+diff --git a/search/src/main/java/me/rerere/search/BraveSearchService.kt b/search/src/main/java/me/rerere/search/BraveSearchService.kt
+index 49f8996..0ef735e 100644
+--- a/search/src/main/java/me/rerere/search/BraveSearchService.kt
++++ b/search/src/main/java/me/rerere/search/BraveSearchService.kt
+@@ -13,6 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -65,27 +66,26 @@ object BraveSearchService : SearchService<SearchServiceOptions.BraveOptions> {
+                 .addHeader("X-Subscription-Token", serviceOptions.apiKey)
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val responseBody = response.body.string()
+-                val searchResponse = json.decodeFromString<BraveSearchResponse>(responseBody)
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val responseBody = response.body.string()
++                    val searchResponse = json.decodeFromString<BraveSearchResponse>(responseBody)
+ 
+-                val items = searchResponse.web?.results?.map { result ->
+-                    SearchResultItem(
+-                        title = result.title,
+-                        url = result.url,
+-                        text = result.description ?: ""
+-                    )
+-                } ?: emptyList()
++                    val items = searchResponse.web?.results?.map { result ->
++                        SearchResultItem(
++                            title = result.title,
++                            url = result.url,
++                            text = result.description ?: ""
++                        )
++                    } ?: emptyList()
+ 
+-                return@withContext Result.success(
+                     SearchResult(
+                         answer = null,
+                         items = items
+                     )
+-                )
+-            } else {
+-                error("Brave search failed with code ${response.code}: ${response.message}")
++                } else {
++                    error("Brave search failed with code ${response.code}: ${response.message}")
++                }
+             }
+         }
+     }
+diff --git a/search/src/main/java/me/rerere/search/DeepSeekSearchService.kt b/search/src/main/java/me/rerere/search/DeepSeekSearchService.kt
+index 784c9e5..fd79db2 100644
+--- a/search/src/main/java/me/rerere/search/DeepSeekSearchService.kt
++++ b/search/src/main/java/me/rerere/search/DeepSeekSearchService.kt
+@@ -14,6 +14,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -87,23 +88,24 @@ object DeepSeekSearchService : SearchService<SearchServiceOptions.DeepSeekOption
+                 .addHeader("Authorization", "Bearer $apiKey")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            val bodyRaw = response.body.string()
+-            if (!response.isSuccessful) {
+-                error("DeepSeek search failed: ${response.errorMessage(bodyRaw)}")
+-            }
+-
+-            val searchResponse = json.decodeFromString<DeepSeekSearchResponse>(bodyRaw)
+-            SearchResult(
+-                items = searchResponse.results.map { result ->
+-                    SearchResultItem(
+-                        title = result.title,
+-                        url = result.url,
+-                        text = result.summary.ifBlank { result.snippet },
+-                        publishedDate = result.date,
+-                    )
++            httpClient.newCall(request).awaitConsumed { response ->
++                val bodyRaw = response.body.string()
++                if (!response.isSuccessful) {
++                    error("DeepSeek search failed: ${response.errorMessage(bodyRaw)}")
+                 }
+-            )
++
++                val searchResponse = json.decodeFromString<DeepSeekSearchResponse>(bodyRaw)
++                SearchResult(
++                    items = searchResponse.results.map { result ->
++                        SearchResultItem(
++                            title = result.title,
++                            url = result.url,
++                            text = result.summary.ifBlank { result.snippet },
++                            publishedDate = result.date,
++                        )
++                    }
++                )
++            }
+         }
+     }
+ 
+@@ -126,24 +128,25 @@ object DeepSeekSearchService : SearchService<SearchServiceOptions.DeepSeekOption
+                 .addHeader("Authorization", "Bearer $apiKey")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            val bodyRaw = response.body.string()
+-            if (!response.isSuccessful) {
+-                error("DeepSeek fetch failed: ${response.errorMessage(bodyRaw)}")
+-            }
++            httpClient.newCall(request).awaitConsumed { response ->
++                val bodyRaw = response.body.string()
++                if (!response.isSuccessful) {
++                    error("DeepSeek fetch failed: ${response.errorMessage(bodyRaw)}")
++                }
+ 
+-            val fetchResponse = json.decodeFromString<DeepSeekFetchResponse>(bodyRaw)
+-            ScrapedResult(
+-                urls = listOf(
+-                    ScrapedResultUrl(
+-                        url = url,
+-                        content = fetchResponse.content,
+-                        metadata = ScrapedResultMetadata(
+-                            title = fetchResponse.title.ifBlank { null },
++                val fetchResponse = json.decodeFromString<DeepSeekFetchResponse>(bodyRaw)
++                ScrapedResult(
++                    urls = listOf(
++                        ScrapedResultUrl(
++                            url = url,
++                            content = fetchResponse.content,
++                            metadata = ScrapedResultMetadata(
++                                title = fetchResponse.title.ifBlank { null },
++                            )
+                         )
+                     )
+                 )
+-            )
++            }
+         }
+     }
+ 
+diff --git a/search/src/main/java/me/rerere/search/DoubaoSearchService.kt b/search/src/main/java/me/rerere/search/DoubaoSearchService.kt
+index cc3bed4..6972fd8 100644
+--- a/search/src/main/java/me/rerere/search/DoubaoSearchService.kt
++++ b/search/src/main/java/me/rerere/search/DoubaoSearchService.kt
+@@ -13,6 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -82,7 +83,7 @@ object DoubaoSearchService : SearchService<SearchServiceOptions.DoubaoOptions> {
+                 .addHeader("Authorization", "Bearer $apiKey")
+                 .build()
+ 
+-            httpClient.newCall(request).await().use { response ->
++            httpClient.newCall(request).awaitConsumed { response ->
+                 val responseBody = response.body.string()
+                 if (!response.isSuccessful) {
+                     error("Doubao search failed #${response.code}: $responseBody")
+diff --git a/search/src/main/java/me/rerere/search/ExaSearchService.kt b/search/src/main/java/me/rerere/search/ExaSearchService.kt
+index 44a4aa2..f34e348 100644
+--- a/search/src/main/java/me/rerere/search/ExaSearchService.kt
++++ b/search/src/main/java/me/rerere/search/ExaSearchService.kt
+@@ -20,6 +20,7 @@ import kotlinx.serialization.json.jsonArray
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -115,21 +116,22 @@ object ExaSearchService : SearchService<SearchServiceOptions.ExaOptions> {
+                 .addHeader("Authorization", "Bearer $apiKey")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).execute()
+-            if (response.isSuccessful) {
+-                val bodyRaw = response.body.string()
+-                val response = runCatching {
+-                    json.decodeFromString<ExaData>(bodyRaw)
+-                }.onFailure {
+-                    it.printStackTrace()
+-                    println(bodyRaw)
+-                    error("Failed to decode response: $bodyRaw")
+-                }.getOrThrow()
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val bodyRaw = response.body.string()
++                    val response = runCatching {
++                        json.decodeFromString<ExaData>(bodyRaw)
++                    }.onFailure {
++                        it.printStackTrace()
++                        println(bodyRaw)
++                        error("Failed to decode response: $bodyRaw")
++                    }.getOrThrow()
+ 
+-                return@withContext Result.success(mapSearchResult(response))
+-            } else {
+-                println(response.body.string())
+-                error("response failed #${response.code}")
++                    mapSearchResult(response)
++                } else {
++                    println(response.body.string())
++                    error("response failed #${response.code}")
++                }
+             }
+         }
+     }
+@@ -149,21 +151,22 @@ object ExaSearchService : SearchService<SearchServiceOptions.ExaOptions> {
+                 .addHeader("Authorization", "Bearer $apiKey")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).execute()
+-            if (response.isSuccessful) {
+-                val bodyRaw = response.body.string()
+-                val data = runCatching {
+-                    json.decodeFromString<ExaData>(bodyRaw)
+-                }.onFailure {
+-                    it.printStackTrace()
+-                    println(bodyRaw)
+-                    error("Failed to decode response: $bodyRaw")
+-                }.getOrThrow()
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val bodyRaw = response.body.string()
++                    val data = runCatching {
++                        json.decodeFromString<ExaData>(bodyRaw)
++                    }.onFailure {
++                        it.printStackTrace()
++                        println(bodyRaw)
++                        error("Failed to decode response: $bodyRaw")
++                    }.getOrThrow()
+ 
+-                return@withContext Result.success(mapScrapedResult(data))
+-            } else {
+-                println(response.body.string())
+-                error("response failed #${response.code}")
++                    mapScrapedResult(data)
++                } else {
++                    println(response.body.string())
++                    error("response failed #${response.code}")
++                }
+             }
+         }
+     }
+diff --git a/search/src/main/java/me/rerere/search/FirecrawlSearchService.kt b/search/src/main/java/me/rerere/search/FirecrawlSearchService.kt
+index 3356f9b..6659b9c 100644
+--- a/search/src/main/java/me/rerere/search/FirecrawlSearchService.kt
++++ b/search/src/main/java/me/rerere/search/FirecrawlSearchService.kt
+@@ -21,6 +21,7 @@ import kotlinx.serialization.json.jsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -122,36 +123,37 @@ object FirecrawlSearchService : SearchService<SearchServiceOptions.FirecrawlOpti
+                 }
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (!response.isSuccessful) {
+-                error("response failed #${response.code}")
+-            }
+-
+-            val bodyString = response.body.string()
+-            val payload = json.parseToJsonElement(bodyString).jsonObject
+-            val data = payload["data"]?.jsonObject ?: error("empty response data")
+-            val resultData = json.decodeFromJsonElement<FirecrawlSearchResultData>(data)
+-            val result = buildList {
+-                resultData.web?.forEach { item ->
+-                    add(SearchResultItem(title = item.title, url = item.url, text = item.description))
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (!response.isSuccessful) {
++                    error("response failed #${response.code}")
+                 }
+ 
+-                resultData.news?.forEach { item ->
+-                    add(
+-                        SearchResultItem(
+-                            title = item.title,
+-                            url = item.url,
+-                            text = """
+-                                ${item.snippet}
+-                                ${item.date}
+-                            """.trimIndent()
++                val bodyString = response.body.string()
++                val payload = json.parseToJsonElement(bodyString).jsonObject
++                val data = payload["data"]?.jsonObject ?: error("empty response data")
++                val resultData = json.decodeFromJsonElement<FirecrawlSearchResultData>(data)
++                val result = buildList {
++                    resultData.web?.forEach { item ->
++                        add(SearchResultItem(title = item.title, url = item.url, text = item.description))
++                    }
++
++                    resultData.news?.forEach { item ->
++                        add(
++                            SearchResultItem(
++                                title = item.title,
++                                url = item.url,
++                                text = """
++                                    ${item.snippet}
++                                    ${item.date}
++                                """.trimIndent()
++                            )
+                         )
+-                    )
++                    }
+                 }
++                SearchResult(
++                    items = result
++                )
+             }
+-            SearchResult(
+-                items = result
+-            )
+         }
+     }
+ 
+@@ -185,30 +187,31 @@ object FirecrawlSearchService : SearchService<SearchServiceOptions.FirecrawlOpti
+                 }
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (!response.isSuccessful) {
+-                error("response failed #${response.code}")
+-            }
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (!response.isSuccessful) {
++                    error("response failed #${response.code}")
++                }
+ 
+-            val bodyString = response.body.string()
+-            val payload = json.parseToJsonElement(bodyString).jsonObject
++                val bodyString = response.body.string()
++                val payload = json.parseToJsonElement(bodyString).jsonObject
+ 
+-            val success = payload["success"]?.jsonPrimitive?.contentOrNull?.toBoolean() ?: false
+-            if (!success) {
+-                error("scrape request failed")
+-            }
++                val success = payload["success"]?.jsonPrimitive?.contentOrNull?.toBoolean() ?: false
++                if (!success) {
++                    error("scrape request failed")
++                }
+ 
+-            val data = payload["data"]?.jsonObject ?: error("empty response data")
+-            val markdown = data["markdown"]?.jsonPrimitive?.content ?: ""
++                val data = payload["data"]?.jsonObject ?: error("empty response data")
++                val markdown = data["markdown"]?.jsonPrimitive?.content ?: ""
+ 
+-            ScrapedResult(
+-                urls = listOf(
+-                    ScrapedResultUrl(
+-                        url = url,
+-                        content = markdown
++                ScrapedResult(
++                    urls = listOf(
++                        ScrapedResultUrl(
++                            url = url,
++                            content = markdown
++                        )
+                     )
+                 )
+-            )
++            }
+         }
+     }
+ 
+diff --git a/search/src/main/java/me/rerere/search/GrokSearchService.kt b/search/src/main/java/me/rerere/search/GrokSearchService.kt
+index c1ddea6..eefdc06 100644
+--- a/search/src/main/java/me/rerere/search/GrokSearchService.kt
++++ b/search/src/main/java/me/rerere/search/GrokSearchService.kt
+@@ -18,6 +18,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -99,41 +100,40 @@ object GrokSearchService : SearchService<SearchServiceOptions.GrokOptions> {
+                 .addHeader("Content-Type", "application/json")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val responseBody = response.body.string().let {
+-                    json.decodeFromString<GrokResponse>(it)
+-                }
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val responseBody = response.body.string().let {
++                        json.decodeFromString<GrokResponse>(it)
++                    }
++
++                    val messageOutput = responseBody.output.firstOrNull {
++                        it.type == "message" && it.role == "assistant"
++                    }
++                    val textContent = messageOutput?.content?.firstOrNull {
++                        it.type == "output_text"
++                    }
++
++                    val answer = textContent?.text
++
++                    val items = textContent?.annotations
++                        ?.filter { it.type == "url_citation" && !it.url.isNullOrBlank() }
++                        ?.distinctBy { it.url }
++                        ?.take(commonOptions.resultSize)
++                        ?.map { annotation ->
++                            SearchResultItem(
++                                title = annotation.url!!,
++                                url = annotation.url,
++                                text = ""
++                            )
++                        } ?: emptyList()
+ 
+-                val messageOutput = responseBody.output.firstOrNull {
+-                    it.type == "message" && it.role == "assistant"
+-                }
+-                val textContent = messageOutput?.content?.firstOrNull {
+-                    it.type == "output_text"
+-                }
+-
+-                val answer = textContent?.text
+-
+-                val items = textContent?.annotations
+-                    ?.filter { it.type == "url_citation" && !it.url.isNullOrBlank() }
+-                    ?.distinctBy { it.url }
+-                    ?.take(commonOptions.resultSize)
+-                    ?.map { annotation ->
+-                        SearchResultItem(
+-                            title = annotation.url!!,
+-                            url = annotation.url,
+-                            text = ""
+-                        )
+-                    } ?: emptyList()
+-
+-                return@withContext Result.success(
+                     SearchResult(
+                         answer = answer,
+                         items = items
+                     )
+-                )
+-            } else {
+-                error("response failed #${response.code}: ${response.body?.string()}")
++                } else {
++                    error("response failed #${response.code}: ${response.body?.string()}")
++                }
+             }
+         }
+     }
+diff --git a/search/src/main/java/me/rerere/search/JinaSearchService.kt b/search/src/main/java/me/rerere/search/JinaSearchService.kt
+index e8d086c..703c20c 100644
+--- a/search/src/main/java/me/rerere/search/JinaSearchService.kt
++++ b/search/src/main/java/me/rerere/search/JinaSearchService.kt
+@@ -13,6 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -81,13 +82,12 @@ object JinaSearchService : SearchService<SearchServiceOptions.JinaOptions> {
+                 .addHeader("Content-Type", "application/json")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val responseData = response.body.string().let {
+-                    json.decodeFromString<JinaSearchResponse>(it)
+-                }
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val responseData = response.body.string().let {
++                        json.decodeFromString<JinaSearchResponse>(it)
++                    }
+ 
+-                return@withContext Result.success(
+                     SearchResult(
+                         items = responseData.data.take(commonOptions.resultSize).map {
+                             SearchResultItem(
+@@ -97,9 +97,9 @@ object JinaSearchService : SearchService<SearchServiceOptions.JinaOptions> {
+                             )
+                         }
+                     )
+-                )
+-            } else {
+-                error("response failed #${response.code}")
++                } else {
++                    error("response failed #${response.code}")
++                }
+             }
+         }
+     }
+@@ -127,26 +127,27 @@ object JinaSearchService : SearchService<SearchServiceOptions.JinaOptions> {
+                 .addHeader("X-Return-Format", "markdown")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (!response.isSuccessful) {
+-                error("response failed for url $url #${response.code}")
+-            }
+-            val responseData = response.body.string().let {
+-                json.decodeFromString<JinaScrapeResponse>(it)
+-            }
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (!response.isSuccessful) {
++                    error("response failed for url $url #${response.code}")
++                }
++                val responseData = response.body.string().let {
++                    json.decodeFromString<JinaScrapeResponse>(it)
++                }
+ 
+-            ScrapedResult(
+-                urls = listOf(
+-                    ScrapedResultUrl(
+-                        url = responseData.data.url,
+-                        content = responseData.data.content,
+-                        metadata = ScrapedResultMetadata(
+-                            title = responseData.data.title,
+-                            description = responseData.data.description
++                ScrapedResult(
++                    urls = listOf(
++                        ScrapedResultUrl(
++                            url = responseData.data.url,
++                            content = responseData.data.content,
++                            metadata = ScrapedResultMetadata(
++                                title = responseData.data.title,
++                                description = responseData.data.description
++                            )
+                         )
+                     )
+                 )
+-            )
++            }
+         }
+     }
+ 
+diff --git a/search/src/main/java/me/rerere/search/KimiSearchService.kt b/search/src/main/java/me/rerere/search/KimiSearchService.kt
+index 95addeb..4a36e71 100644
+--- a/search/src/main/java/me/rerere/search/KimiSearchService.kt
++++ b/search/src/main/java/me/rerere/search/KimiSearchService.kt
+@@ -19,6 +19,7 @@ import kotlinx.serialization.json.contentOrNull
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -106,13 +107,14 @@ object KimiSearchService : SearchService<SearchServiceOptions.KimiOptions> {
+                 .addHeader("Authorization", "Bearer $apiKey")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            val bodyRaw = response.body.string()
+-            if (!response.isSuccessful) {
+-                error("Kimi search failed: ${response.errorMessage(bodyRaw)}")
+-            }
++            httpClient.newCall(request).awaitConsumed { response ->
++                val bodyRaw = response.body.string()
++                if (!response.isSuccessful) {
++                    error("Kimi search failed: ${response.errorMessage(bodyRaw)}")
++                }
+ 
+-            mapSearchResult(json.decodeFromString<KimiSearchResponse>(bodyRaw))
++                mapSearchResult(json.decodeFromString<KimiSearchResponse>(bodyRaw))
++            }
+         }
+     }
+ 
+@@ -135,24 +137,25 @@ object KimiSearchService : SearchService<SearchServiceOptions.KimiOptions> {
+                 .addHeader("Authorization", "Bearer $apiKey")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            val bodyRaw = response.body.string()
+-            if (!response.isSuccessful) {
+-                error("Kimi fetch failed: ${response.errorMessage(bodyRaw)}")
+-            }
++            httpClient.newCall(request).awaitConsumed { response ->
++                val bodyRaw = response.body.string()
++                if (!response.isSuccessful) {
++                    error("Kimi fetch failed: ${response.errorMessage(bodyRaw)}")
++                }
+ 
+-            val fetchResponse = json.decodeFromString<KimiFetchResponse>(bodyRaw)
+-            ScrapedResult(
+-                urls = listOf(
+-                    ScrapedResultUrl(
+-                        url = fetchResponse.url.ifBlank { url },
+-                        content = fetchResponse.markdown,
+-                        metadata = ScrapedResultMetadata(
+-                            title = fetchResponse.title.ifBlank { null },
++                val fetchResponse = json.decodeFromString<KimiFetchResponse>(bodyRaw)
++                ScrapedResult(
++                    urls = listOf(
++                        ScrapedResultUrl(
++                            url = fetchResponse.url.ifBlank { url },
++                            content = fetchResponse.markdown,
++                            metadata = ScrapedResultMetadata(
++                                title = fetchResponse.title.ifBlank { null },
++                            )
+                         )
+                     )
+                 )
+-            )
++            }
+         }
+     }
+ 
+diff --git a/search/src/main/java/me/rerere/search/LinkUpService.kt b/search/src/main/java/me/rerere/search/LinkUpService.kt
+index f2a9ed5..32bedd9 100644
+--- a/search/src/main/java/me/rerere/search/LinkUpService.kt
++++ b/search/src/main/java/me/rerere/search/LinkUpService.kt
+@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -85,13 +86,12 @@ object LinkUpService : SearchService<SearchServiceOptions.LinkUpOptions> {
+ 
+             Log.i(TAG, "search: $query")
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val responseBody = response.body.string().let {
+-                    json.decodeFromString<LinkUpSearchResponse>(it)
+-                }
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val responseBody = response.body.string().let {
++                        json.decodeFromString<LinkUpSearchResponse>(it)
++                    }
+ 
+-                return@withContext Result.success(
+                     SearchResult(
+                         answer = responseBody.answer,
+                         items = responseBody.sources.take(commonOptions.resultSize).map {
+@@ -102,9 +102,9 @@ object LinkUpService : SearchService<SearchServiceOptions.LinkUpOptions> {
+                             )
+                         }
+                     )
+-                )
+-            } else {
+-                error("response failed #${response.code}: ${response.body?.string()}")
++                } else {
++                    error("response failed #${response.code}: ${response.body?.string()}")
++                }
+             }
+         }
+     }
+@@ -131,13 +131,12 @@ object LinkUpService : SearchService<SearchServiceOptions.LinkUpOptions> {
+                 .addHeader("Content-Type", "application/json")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val responseBody = response.body.string().let {
+-                    json.decodeFromString<LinkUpFetchResponse>(it)
+-                }
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val responseBody = response.body.string().let {
++                        json.decodeFromString<LinkUpFetchResponse>(it)
++                    }
+ 
+-                return@withContext Result.success(
+                     ScrapedResult(
+                         urls = listOf(
+                             ScrapedResultUrl(
+@@ -146,9 +145,9 @@ object LinkUpService : SearchService<SearchServiceOptions.LinkUpOptions> {
+                             )
+                         )
+                     )
+-                )
+-            } else {
+-                error("response failed #${response.code}: ${response.body?.string()}")
++                } else {
++                    error("response failed #${response.code}: ${response.body?.string()}")
++                }
+             }
+         }
+     }
+diff --git a/search/src/main/java/me/rerere/search/MetasoSearchService.kt b/search/src/main/java/me/rerere/search/MetasoSearchService.kt
+index 21bee5e..f64ee74 100644
+--- a/search/src/main/java/me/rerere/search/MetasoSearchService.kt
++++ b/search/src/main/java/me/rerere/search/MetasoSearchService.kt
+@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -71,18 +72,17 @@ object MetasoSearchService : SearchService<SearchServiceOptions.MetasoOptions> {
+                 .addHeader("Content-Type", "application/json")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val bodyRaw = response.body?.string() ?: error("Failed to get response body")
+-                val searchResponse = runCatching {
+-                    json.decodeFromString<MetasoSearchResponse>(bodyRaw)
+-                }.onFailure {
+-                    it.printStackTrace()
+-                    println("Failed to decode Metaso response: $bodyRaw")
+-                    error("Failed to decode response: $bodyRaw")
+-                }.getOrThrow()
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val bodyRaw = response.body?.string() ?: error("Failed to get response body")
++                    val searchResponse = runCatching {
++                        json.decodeFromString<MetasoSearchResponse>(bodyRaw)
++                    }.onFailure {
++                        it.printStackTrace()
++                        println("Failed to decode Metaso response: $bodyRaw")
++                        error("Failed to decode response: $bodyRaw")
++                    }.getOrThrow()
+ 
+-                return@withContext Result.success(
+                     SearchResult(
+                         items = searchResponse.webpages.map { webpage ->
+                             SearchResultItem(
+@@ -92,11 +92,11 @@ object MetasoSearchService : SearchService<SearchServiceOptions.MetasoOptions> {
+                             )
+                         }
+                     )
+-                )
+-            } else {
+-                val errorBody = response.body?.string()
+-                println("Metaso search failed with code ${response.code}: $errorBody")
+-                error("Search request failed with code ${response.code}: $errorBody")
++                } else {
++                    val errorBody = response.body?.string()
++                    println("Metaso search failed with code ${response.code}: $errorBody")
++                    error("Search request failed with code ${response.code}: $errorBody")
++                }
+             }
+         }
+     }
+diff --git a/search/src/main/java/me/rerere/search/OllamaSearchService.kt b/search/src/main/java/me/rerere/search/OllamaSearchService.kt
+index f4dcf7c..4b619a6 100644
+--- a/search/src/main/java/me/rerere/search/OllamaSearchService.kt
++++ b/search/src/main/java/me/rerere/search/OllamaSearchService.kt
+@@ -13,6 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -74,12 +75,11 @@ object OllamaSearchService : SearchService<SearchServiceOptions.OllamaOptions> {
+                 .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val responseBody = response.body.string()
+-                val searchResponse = json.decodeFromString<OllamaSearchResponse>(responseBody)
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val responseBody = response.body.string()
++                    val searchResponse = json.decodeFromString<OllamaSearchResponse>(responseBody)
+ 
+-                return@withContext Result.success(
+                     SearchResult(
+                         items = searchResponse.results.map {
+                             SearchResultItem(
+@@ -89,9 +89,9 @@ object OllamaSearchService : SearchService<SearchServiceOptions.OllamaOptions> {
+                             )
+                         }
+                     )
+-                )
+-            } else {
+-                error("Ollama search failed with code ${response.code}: ${response.message}")
++                } else {
++                    error("Ollama search failed with code ${response.code}: ${response.message}")
++                }
+             }
+         }
+     }
+@@ -114,25 +114,26 @@ object OllamaSearchService : SearchService<SearchServiceOptions.OllamaOptions> {
+                 .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (!response.isSuccessful) {
+-                error("response failed for url $url #${response.code}")
+-            }
+-            val responseData = response.body.string().let {
+-                json.decodeFromString<OllamaScrapeResponse>(it)
+-            }
+-
+-            ScrapedResult(
+-                urls = listOf(
+-                    ScrapedResultUrl(
+-                        url = url,
+-                        content = responseData.content,
+-                        metadata = ScrapedResultMetadata(
+-                            title = responseData.title
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (!response.isSuccessful) {
++                    error("response failed for url $url #${response.code}")
++                }
++                val responseData = response.body.string().let {
++                    json.decodeFromString<OllamaScrapeResponse>(it)
++                }
++
++                ScrapedResult(
++                    urls = listOf(
++                        ScrapedResultUrl(
++                            url = url,
++                            content = responseData.content,
++                            metadata = ScrapedResultMetadata(
++                                title = responseData.title
++                            )
+                         )
+                     )
+                 )
+-            )
++            }
+         }
+     }
+ 
+diff --git a/search/src/main/java/me/rerere/search/PerplexitySearchService.kt b/search/src/main/java/me/rerere/search/PerplexitySearchService.kt
+index c15e2af..fb434e8 100644
+--- a/search/src/main/java/me/rerere/search/PerplexitySearchService.kt
++++ b/search/src/main/java/me/rerere/search/PerplexitySearchService.kt
+@@ -16,6 +16,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -90,31 +91,30 @@ object PerplexitySearchService : SearchService<SearchServiceOptions.PerplexityOp
+                 .addHeader("Content-Type", "application/json")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val responseBody = response.body.string().let {
+-                    json.decodeFromString<PerplexityResponse>(it)
+-                }
+-
+-                val items = responseBody.results
+-                    .filter { !it.title.isNullOrBlank() && !it.url.isNullOrBlank() }
+-                    .take(commonOptions.resultSize)
+-                    .map {
+-                        SearchResultItem(
+-                            title = it.title!!,
+-                            url = it.url!!,
+-                            text = it.snippet ?: it.text ?: ""
+-                        )
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val responseBody = response.body.string().let {
++                        json.decodeFromString<PerplexityResponse>(it)
+                     }
+ 
+-                return@withContext Result.success(
++                    val items = responseBody.results
++                        .filter { !it.title.isNullOrBlank() && !it.url.isNullOrBlank() }
++                        .take(commonOptions.resultSize)
++                        .map {
++                            SearchResultItem(
++                                title = it.title!!,
++                                url = it.url!!,
++                                text = it.snippet ?: it.text ?: ""
++                            )
++                        }
++
+                     SearchResult(
+                         answer = responseBody.answer,
+                         items = items
+                     )
+-                )
+-            } else {
+-                error("response failed #${response.code}: ${response.body?.string()}")
++                } else {
++                    error("response failed #${response.code}: ${response.body?.string()}")
++                }
+             }
+         }
+     }
+diff --git a/search/src/main/java/me/rerere/search/RikkaHubSearchService.kt b/search/src/main/java/me/rerere/search/RikkaHubSearchService.kt
+index 7baee6d..88a6d09 100644
+--- a/search/src/main/java/me/rerere/search/RikkaHubSearchService.kt
++++ b/search/src/main/java/me/rerere/search/RikkaHubSearchService.kt
+@@ -11,6 +11,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -63,13 +64,12 @@ object RikkaHubSearchService : SearchService<SearchServiceOptions.RikkaHubOption
+ 
+             Log.i(TAG, "search: $query")
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val responseBody = response.body.string().let {
+-                    json.decodeFromString<RikkaHubSearchResponse>(it)
+-                }
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val responseBody = response.body.string().let {
++                        json.decodeFromString<RikkaHubSearchResponse>(it)
++                    }
+ 
+-                return@withContext Result.success(
+                     SearchResult(
+                         answer = responseBody.answer,
+                         items = responseBody.sources.take(commonOptions.resultSize).map {
+@@ -80,9 +80,9 @@ object RikkaHubSearchService : SearchService<SearchServiceOptions.RikkaHubOption
+                             )
+                         }
+                     )
+-                )
+-            } else {
+-                error("response failed #${response.code}: ${response.body?.string()}")
++                } else {
++                    error("response failed #${response.code}: ${response.body?.string()}")
++                }
+             }
+         }
+     }
+diff --git a/search/src/main/java/me/rerere/search/SearXNGService.kt b/search/src/main/java/me/rerere/search/SearXNGService.kt
+index a6b4b44..7ea0f66 100644
+--- a/search/src/main/java/me/rerere/search/SearXNGService.kt
++++ b/search/src/main/java/me/rerere/search/SearXNGService.kt
+@@ -13,6 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -87,33 +88,34 @@ object SearXNGService : SearchService<SearchServiceOptions.SearXNGOptions> {
+ 
+             Log.i(TAG, "search: $url")
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val bodyRaw = response.body.string()
+-                val searchResponse = runCatching {
+-                    json.decodeFromString<SearXNGResponse>(bodyRaw)
+-                }.onFailure {
+-                    it.printStackTrace()
+-                    println("SearXNG response body: $bodyRaw")
+-                    error("Failed to decode SearXNG response: ${it.message}")
+-                }.getOrThrow()
+-
+-                // 转换为标准格式，取前 N 个结果
+-                val items = searchResponse.results
+-                    .take(commonOptions.resultSize)
+-                    .map { result ->
+-                        SearchResultItem(
+-                            title = result.title,
+-                            url = result.url,
+-                            text = result.content
+-                        )
+-                    }
+-
+-                return@withContext Result.success(SearchResult(items = items))
+-            } else {
+-                val errorBody = response.body?.string()
+-                println("SearXNG API error: ${response.code} - $errorBody")
+-                error("SearXNG request failed with status ${response.code}")
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val bodyRaw = response.body.string()
++                    val searchResponse = runCatching {
++                        json.decodeFromString<SearXNGResponse>(bodyRaw)
++                    }.onFailure {
++                        it.printStackTrace()
++                        println("SearXNG response body: $bodyRaw")
++                        error("Failed to decode SearXNG response: ${it.message}")
++                    }.getOrThrow()
++
++                    // 转换为标准格式，取前 N 个结果
++                    val items = searchResponse.results
++                        .take(commonOptions.resultSize)
++                        .map { result ->
++                            SearchResultItem(
++                                title = result.title,
++                                url = result.url,
++                                text = result.content
++                            )
++                        }
++
++                    SearchResult(items = items)
++                } else {
++                    val errorBody = response.body?.string()
++                    println("SearXNG API error: ${response.code} - $errorBody")
++                    error("SearXNG request failed with status ${response.code}")
++                }
+             }
+         }
+     }
+diff --git a/search/src/main/java/me/rerere/search/SearchService.kt b/search/src/main/java/me/rerere/search/SearchService.kt
+index dda89d3..e612dde 100644
+--- a/search/src/main/java/me/rerere/search/SearchService.kt
++++ b/search/src/main/java/me/rerere/search/SearchService.kt
+@@ -2,21 +2,14 @@ package me.rerere.search
+ 
+ import android.content.Context
+ import androidx.compose.runtime.Composable
+-import kotlinx.coroutines.suspendCancellableCoroutine
+ import kotlinx.serialization.SerialName
+ import kotlinx.serialization.Serializable
+ import kotlinx.serialization.json.Json
+ import kotlinx.serialization.json.JsonObject
+ import me.rerere.ai.core.InputSchema
+ import me.rerere.ai.util.KeyRoulette
+-import okhttp3.Call
+-import okhttp3.Callback
+ import okhttp3.OkHttpClient
+-import okhttp3.Response
+-import okhttp3.internal.closeQuietly
+-import okio.IOException
+ import java.util.concurrent.TimeUnit
+-import kotlin.coroutines.resumeWithException
+ import kotlin.reflect.KClass
+ import kotlin.uuid.Uuid
+ 
+@@ -433,21 +426,3 @@ enum class DoubaoSearchMode {
+     @SerialName("custom")
+     CUSTOM,
+ }
+-
+-internal suspend fun Call.await(): Response {
+-    return suspendCancellableCoroutine { continuation ->
+-        enqueue(object : Callback {
+-            override fun onFailure(call: Call, e: IOException) {
+-                if (continuation.isActive) {
+-                    continuation.resumeWithException(e)
+-                }
+-            }
+-
+-            override fun onResponse(call: Call, response: Response) {
+-                continuation.resume(response) { cause, _, _ ->
+-                    response.closeQuietly()
+-                }
+-            }
+-        })
+-    }
+-}
+diff --git a/search/src/main/java/me/rerere/search/SerperSearchService.kt b/search/src/main/java/me/rerere/search/SerperSearchService.kt
+index 412b82d..78138ba 100644
+--- a/search/src/main/java/me/rerere/search/SerperSearchService.kt
++++ b/search/src/main/java/me/rerere/search/SerperSearchService.kt
+@@ -13,6 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -71,30 +72,29 @@ object SerperSearchService : SearchService<SearchServiceOptions.SerperOptions> {
+                 .addHeader("Content-Type", "application/json")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val responseBody = response.body.string()
+-                val searchResponse = json.decodeFromString<SerperSearchResponse>(responseBody)
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val responseBody = response.body.string()
++                    val searchResponse = json.decodeFromString<SerperSearchResponse>(responseBody)
+ 
+-                val answer = searchResponse.answerBox?.let { it.answer ?: it.snippet }
+-                    ?: searchResponse.knowledgeGraph?.description
++                    val answer = searchResponse.answerBox?.let { it.answer ?: it.snippet }
++                        ?: searchResponse.knowledgeGraph?.description
+ 
+-                val items = searchResponse.organic.map { result ->
+-                    SearchResultItem(
+-                        title = result.title,
+-                        url = result.link,
+-                        text = result.snippet ?: ""
+-                    )
+-                }
++                    val items = searchResponse.organic.map { result ->
++                        SearchResultItem(
++                            title = result.title,
++                            url = result.link,
++                            text = result.snippet ?: ""
++                        )
++                    }
+ 
+-                return@withContext Result.success(
+                     SearchResult(
+                         answer = answer,
+                         items = items
+                     )
+-                )
+-            } else {
+-                error("Serper search failed with code ${response.code}: ${response.message}")
++                } else {
++                    error("Serper search failed with code ${response.code}: ${response.message}")
++                }
+             }
+         }
+     }
+diff --git a/search/src/main/java/me/rerere/search/TavilySearchService.kt b/search/src/main/java/me/rerere/search/TavilySearchService.kt
+index 2ce4e01..43782d1 100644
+--- a/search/src/main/java/me/rerere/search/TavilySearchService.kt
++++ b/search/src/main/java/me/rerere/search/TavilySearchService.kt
+@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonArray
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -106,13 +107,12 @@ object TavilySearchService : SearchService<SearchServiceOptions.TavilyOptions> {
+                 .post(body.toString().toRequestBody())
+                 .addHeader("Authorization", "Bearer $apiKey")
+                 .build()
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val response = response.body.string().let {
+-                    json.decodeFromString<SearchResponse>(it)
+-                }
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val response = response.body.string().let {
++                        json.decodeFromString<SearchResponse>(it)
++                    }
+ 
+-                return@withContext Result.success(
+                     SearchResult(
+                         answer = response.answer,
+                         items = response.results.map {
+@@ -123,9 +123,10 @@ object TavilySearchService : SearchService<SearchServiceOptions.TavilyOptions> {
+                             )
+                         },
+                         images = response.images,
+-                    ))
+-            } else {
+-                error("response failed #${response.code}")
++                    )
++                } else {
++                    error("response failed #${response.code}")
++                }
+             }
+         }
+     }
+@@ -148,12 +149,11 @@ object TavilySearchService : SearchService<SearchServiceOptions.TavilyOptions> {
+                 .post(body.toString().toRequestBody())
+                 .addHeader("Authorization", "Bearer $apiKey")
+                 .build()
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val response = response.body.string().let {
+-                    json.decodeFromString<ScrapeResponse>(it)
+-                }
+-                return@withContext Result.success(
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val response = response.body.string().let {
++                        json.decodeFromString<ScrapeResponse>(it)
++                    }
+                     ScrapedResult(
+                         urls = response.results.map {
+                             ScrapedResultUrl(
+@@ -162,9 +162,9 @@ object TavilySearchService : SearchService<SearchServiceOptions.TavilyOptions> {
+                             )
+                         }
+                     )
+-                )
+-            } else {
+-                error("response failed #${response.code}")
++                } else {
++                    error("response failed #${response.code}")
++                }
+             }
+         }
+     }
+diff --git a/search/src/main/java/me/rerere/search/TinyfishSearchService.kt b/search/src/main/java/me/rerere/search/TinyfishSearchService.kt
+index 463d35b..1865639 100644
+--- a/search/src/main/java/me/rerere/search/TinyfishSearchService.kt
++++ b/search/src/main/java/me/rerere/search/TinyfishSearchService.kt
+@@ -15,6 +15,7 @@ import kotlinx.serialization.json.contentOrNull
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -87,27 +88,26 @@ object TinyfishSearchService : SearchService<SearchServiceOptions.TinyfishOption
+                 .addHeader("X-API-Key", serviceOptions.apiKey)
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val responseBody = response.body.string()
+-                val searchResponse = json.decodeFromString<TinyfishSearchResponse>(responseBody)
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val responseBody = response.body.string()
++                    val searchResponse = json.decodeFromString<TinyfishSearchResponse>(responseBody)
+ 
+-                val items = searchResponse.results.map { result ->
+-                    SearchResultItem(
+-                        title = result.title,
+-                        url = result.url,
+-                        text = result.snippet
+-                    )
+-                }
++                    val items = searchResponse.results.map { result ->
++                        SearchResultItem(
++                            title = result.title,
++                            url = result.url,
++                            text = result.snippet
++                        )
++                    }
+ 
+-                return@withContext Result.success(
+                     SearchResult(
+                         answer = null,
+                         items = items
+                     )
+-                )
+-            } else {
+-                error("Tinyfish search failed with code ${response.code}: ${response.message}")
++                } else {
++                    error("Tinyfish search failed with code ${response.code}: ${response.message}")
++                }
+             }
+         }
+     }
+@@ -132,12 +132,11 @@ object TinyfishSearchService : SearchService<SearchServiceOptions.TinyfishOption
+                 .addHeader("X-API-Key", serviceOptions.apiKey)
+                 .build()
+ 
+-            val response = httpClient.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val responseBody = response.body.string()
+-                val fetchResponse = json.decodeFromString<TinyfishFetchResponse>(responseBody)
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val responseBody = response.body.string()
++                    val fetchResponse = json.decodeFromString<TinyfishFetchResponse>(responseBody)
+ 
+-                return@withContext Result.success(
+                     ScrapedResult(
+                         urls = fetchResponse.results.map {
+                             ScrapedResultUrl(
+@@ -151,9 +150,9 @@ object TinyfishSearchService : SearchService<SearchServiceOptions.TinyfishOption
+                             )
+                         }
+                     )
+-                )
+-            } else {
+-                error("Tinyfish fetch failed with code ${response.code}: ${response.message}")
++                } else {
++                    error("Tinyfish fetch failed with code ${response.code}: ${response.message}")
++                }
+             }
+         }
+     }
+diff --git a/search/src/main/java/me/rerere/search/ZhipuSearchService.kt b/search/src/main/java/me/rerere/search/ZhipuSearchService.kt
+index 2f93719..ffa7ac4 100644
+--- a/search/src/main/java/me/rerere/search/ZhipuSearchService.kt
++++ b/search/src/main/java/me/rerere/search/ZhipuSearchService.kt
+@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.jsonPrimitive
+ import kotlinx.serialization.json.put
+ import me.rerere.ai.core.InputSchema
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.search.SearchResult.SearchResultItem
+ import me.rerere.search.SearchService.Companion.httpClient
+ import me.rerere.search.SearchService.Companion.json
+@@ -70,18 +71,17 @@ object ZhipuSearchService : SearchService<SearchServiceOptions.ZhipuOptions> {
+                 .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                 .build()
+ 
+-            val response = httpClient.newCall(request).execute()
+-            if (response.isSuccessful) {
+-                val bodyRaw = response.body?.string() ?: error("Failed to get response body")
+-                val response = runCatching {
+-                    json.decodeFromString<ZhipuDto>(bodyRaw)
+-                }.onFailure {
+-                    it.printStackTrace()
+-                    println(bodyRaw)
+-                    error("Failed to decode response: $bodyRaw")
+-                }.getOrThrow()
++            httpClient.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) {
++                    val bodyRaw = response.body?.string() ?: error("Failed to get response body")
++                    val response = runCatching {
++                        json.decodeFromString<ZhipuDto>(bodyRaw)
++                    }.onFailure {
++                        it.printStackTrace()
++                        println(bodyRaw)
++                        error("Failed to decode response: $bodyRaw")
++                    }.getOrThrow()
+ 
+-                return@withContext Result.success(
+                     SearchResult(
+                         items = response.searchResult.map {
+                             SearchResultItem(
+@@ -90,10 +90,11 @@ object ZhipuSearchService : SearchService<SearchServiceOptions.ZhipuOptions> {
+                                 text = it.content,
+                             )
+                         }
+-                    ))
+-            } else {
+-                println(response.body?.string())
+-                error("response failed #${response.code}")
++                    )
++                } else {
++                    println(response.body?.string())
++                    error("response failed #${response.code}")
++                }
+             }
+         }
+     }
+diff --git a/search/src/test/java/me/rerere/search/HttpResponseLifecycleTest.kt b/search/src/test/java/me/rerere/search/HttpResponseLifecycleTest.kt
+new file mode 100644
+index 0000000..118acd2
+--- /dev/null
++++ b/search/src/test/java/me/rerere/search/HttpResponseLifecycleTest.kt
+@@ -0,0 +1,143 @@
++package me.rerere.search
++
++import java.io.IOException
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicBoolean
++import java.util.concurrent.atomic.AtomicInteger
++import java.util.concurrent.atomic.AtomicReference
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withContext
++import kotlinx.serialization.json.buildJsonObject
++import kotlinx.serialization.json.put
++import okhttp3.Call
++import okhttp3.MediaType
++import okhttp3.OkHttpClient
++import okhttp3.Protocol
++import okhttp3.Response
++import okhttp3.ResponseBody
++import okio.Buffer
++import okio.BufferedSource
++import okio.Source
++import okio.Timeout
++import okio.buffer
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.junit.runners.Parameterized
++
++/** Every ordinary HTTP consumer; interceptors provide synthetic responses without network or credentials. */
++@RunWith(Parameterized::class)
++class HttpResponseLifecycleTest(private val case: Case) {
++    class Case(val label: String, val json: String, val invoke: suspend () -> Result<*>) {
++        override fun toString() = label
++    }
++    companion object {
++        private val query = buildJsonObject { put("query", "fixture") }
++        private val url = buildJsonObject { put("url", "https://fixture.invalid/page") }
++        private val options = SearchCommonOptions()
++        private fun <T : SearchServiceOptions> search(name: String, service: SearchService<T>, opt: T, body: String) =
++            Case("$name/search", body) { service.search(query, options, opt) }
++        private fun <T : SearchServiceOptions> scrape(name: String, service: SearchService<T>, opt: T, body: String) =
++            Case("$name/scrape", body) { service.scrape(url, options, opt) }
++        private const val RESULTS = """{"results":[]}"""
++        private const val SOURCES = """{"answer":"fixture","sources":[]}"""
++        @JvmStatic @Parameterized.Parameters(name = "{0}") fun all(): List<Array<Case>> = listOf(
++            search("any", AnySearchService, SearchServiceOptions.AnySearchOptions(), """{"data":{"results":[]}}"""),
++            scrape("any", AnySearchService, SearchServiceOptions.AnySearchOptions(), """{"data":{"url":"https://fixture.invalid/page","content":"fixture"}}"""),
++            search("bocha", BochaSearchService, SearchServiceOptions.BochaOptions(apiKey="fixture"), """{"code":200}"""),
++            search("brave", BraveSearchService, SearchServiceOptions.BraveOptions(apiKey="fixture"), "{}"),
++            search("deepseek", DeepSeekSearchService, SearchServiceOptions.DeepSeekOptions(apiKey="fixture"), RESULTS),
++            scrape("deepseek", DeepSeekSearchService, SearchServiceOptions.DeepSeekOptions(apiKey="fixture"), """{"content":"fixture"}"""),
++            search("doubao", DoubaoSearchService, SearchServiceOptions.DoubaoOptions(apiKey="fixture"), """{"Result":{"WebResults":[]}}"""),
++            search("exa", ExaSearchService, SearchServiceOptions.ExaOptions(apiKey="fixture"), RESULTS),
++            scrape("exa", ExaSearchService, SearchServiceOptions.ExaOptions(apiKey="fixture"), RESULTS),
++            search("firecrawl", FirecrawlSearchService, SearchServiceOptions.FirecrawlOptions(apiKey="fixture"), """{"data":{}}"""),
++            scrape("firecrawl", FirecrawlSearchService, SearchServiceOptions.FirecrawlOptions(apiKey="fixture"), """{"success":true,"data":{"markdown":"fixture"}}"""),
++            search("grok", GrokSearchService, SearchServiceOptions.GrokOptions(apiKey="fixture"), """{"output":[]}"""),
++            search("jina", JinaSearchService, SearchServiceOptions.JinaOptions(apiKey="fixture"), """{"code":200,"status":200,"data":[]}"""),
++            scrape("jina", JinaSearchService, SearchServiceOptions.JinaOptions(apiKey="fixture"), """{"code":200,"status":200,"data":{"title":"fixture","url":"https://fixture.invalid/page","content":"fixture"}}"""),
++            search("kimi", KimiSearchService, SearchServiceOptions.KimiOptions(apiKey="fixture"), "{}"),
++            scrape("kimi", KimiSearchService, SearchServiceOptions.KimiOptions(apiKey="fixture"), """{"markdown":"fixture"}"""),
++            search("linkup", LinkUpService, SearchServiceOptions.LinkUpOptions(apiKey="fixture"), SOURCES),
++            scrape("linkup", LinkUpService, SearchServiceOptions.LinkUpOptions(apiKey="fixture"), """{"markdown":"fixture"}"""),
++            search("metaso", MetasoSearchService, SearchServiceOptions.MetasoOptions(apiKey="fixture"), """{"credits":1,"searchParameters":{"q":"fixture","scope":"webpage","size":10},"webpages":[]}"""),
++            search("ollama", OllamaSearchService, SearchServiceOptions.OllamaOptions(apiKey="fixture"), RESULTS),
++            scrape("ollama", OllamaSearchService, SearchServiceOptions.OllamaOptions(apiKey="fixture"), """{"title":"fixture","content":"fixture","links":[]}"""),
++            search("perplexity", PerplexitySearchService, SearchServiceOptions.PerplexityOptions(apiKey="fixture"), RESULTS),
++            search("rikka", RikkaHubSearchService, SearchServiceOptions.RikkaHubOptions(apiKey="fixture"), SOURCES),
++            search("searxng", SearXNGService, SearchServiceOptions.SearXNGOptions(url="https://fixture.invalid"), RESULTS),
++            search("serper", SerperSearchService, SearchServiceOptions.SerperOptions(apiKey="fixture"), """{"organic":[]}"""),
++            search("tavily", TavilySearchService, SearchServiceOptions.TavilyOptions(apiKey="fixture"), """{"query":"fixture","results":[]}"""),
++            scrape("tavily", TavilySearchService, SearchServiceOptions.TavilyOptions(apiKey="fixture"), RESULTS),
++            search("tinyfish", TinyfishSearchService, SearchServiceOptions.TinyfishOptions(apiKey="fixture"), RESULTS),
++            scrape("tinyfish", TinyfishSearchService, SearchServiceOptions.TinyfishOptions(apiKey="fixture"), RESULTS),
++            search("zhipu", ZhipuSearchService, SearchServiceOptions.ZhipuOptions(apiKey="fixture"), """{"search_result":[]}"""),
++        ).map { arrayOf(it) }
++    }
++    private class Fixture(body: String, code: Int, blocked: Boolean) {
++        val entered = CountDownLatch(1)
++        val release = CountDownLatch(if (blocked) 1 else 0)
++        val closed = AtomicBoolean()
++        val calls = AtomicInteger()
++        val call = AtomicReference<Call>()
++        private val payload = Buffer().writeUtf8(body)
++        private val source = object : Source {
++            override fun timeout() = Timeout.NONE
++            override fun close() { closed.set(true); release.countDown() }
++            override fun read(sink: Buffer, byteCount: Long): Long {
++                entered.countDown()
++                while (!release.await(10, TimeUnit.MILLISECONDS)) {
++                    if (call.get().isCanceled()) throw IOException("fixture cancelled")
++                }
++                if (call.get().isCanceled()) throw IOException("fixture cancelled")
++                return payload.read(sink, byteCount)
++            }
++        }.buffer()
++        val client = OkHttpClient.Builder().dns { error("Unexpected DNS") }.addInterceptor { chain ->
++            calls.incrementAndGet()
++            call.set(chain.call())
++            val tracked = object : ResponseBody() {
++                override fun contentType(): MediaType? = null
++                override fun contentLength() = -1L
++                override fun source(): BufferedSource = source
++            }
++            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
++                .code(code).message("fixture").body(tracked).build()
++        }.build()
++        fun cleanup() { release.countDown(); client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll() }
++    }
++    private suspend fun fixture(code: Int, blocked: Boolean = false, exercise: suspend (Fixture) -> Unit) {
++        val before = SearchService.httpClient
++        val f = Fixture(if (code == 200) case.json else """{"message":"fixture"}""",code,blocked)
++        SearchService.httpClient = f.client
++        try { exercise(f) } finally { SearchService.httpClient = before; f.cleanup() }
++    }
++    @Test fun successReturnsDetachedResultAndClosesResponse() = runBlocking {
++        fixture(200) { case.invoke().getOrThrow(); assertEquals(1, it.calls.get()); assertTrue("response not closed", it.closed.get()) }
++    }
++    @Test fun httpErrorIsNotRetriedAndClosesResponse() = runBlocking {
++        fixture(503) {
++            val failure = case.invoke().exceptionOrNull() ?: error("Expected original HTTP failure")
++            assertTrue("wrong error: " + failure.message, failure.message.orEmpty().contains("503"))
++            assertEquals(1,it.calls.get()); assertTrue("response not closed on error",it.closed.get())
++        }
++    }
++    @Test fun cancellationWhileBodyIsBlockedCancelsSameCallAndCloses() = runBlocking {
++        fixture(200, blocked = true) { f ->
++            val job = launch(Dispatchers.IO) { case.invoke() }
++            try {
++                assertTrue("HTTP response read never reached",withContext(Dispatchers.IO) { f.entered.await(3, TimeUnit.SECONDS) })
++                job.cancel()
++                repeat(100) { if (!f.call.get().isCanceled()) delay(10) }
++                assertTrue("caller cancelled but HTTP Call still active", f.call.get().isCanceled())
++            } finally { f.release.countDown(); job.join() }
++            // The common callback owns cleanup; caller cancellation can resume before cleanup completes.
++            repeat(100) { if (!f.closed.get()) delay(10) }
++            assertTrue("response not closed", f.closed.get()); assertEquals(1, f.calls.get())
++        }
++    }
++}
+diff --git a/speech/src/androidTest/java/me/rerere/tts/provider/providers/OrdinarySpeechConsumedResponseTest.kt b/speech/src/androidTest/java/me/rerere/tts/provider/providers/OrdinarySpeechConsumedResponseTest.kt
+new file mode 100644
+index 0000000..acc0767
+--- /dev/null
++++ b/speech/src/androidTest/java/me/rerere/tts/provider/providers/OrdinarySpeechConsumedResponseTest.kt
+@@ -0,0 +1,92 @@
++package me.rerere.tts.provider.providers
++
++import java.io.IOException
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.*
++import kotlinx.coroutines.*
++import okhttp3.*
++import okio.*
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.junit.runners.Parameterized
++import androidx.test.platform.app.InstrumentationRegistry
++import kotlinx.coroutines.flow.single
++import me.rerere.tts.model.TTSRequest
++import me.rerere.tts.provider.TTSProvider
++import me.rerere.tts.provider.TTSProviderSetting
++import me.rerere.tts.provider.providers.*
++
++@RunWith(Parameterized::class)
++class OrdinarySpeechConsumedResponseTest(private val c: Case) {
++    class Case(val label:String, val body:String, val checkResult:(Any?)->Boolean, val invoke:suspend (OkHttpClient)->Any?, val nullError:Boolean=false) {
++        override fun toString()=label
++    }
++    companion object {
++        private const val endpoint="https://fixture.invalid"
++        private fun <T:TTSProviderSetting> speech(label:String, provider:()->TTSProvider<T>, setting:T, body:String="abc") =
++            Case("tts/"+label,body,{(it as? me.rerere.tts.model.AudioChunk)?.let{a->a.isLast && a.data.contentEquals("abc".toByteArray())}==true},{client->
++                val p=provider()
++                // Offline fixture only: replace original private client with synthetic interceptor and assert identity.
++                val f=p.javaClass.getDeclaredField("httpClient").apply{isAccessible=true}
++                f.set(p,client);check(f.get(p)===client)
++                p.generateSpeech(InstrumentationRegistry.getInstrumentation().targetContext,setting,TTSRequest("fixture")).single()
++            })
++        @JvmStatic @Parameterized.Parameters(name="{0}") fun all():List<Array<Case>> = listOf(
++            speech("openai",::OpenAITTSProvider,TTSProviderSetting.OpenAI(apiKey="fixture")),
++            speech("deepseek",::DeepSeekTTSProvider,TTSProviderSetting.DeepSeek(apiKey="fixture")),
++            speech("step",::StepTTSProvider,TTSProviderSetting.Step(apiKey="fixture")),
++            speech("xai",::XAITTSProvider,TTSProviderSetting.XAI(apiKey="fixture")),
++            speech("gemini",::GeminiTTSProvider,TTSProviderSetting.Gemini(apiKey="fixture"),"""{"candidates":[{"content":{"parts":[{"inlineData":{"data":"YWJj","mimeType":"audio/pcm"}}]}}]}"""),
++            speech("elevenlabs",::ElevenLabsTTSProvider,TTSProviderSetting.ElevenLabs(apiKey="fixture")),
++            speech("groq",::GroqTTSProvider,TTSProviderSetting.Groq(apiKey="fixture")),
++            speech("fish",::FishAudioTTSProvider,TTSProviderSetting.FishAudio(apiKey="fixture")),
++        ).map{arrayOf(it)}
++    }
++    private class F(body:String,code:Int,blocked:Boolean) {
++        val entered=CountDownLatch(1);val release=CountDownLatch(if(blocked)1 else 0);val closed=AtomicBoolean();val count=AtomicInteger();val call=AtomicReference<Call>()
++        private val payload=Buffer().writeUtf8(body)
++        private val source=object:Source{
++            override fun timeout()=Timeout.NONE
++            override fun close(){closed.set(true);release.countDown()}
++            override fun read(sink:Buffer,byteCount:Long):Long {
++                entered.countDown()
++                while(!release.await(10,TimeUnit.MILLISECONDS)){if(call.get().isCanceled()) throw IOException("cancelled fixture")}
++                if(call.get().isCanceled()) throw IOException("cancelled fixture")
++                return payload.read(sink,byteCount)
++            }
++        }.buffer()
++        val client=OkHttpClient.Builder().dns { error("UNEXPECTED DNS") }.addInterceptor { chain ->
++            count.incrementAndGet();call.set(chain.call())
++            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
++             .body(object:ResponseBody(){override fun contentType():MediaType?=null;override fun contentLength()=-1L;override fun source():BufferedSource=source}).build()
++        }.build()
++        fun dispose(){release.countDown();client.dispatcher.executorService.shutdown();client.connectionPool.evictAll()}
++    }
++    @Test fun exactSuccessCloses()=runBlocking{
++        val f=F(c.body,200,false)
++        try{assertTrue("wrong detached result",c.checkResult(c.invoke(f.client)));assertEquals(1,f.count.get());assertTrue(f.closed.get())}finally{f.dispose()}
++    }
++    @Test fun statusFailureClosesAndDoesNotRetry()=runBlocking{
++        val f=F("""{"message":"fixture"}""",503,false)
++        try{
++            val result=runCatching{c.invoke(f.client)}
++            if(c.nullError){
++                assertNull(result.getOrThrow())
++            }else{assertTrue("wrong failure "+result.exceptionOrNull(),result.exceptionOrNull()?.message.orEmpty().contains("503"))}
++            assertEquals(1,f.count.get());assertTrue("response not closed on HTTP error",f.closed.get())
++        }finally{f.dispose()}
++    }
++    @Test fun callerCancellationReachesOriginalCall()=runBlocking{
++        val f=F(c.body,200,true)
++        val job=launch(Dispatchers.IO){c.invoke(f.client)}
++        try{
++            assertTrue("response body read didn't start",withContext(Dispatchers.IO){f.entered.await(5,TimeUnit.SECONDS)})
++            job.cancel();repeat(100){if(!f.call.get().isCanceled())delay(10)}
++            assertTrue("caller cancelled but HTTP Call still active",f.call.get().isCanceled())
++        }finally{f.release.countDown();job.join();f.dispose()}
++        repeat(100){if(!f.closed.get())delay(10)}
++        assertTrue(f.closed.get());assertEquals(1,f.count.get())
++    }
++}
+diff --git a/speech/src/androidTest/java/me/rerere/tts/provider/providers/QwenStreamingLifecycleTest.kt b/speech/src/androidTest/java/me/rerere/tts/provider/providers/QwenStreamingLifecycleTest.kt
+new file mode 100644
+index 0000000..de3cd1a
+--- /dev/null
++++ b/speech/src/androidTest/java/me/rerere/tts/provider/providers/QwenStreamingLifecycleTest.kt
+@@ -0,0 +1,117 @@
++package me.rerere.tts.provider.providers
++import androidx.test.platform.app.InstrumentationRegistry
++import java.io.IOException
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicBoolean
++import java.util.concurrent.atomic.AtomicInteger
++import java.util.concurrent.atomic.AtomicReference
++import kotlinx.coroutines.*
++import kotlinx.coroutines.flow.collect
++import kotlinx.coroutines.flow.toList
++import me.rerere.tts.model.AudioChunk
++import me.rerere.tts.model.TTSRequest
++import me.rerere.tts.provider.TTSProviderSetting
++import me.rerere.tts.provider.providers.QwenTTSProvider
++import okhttp3.*
++import okio.*
++import org.junit.Assert.*
++import org.junit.Test
++
++class QwenStreamingLifecycleTest {
++    private class F(body:String,code:Int,blocked:Boolean) {
++        val entered=CountDownLatch(1);val release=CountDownLatch(if(blocked)1 else 0);val closed=AtomicBoolean();val count=AtomicInteger();val call=AtomicReference<Call>()
++        private val payload=Buffer().writeUtf8(body)
++        private val source=object:Source{
++            override fun timeout()=Timeout.NONE
++            override fun close(){closed.set(true);release.countDown()}
++            override fun read(sink:Buffer,byteCount:Long):Long {
++                entered.countDown()
++                while(!release.await(10,TimeUnit.MILLISECONDS)){if(call.get().isCanceled()) throw IOException("cancelled fixture")}
++                if(call.get().isCanceled()) throw IOException("cancelled fixture")
++                return payload.read(sink,byteCount)
++            }
++        }.buffer()
++        val client=OkHttpClient.Builder().dns { error("UNEXPECTED DNS") }.addInterceptor { chain ->
++            count.incrementAndGet();call.set(chain.call())
++            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
++             .body(object:ResponseBody(){override fun contentType():MediaType?=null;override fun contentLength()=-1L;override fun source():BufferedSource=source}).build()
++        }.build()
++        fun dispose(){release.countDown();client.dispatcher.executorService.shutdown();client.connectionPool.evictAll()}
++    }
++    private val setting=TTSProviderSetting.Qwen(apiKey="fixture",baseUrl="https://fixture.invalid")
++    private val first="data: {\"output\":{\"audio\":{\"data\":\"YWJj\"},\"finish_reason\":\"\"}}\n\n"
++    // Deliberately no terminal blank line: old EOF compatibility must remain.
++    private val last="data: {\"output\":{\"audio\":{\"data\":\"ZGVm\"},\"finish_reason\":\"stop\"}}"
++    private fun provider(client:OkHttpClient):QwenTTSProvider {
++        val p=QwenTTSProvider();val f=p.javaClass.getDeclaredField("httpClient").apply{isAccessible=true}
++        f.set(p,client);check(f.get(p)===client);return p
++    }
++    @Test fun ordinaryOrderAndEofAndHttpErrorClose()=runBlocking {
++        val f=F(first+last,200,false)
++        try{
++            val chunks=provider(f.client).generateSpeech(InstrumentationRegistry.getInstrumentation().targetContext,setting,TTSRequest("fixture")).toList()
++            assertEquals(2,chunks.size);assertArrayEquals("abc".toByteArray(),chunks[0].data);assertFalse(chunks[0].isLast)
++            assertArrayEquals("def".toByteArray(),chunks[1].data);assertTrue(chunks[1].isLast);assertTrue(f.closed.get());assertEquals(1,f.count.get())
++        }finally{f.dispose()}
++        val e=F("fixture error",503,false)
++        try{
++            val failure=runCatching{provider(e.client).generateSpeech(InstrumentationRegistry.getInstrumentation().targetContext,setting,TTSRequest("fixture")).toList()}.exceptionOrNull()
++            assertTrue(failure?.message.orEmpty().contains("503"));assertTrue(e.closed.get());assertEquals(1,e.count.get())
++        }finally{e.dispose()}
++    }
++    @Test fun firstChunkDeliveredBeforeLaterBlockedBodyAndStopCancelsCall()=runBlocking {
++        val initial=Buffer().writeUtf8(first);val final=Buffer().writeUtf8(last)
++        val waiting=CountDownLatch(1);val release=CountDownLatch(1);val closed=AtomicBoolean();val count=AtomicInteger();val ref=AtomicReference<Call>()
++        val source=object:Source{
++            override fun timeout()=Timeout.NONE
++            override fun close(){closed.set(true);release.countDown()}
++            override fun read(sink:Buffer,byteCount:Long):Long{
++                if(initial.size>0)return initial.read(sink,byteCount)
++                waiting.countDown()
++                while(!release.await(10,TimeUnit.MILLISECONDS)){if(ref.get().isCanceled())throw IOException("fixture cancelled")}
++                if(ref.get().isCanceled())throw IOException("fixture cancelled")
++                return final.read(sink,byteCount)
++            }
++        }.buffer()
++        val client=OkHttpClient.Builder().dns{error("unexpected DNS")}.addInterceptor{chain->
++            count.incrementAndGet();ref.set(chain.call())
++            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
++             .body(object:ResponseBody(){override fun contentType():MediaType?=null;override fun contentLength()=-1L;override fun source():BufferedSource=source}).build()
++        }.build()
++        val got=CompletableDeferred<AudioChunk>()
++        val job=launch(Dispatchers.IO){
++            runCatching{provider(client).generateSpeech(InstrumentationRegistry.getInstrumentation().targetContext,setting,TTSRequest("fixture")).collect{got.complete(it)}}
++        }
++        try {
++            val a=withTimeout(3000){got.await()};assertArrayEquals("abc".toByteArray(),a.data);assertFalse(a.isLast)
++            assertTrue("later body read was not reached",withContext(Dispatchers.IO){waiting.await(3,TimeUnit.SECONDS)})
++            job.cancel();repeat(100){if(!ref.get().isCanceled())delay(10)}
++            assertTrue("stream collector stopped but original Call still active",ref.get().isCanceled())
++        }finally{release.countDown();job.join();client.dispatcher.executorService.shutdown();client.connectionPool.evictAll()}
++        repeat(100){if(!closed.get())delay(10)}
++        assertTrue(closed.get());assertEquals(1,count.get())
++    }
++
++    @Test fun cancellationBeforeHeadersCancelsSingleCall()=runBlocking {
++        val entered=CountDownLatch(1);val release=CountDownLatch(1)
++        val observed=AtomicReference<Call>();val count=AtomicInteger()
++        val client=OkHttpClient.Builder().dns{error("unexpected DNS")}.addInterceptor{chain->
++            count.incrementAndGet();observed.set(chain.call());entered.countDown()
++            while(!release.await(10,TimeUnit.MILLISECONDS)){
++                if(chain.call().isCanceled()) throw IOException("fixture cancelled before headers")
++            }
++            throw IOException("fixture released")
++        }.build()
++        val job=launch(Dispatchers.IO){
++            runCatching{provider(client).generateSpeech(InstrumentationRegistry.getInstrumentation().targetContext,setting,TTSRequest("fixture")).toList()}
++        }
++        try{
++            assertTrue(withContext(Dispatchers.IO){entered.await(5,TimeUnit.SECONDS)})
++            job.cancel()
++            repeat(100){if(!observed.get().isCanceled())delay(10)}
++            assertTrue("stream cancelled before headers but original Call still active",observed.get().isCanceled())
++        }finally{release.countDown();job.join();client.dispatcher.executorService.shutdown();client.connectionPool.evictAll()}
++        assertEquals(1,count.get())
++    }
++}
+diff --git a/speech/src/main/java/me/rerere/asr/providers/DeepSeekASRController.kt b/speech/src/main/java/me/rerere/asr/providers/DeepSeekASRController.kt
+index 9159d8e..8d48006 100644
+--- a/speech/src/main/java/me/rerere/asr/providers/DeepSeekASRController.kt
++++ b/speech/src/main/java/me/rerere/asr/providers/DeepSeekASRController.kt
+@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.asr.ASRController
+ import me.rerere.asr.ASRProviderSetting
+ import me.rerere.asr.ASRState
+@@ -231,7 +232,7 @@ class DeepSeekASRController(
+             .build()
+ 
+         val text = withContext(Dispatchers.IO) {
+-            httpClient.newCall(request).execute().use { resp ->
++            httpClient.newCall(request).awaitConsumed { resp ->
+                 val respBody = resp.body.string()
+                 if (!resp.isSuccessful) {
+                     throw IOException("DeepSeek ASR HTTP ${resp.code}: $respBody")
+diff --git a/speech/src/main/java/me/rerere/asr/providers/MiMoASRController.kt b/speech/src/main/java/me/rerere/asr/providers/MiMoASRController.kt
+index a6d5be1..d88e7ac 100644
+--- a/speech/src/main/java/me/rerere/asr/providers/MiMoASRController.kt
++++ b/speech/src/main/java/me/rerere/asr/providers/MiMoASRController.kt
+@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.asr.ASRController
+ import me.rerere.asr.ASRProviderSetting
+ import me.rerere.asr.ASRState
+@@ -253,7 +254,7 @@ class MiMoASRController(
+             .build()
+ 
+         val text = withContext(Dispatchers.IO) {
+-            httpClient.newCall(request).execute().use { resp ->
++            httpClient.newCall(request).awaitConsumed { resp ->
+                 val respBody = resp.body?.string().orEmpty()
+                 if (!resp.isSuccessful) {
+                     throw IOException("MiMo ASR HTTP ${resp.code}: $respBody")
+diff --git a/speech/src/main/java/me/rerere/asr/providers/StepASRController.kt b/speech/src/main/java/me/rerere/asr/providers/StepASRController.kt
+index 2fcb66e..b06277b 100644
+--- a/speech/src/main/java/me/rerere/asr/providers/StepASRController.kt
++++ b/speech/src/main/java/me/rerere/asr/providers/StepASRController.kt
+@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.asr.ASRController
+ import me.rerere.asr.ASRProviderSetting
+ import me.rerere.asr.ASRState
+@@ -284,7 +285,7 @@ class StepASRController(
+         for (attempt in 1..MAX_RETRY) {
+             try {
+                 return withContext(Dispatchers.IO) {
+-                    httpClient.newCall(request).execute().use { resp ->
++                    httpClient.newCall(request).awaitConsumed { resp ->
+                         if (!resp.isSuccessful) {
+                             throw IOException("Step ASR HTTP ${resp.code}: ${resp.body.string()}")
+                         }
+diff --git a/speech/src/main/java/me/rerere/tts/provider/providers/DeepSeekTTSProvider.kt b/speech/src/main/java/me/rerere/tts/provider/providers/DeepSeekTTSProvider.kt
+index 274fa48..a1bc0e8 100644
+--- a/speech/src/main/java/me/rerere/tts/provider/providers/DeepSeekTTSProvider.kt
++++ b/speech/src/main/java/me/rerere/tts/provider/providers/DeepSeekTTSProvider.kt
+@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.flow
+ import kotlinx.coroutines.flow.flowOn
+ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.put
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.tts.model.AudioChunk
+ import me.rerere.tts.model.AudioFormat
+ import me.rerere.tts.model.TTSRequest
+@@ -57,7 +58,7 @@ class DeepSeekTTSProvider : TTSProvider<TTSProviderSetting.DeepSeek> {
+             .post(requestBody.toString().toRequestBody(JSON_MEDIA_TYPE))
+             .build()
+ 
+-        val audioBytes = httpClient.newCall(httpRequest).execute().use { response ->
++        val audioBytes = httpClient.newCall(httpRequest).awaitConsumed { response ->
+             if (!response.isSuccessful) {
+                 val errorBody = runCatching { response.body.string() }.getOrNull().orEmpty()
+                 throw TTSProviderException(
+diff --git a/speech/src/main/java/me/rerere/tts/provider/providers/ElevenLabsTTSProvider.kt b/speech/src/main/java/me/rerere/tts/provider/providers/ElevenLabsTTSProvider.kt
+index f4bb9e1..e4ef9f1 100644
+--- a/speech/src/main/java/me/rerere/tts/provider/providers/ElevenLabsTTSProvider.kt
++++ b/speech/src/main/java/me/rerere/tts/provider/providers/ElevenLabsTTSProvider.kt
+@@ -4,6 +4,7 @@ import android.content.Context
+ import android.util.Log
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.flow
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.tts.model.AudioChunk
+ import me.rerere.tts.model.AudioFormat
+ import me.rerere.tts.model.TTSRequest
+@@ -47,20 +48,19 @@ class ElevenLabsTTSProvider : TTSProvider<TTSProviderSetting.ElevenLabs> {
+             .post(requestBody.toString().toRequestBody("application/json".toMediaType()))
+             .build()
+ 
+-        val response = httpClient.newCall(httpRequest).execute()
+-
+-        if (!response.isSuccessful) {
+-            val errorBody = response.body?.string()
+-            Log.e(TAG, "generateSpeech: ${response.code} ${response.message}")
+-            Log.e(TAG, "generateSpeech: $errorBody")
+-            throw TTSProviderException(
+-                message = "ElevenLabs TTS request failed: ${response.code} ${response.message}",
+-                statusCode = response.code
+-            )
++        val audioData = httpClient.newCall(httpRequest).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                val errorBody = response.body?.string()
++                Log.e(TAG, "generateSpeech: ${response.code} ${response.message}")
++                Log.e(TAG, "generateSpeech: $errorBody")
++                throw TTSProviderException(
++                    message = "ElevenLabs TTS request failed: ${response.code} ${response.message}",
++                    statusCode = response.code
++                )
++            }
++            response.body.bytes()
+         }
+ 
+-        val audioData = response.body.bytes()
+-
+         emit(
+             AudioChunk(
+                 data = audioData,
+diff --git a/speech/src/main/java/me/rerere/tts/provider/providers/FishAudioTTSProvider.kt b/speech/src/main/java/me/rerere/tts/provider/providers/FishAudioTTSProvider.kt
+index 6e2ed35..ef2ed0a 100644
+--- a/speech/src/main/java/me/rerere/tts/provider/providers/FishAudioTTSProvider.kt
++++ b/speech/src/main/java/me/rerere/tts/provider/providers/FishAudioTTSProvider.kt
+@@ -4,6 +4,7 @@ import android.content.Context
+ import android.util.Log
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.flow
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.tts.model.AudioChunk
+ import me.rerere.tts.model.AudioFormat
+ import me.rerere.tts.model.TTSRequest
+@@ -55,20 +56,19 @@ class FishAudioTTSProvider : TTSProvider<TTSProviderSetting.FishAudio> {
+             .post(requestBody.toString().toRequestBody("application/json".toMediaType()))
+             .build()
+ 
+-        val response = httpClient.newCall(httpRequest).execute()
+-
+-        if (!response.isSuccessful) {
+-            val errorBody = response.body?.string()
+-            Log.e(TAG, "generateSpeech: ${response.code} ${response.message}")
+-            Log.e(TAG, "generateSpeech: $errorBody")
+-            throw TTSProviderException(
+-                message = "Fish Audio TTS request failed: ${response.code} ${response.message}",
+-                statusCode = response.code
+-            )
++        val audioData = httpClient.newCall(httpRequest).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                val errorBody = response.body?.string()
++                Log.e(TAG, "generateSpeech: ${response.code} ${response.message}")
++                Log.e(TAG, "generateSpeech: $errorBody")
++                throw TTSProviderException(
++                    message = "Fish Audio TTS request failed: ${response.code} ${response.message}",
++                    statusCode = response.code
++                )
++            }
++            response.body.bytes()
+         }
+ 
+-        val audioData = response.body.bytes()
+-
+         val audioFormat = when (providerSetting.format.lowercase()) {
+             "mp3" -> AudioFormat.MP3
+             "wav" -> AudioFormat.WAV
+diff --git a/speech/src/main/java/me/rerere/tts/provider/providers/GeminiTTSProvider.kt b/speech/src/main/java/me/rerere/tts/provider/providers/GeminiTTSProvider.kt
+index c80b100..59b1a5d 100644
+--- a/speech/src/main/java/me/rerere/tts/provider/providers/GeminiTTSProvider.kt
++++ b/speech/src/main/java/me/rerere/tts/provider/providers/GeminiTTSProvider.kt
+@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.flow
+ import kotlinx.serialization.Serializable
+ import kotlinx.serialization.json.Json
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.tts.model.AudioChunk
+ import me.rerere.tts.model.AudioFormat
+ import me.rerere.tts.model.TTSRequest
+@@ -94,19 +95,17 @@ class GeminiTTSProvider : TTSProvider<TTSProviderSetting.Gemini> {
+             .post(requestBody.toString().toRequestBody("application/json".toMediaType()))
+             .build()
+ 
+-        val response = httpClient.newCall(httpRequest).execute()
+-
+-        if (!response.isSuccessful) {
+-            val statusCode = response.code
+-            val statusMessage = response.message
+-            response.close()
+-            throw TTSProviderException(
+-                message = "Gemini TTS request failed: $statusCode $statusMessage",
+-                statusCode = statusCode
+-            )
++        val responseJson = httpClient.newCall(httpRequest).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                val statusCode = response.code
++                val statusMessage = response.message
++                throw TTSProviderException(
++                    message = "Gemini TTS request failed: $statusCode $statusMessage",
++                    statusCode = statusCode
++                )
++            }
++            response.body.string()
+         }
+-
+-        val responseJson = response.body.string()
+         val geminiResponse = json.decodeFromString<GeminiTTSResponse>(responseJson)
+ 
+         if (geminiResponse.candidates.isEmpty() ||
+diff --git a/speech/src/main/java/me/rerere/tts/provider/providers/GroqTTSProvider.kt b/speech/src/main/java/me/rerere/tts/provider/providers/GroqTTSProvider.kt
+index c410d5a..554fd8a 100644
+--- a/speech/src/main/java/me/rerere/tts/provider/providers/GroqTTSProvider.kt
++++ b/speech/src/main/java/me/rerere/tts/provider/providers/GroqTTSProvider.kt
+@@ -4,6 +4,7 @@ import android.content.Context
+ import android.util.Log
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.flow
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.tts.model.AudioChunk
+ import me.rerere.tts.model.AudioFormat
+ import me.rerere.tts.model.TTSRequest
+@@ -45,19 +46,18 @@ class GroqTTSProvider : TTSProvider<TTSProviderSetting.Groq> {
+             .post(requestBody.toString().toRequestBody("application/json".toMediaType()))
+             .build()
+ 
+-        val response = httpClient.newCall(httpRequest).execute()
+-
+-        if (!response.isSuccessful) {
+-            Log.e(TAG, "generateSpeech: ${response.code} ${response.message}")
+-            Log.e(TAG, "generateSpeech: ${response.body?.string()}")
+-            throw TTSProviderException(
+-                message = "Groq TTS request failed: ${response.code} ${response.message}",
+-                statusCode = response.code
+-            )
++        val audioData = httpClient.newCall(httpRequest).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                Log.e(TAG, "generateSpeech: ${response.code} ${response.message}")
++                Log.e(TAG, "generateSpeech: ${response.body?.string()}")
++                throw TTSProviderException(
++                    message = "Groq TTS request failed: ${response.code} ${response.message}",
++                    statusCode = response.code
++                )
++            }
++            response.body.bytes()
+         }
+ 
+-        val audioData = response.body.bytes()
+-
+         emit(
+             AudioChunk(
+                 data = audioData,
+diff --git a/speech/src/main/java/me/rerere/tts/provider/providers/OpenAITTSProvider.kt b/speech/src/main/java/me/rerere/tts/provider/providers/OpenAITTSProvider.kt
+index 1b475ba..52dfa04 100644
+--- a/speech/src/main/java/me/rerere/tts/provider/providers/OpenAITTSProvider.kt
++++ b/speech/src/main/java/me/rerere/tts/provider/providers/OpenAITTSProvider.kt
+@@ -5,6 +5,7 @@ import android.util.Log
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.flow
+ import kotlinx.serialization.json.Json
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.tts.model.AudioChunk
+ import me.rerere.tts.model.AudioFormat
+ import me.rerere.tts.model.TTSRequest
+@@ -46,20 +47,18 @@ class OpenAITTSProvider : TTSProvider<TTSProviderSetting.OpenAI> {
+             .post(requestBody.toString().toRequestBody("application/json".toMediaType()))
+             .build()
+ 
+-        val response = httpClient.newCall(httpRequest).execute()
+-
+-        if (!response.isSuccessful) {
+-            val statusCode = response.code
+-            val statusMessage = response.message
+-            response.close()
+-            throw TTSProviderException(
+-                message = "TTS request failed: $statusCode $statusMessage",
+-                statusCode = statusCode
+-            )
++        val audioData = httpClient.newCall(httpRequest).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                val statusCode = response.code
++                val statusMessage = response.message
++                throw TTSProviderException(
++                    message = "TTS request failed: $statusCode $statusMessage",
++                    statusCode = statusCode
++                )
++            }
++            response.body.bytes()
+         }
+ 
+-        val audioData = response.body.bytes()
+-
+         emit(
+             AudioChunk(
+                 data = audioData,
+diff --git a/speech/src/main/java/me/rerere/tts/provider/providers/QwenTTSProvider.kt b/speech/src/main/java/me/rerere/tts/provider/providers/QwenTTSProvider.kt
+index 52db4a9..dd3c0a0 100644
+--- a/speech/src/main/java/me/rerere/tts/provider/providers/QwenTTSProvider.kt
++++ b/speech/src/main/java/me/rerere/tts/provider/providers/QwenTTSProvider.kt
+@@ -4,7 +4,10 @@ import android.content.Context
+ import android.util.Base64
+ import android.util.Log
+ import kotlinx.coroutines.flow.Flow
+-import kotlinx.coroutines.flow.flow
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.flow.buffer
++import kotlinx.coroutines.flow.channelFlow
+ import me.rerere.tts.model.AudioChunk
+ import me.rerere.tts.model.AudioFormat
+ import me.rerere.tts.model.TTSRequest
+@@ -29,7 +32,7 @@ class QwenTTSProvider : TTSProvider<TTSProviderSetting.Qwen> {
+         context: Context,
+         providerSetting: TTSProviderSetting.Qwen,
+         request: TTSRequest
+-    ): Flow<AudioChunk> = flow {
++    ): Flow<AudioChunk> = channelFlow {
+         require(!providerSetting.model.startsWith("qwen3-tts")) {
+             "旧版 Qwen3 TTS 模型已不再支持，请在 TTS 设置中改用 qwen-audio-3.0-tts-plus 或 qwen-audio-3.0-tts-flash"
+         }
+@@ -57,42 +60,52 @@ class QwenTTSProvider : TTSProvider<TTSProviderSetting.Qwen> {
+             .post(requestBody.toString().toRequestBody("application/json".toMediaType()))
+             .build()
+ 
+-        httpClient.newCall(httpRequest).execute().use { response ->
+-            if (!response.isSuccessful) {
+-                val errorBody = response.body.string()
+-                Log.e(
+-                    TAG,
+-                    "Qwen TTS request failed: ${response.code} ${response.message}, body: $errorBody"
+-                )
+-                throw TTSProviderException(
+-                    message = "Qwen TTS request failed: ${response.code} ${response.message}",
+-                    statusCode = response.code
+-                )
+-            }
++        val call = httpClient.newCall(httpRequest)
++        // The reader can be blocked in a socket read. The enclosing coroutine stays
++        // cancellable and closes the original Call independently of that read.
++        val readerJob = launch(Dispatchers.IO) {
++            call.execute().use { response ->
++                if (!response.isSuccessful) {
++                    val errorBody = response.body.string()
++                    Log.e(
++                        TAG,
++                        "Qwen TTS request failed: ${response.code} ${response.message}, body: $errorBody"
++                    )
++                    throw TTSProviderException(
++                        message = "Qwen TTS request failed: ${response.code} ${response.message}",
++                        statusCode = response.code
++                    )
++                }
+ 
+-            response.body.byteStream().bufferedReader().use { reader ->
+-                var currentData = StringBuilder()
++                response.body.byteStream().bufferedReader().use { reader ->
++                    var currentData = StringBuilder()
+ 
+-                reader.lineSequence().forEach { line ->
+-                    when {
+-                        line.startsWith("data:") -> {
+-                            currentData.append(line.removePrefix("data:").trimStart())
+-                        }
++                    reader.lineSequence().forEach { line ->
++                        when {
++                            line.startsWith("data:") -> {
++                                currentData.append(line.removePrefix("data:").trimStart())
++                            }
+ 
+-                        line.isEmpty() && currentData.isNotEmpty() -> {
+-                            parseSSEData(currentData.toString(), providerSetting)?.let { emit(it) }
+-                            currentData = StringBuilder()
++                            line.isEmpty() && currentData.isNotEmpty() -> {
++                                parseSSEData(currentData.toString(), providerSetting)?.let { send(it) }
++                                currentData = StringBuilder()
++                            }
+                         }
+                     }
+-                }
+ 
+-                // 兼容最后一个 SSE event 后没有空行、直接 EOF 的响应。
+-                if (currentData.isNotEmpty()) {
+-                    parseSSEData(currentData.toString(), providerSetting)?.let { emit(it) }
++                    // 兼容最后一个 SSE event 后没有空行、直接 EOF 的响应。
++                    if (currentData.isNotEmpty()) {
++                        parseSSEData(currentData.toString(), providerSetting)?.let { send(it) }
++                    }
+                 }
+             }
+         }
+-    }
++        try {
++            readerJob.join()
++        } finally {
++            if (!readerJob.isCompleted) call.cancel()
++        }
++    }.buffer(0)
+ 
+     private fun parseSSEData(
+         data: String,
+diff --git a/speech/src/main/java/me/rerere/tts/provider/providers/StepTTSProvider.kt b/speech/src/main/java/me/rerere/tts/provider/providers/StepTTSProvider.kt
+index be86a60..212a87c 100644
+--- a/speech/src/main/java/me/rerere/tts/provider/providers/StepTTSProvider.kt
++++ b/speech/src/main/java/me/rerere/tts/provider/providers/StepTTSProvider.kt
+@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.flow
+ import kotlinx.serialization.json.buildJsonObject
+ import kotlinx.serialization.json.put
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.tts.model.AudioChunk
+ import me.rerere.tts.model.AudioFormat
+ import me.rerere.tts.model.TTSRequest
+@@ -73,19 +74,19 @@ class StepTTSProvider : TTSProvider<TTSProviderSetting.Step> {
+             .post(requestBody.toString().toRequestBody(JSON_MEDIA_TYPE))
+             .build()
+ 
+-        val response = httpClient.newCall(httpRequest).execute()
+-        if (!response.isSuccessful) {
+-            // 把错误响应体读出来方便排查 (4xx 通常返回 JSON 错误信息)
+-            val errorBody = runCatching { response.body?.string() }.getOrNull().orEmpty()
+-            throw TTSProviderException(
+-                message = "Step TTS request failed: HTTP ${response.code} ${response.message}. body=$errorBody",
+-                statusCode = response.code
+-            )
++        val audioBytes = httpClient.newCall(httpRequest).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                // 把错误响应体读出来方便排查 (4xx 通常返回 JSON 错误信息)
++                val errorBody = runCatching { response.body?.string() }.getOrNull().orEmpty()
++                throw TTSProviderException(
++                    message = "Step TTS request failed: HTTP ${response.code} ${response.message}. body=$errorBody",
++                    statusCode = response.code
++                )
++            }
++            response.body?.bytes()
++                ?: throw Exception("Step TTS returned empty body")
+         }
+ 
+-        val audioBytes = response.body?.bytes()
+-            ?: throw Exception("Step TTS returned empty body")
+-
+         if (audioBytes.isEmpty()) {
+             throw Exception("Step TTS returned 0 bytes")
+         }
+diff --git a/speech/src/main/java/me/rerere/tts/provider/providers/XAITTSProvider.kt b/speech/src/main/java/me/rerere/tts/provider/providers/XAITTSProvider.kt
+index 7051edc..5b4e7d7 100644
+--- a/speech/src/main/java/me/rerere/tts/provider/providers/XAITTSProvider.kt
++++ b/speech/src/main/java/me/rerere/tts/provider/providers/XAITTSProvider.kt
+@@ -4,6 +4,7 @@ import android.content.Context
+ import android.util.Log
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.flow
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.tts.model.AudioChunk
+ import me.rerere.tts.model.AudioFormat
+ import me.rerere.tts.model.TTSRequest
+@@ -44,20 +45,19 @@ class XAITTSProvider : TTSProvider<TTSProviderSetting.XAI> {
+             .post(requestBody.toString().toRequestBody("application/json".toMediaType()))
+             .build()
+ 
+-        val response = httpClient.newCall(httpRequest).execute()
+-
+-        if (!response.isSuccessful) {
+-            val errorBody = response.body?.string()
+-            Log.e(TAG, "generateSpeech: ${response.code} ${response.message}")
+-            Log.e(TAG, "generateSpeech: $errorBody")
+-            throw TTSProviderException(
+-                message = "xAI TTS request failed: ${response.code} ${response.message}",
+-                statusCode = response.code
+-            )
++        val audioData = httpClient.newCall(httpRequest).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                val errorBody = response.body?.string()
++                Log.e(TAG, "generateSpeech: ${response.code} ${response.message}")
++                Log.e(TAG, "generateSpeech: $errorBody")
++                throw TTSProviderException(
++                    message = "xAI TTS request failed: ${response.code} ${response.message}",
++                    statusCode = response.code
++                )
++            }
++            response.body.bytes()
+         }
+ 
+-        val audioData = response.body.bytes()
+-
+         emit(
+             AudioChunk(
+                 data = audioData,

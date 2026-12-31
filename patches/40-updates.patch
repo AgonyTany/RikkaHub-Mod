@@ -1,8 +1,7 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/UpdateCard.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/UpdateCard.kt
-index 9a805f4..be4b4fb 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/UpdateCard.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/UpdateCard.kt
-@@ -58,26 +58,13 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
+@@ -58,26 +58,15 @@
      val updateChecker = koinInject<UpdateChecker>()
      val context = LocalContext.current
      val toaster = LocalToaster.current
@@ -31,45 +30,91 @@ index 9a805f4..be4b4fb 100644
 +            title = stringResource(R.string.update_card_check_failed),
 +            detail = error.message ?: stringResource(R.string.update_card_unknown_error),
 +            close = stringResource(R.string.update_card_close),
++            retryLabel = stringResource(R.string.update_card_retry),
++            retryAction = { updateChecker.retryFailure(error) },
 +            dismiss = { updateChecker.dismissFailure(error) },
 +        )
      }
      state.onSuccess { info ->
          var showDetail by remember { mutableStateOf(false) }
 diff --git a/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt b/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
-index 42e4e4e..344e155 100644
 --- a/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
-@@ -26,7 +26,7 @@ import me.rerere.rikkahub.data.datastore.Settings
+@@ -5,12 +5,17 @@
+ import android.os.Environment
+ import android.widget.Toast
+ import androidx.core.net.toUri
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.ExperimentalCoroutinesApi
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.SharingStarted
++import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+-import kotlinx.coroutines.flow.catch
+ import kotlinx.coroutines.flow.distinctUntilChanged
++import kotlinx.coroutines.flow.emitAll
+ import kotlinx.coroutines.flow.flatMapLatest
+ import kotlinx.coroutines.flow.flow
+ import kotlinx.coroutines.flow.flowOf
+@@ -19,29 +24,41 @@
+ import kotlinx.coroutines.flow.stateIn
+ import kotlinx.serialization.Serializable
+ import kotlinx.serialization.json.Json
+-import me.rerere.common.http.await
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.rikkahub.AppScope
+ import me.rerere.rikkahub.BuildConfig
+ import me.rerere.rikkahub.data.datastore.Settings
  import okhttp3.OkHttpClient
  import okhttp3.Request
 
 -private const val API_URL = "https://updates.rikka-ai.com/"
+-
 +
-
++
++@OptIn(ExperimentalCoroutinesApi::class)
  class UpdateChecker(
      private val client: OkHttpClient,
-@@ -34,7 +34,10 @@ class UpdateChecker(
+     appScope: AppScope,
  ) {
      private val json = Json { ignoreUnknownKeys = true }
 
 -    val updateState: StateFlow<UiState<UpdateInfo>> = checkUpdate().stateIn(
-+    private val muted = kotlinx.coroutines.flow.MutableStateFlow<Throwable?>(null)
++    private val muted = MutableStateFlow<Throwable?>(null)
++    private val requests = MutableStateFlow(0L)
++    private val lock = Any()
++    private var visibleObservers = 0
++
++    private data class Completed(val request: Long, val result: UiState<UpdateInfo>)
++    private var completed: Completed? = null
++
 +    val updateState: StateFlow<UiState<UpdateInfo>> = kotlinx.coroutines.flow.combine(checkUpdate(), muted) { result, hidden ->
 +        if (result is UiState.Error && result.error === hidden) UiState.Idle else result
 +    }.stateIn(
          scope = appScope,
-         started = SharingStarted.Lazily,
+-        started = SharingStarted.Lazily,
++        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0),
          initialValue = UiState.Loading,
-@@ -54,34 +57,29 @@ class UpdateChecker(
-             if (enabled) updateState else flowOf(UiState.Loading)
-         }
+     )
 
+     /**
+      * 要展示给用户的更新状态：Play 版、设置还没加载完、用户暂时关闭了更新提醒时都不检查，保持 Loading。
++     * 同一可见期间共享一个检查；重新打开入口或重新启用提醒时才尝试恢复上一轮失败。
+      */
+     fun visibleUpdateState(settings: Flow<Settings>): Flow<UiState<UpdateInfo>> = settings
+         .map { settings ->
+@@ -51,37 +68,85 @@
+         }
+         .distinctUntilChanged()
+         .flatMapLatest { enabled ->
+-            if (enabled) updateState else flowOf(UiState.Loading)
+-        }
+-
 -    private fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow {
-+    fun dismissFailure(error: Throwable) { muted.value = error }
-+
-+    private fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow<UiState<UpdateInfo>> {
-         emit(UiState.Loading)
+-        emit(UiState.Loading)
 -        emit(
 -            UiState.Success(
 -                data = try {
@@ -87,7 +132,65 @@ index 42e4e4e..344e155 100644
 -                        json.decodeFromString<UpdateInfo>(response.body.string())
 -                    } else {
 -                        throw Exception("Failed to fetch update info")
--                    }
++            if (enabled) flow<UiState<UpdateInfo>> {
++                synchronized(lock) {
++                    val firstObserver = visibleObservers++ == 0
++                    val hidden = muted.value
++                    // The previous screen can keep a subscription briefly while another screen
++                    // opens. A dismissed error is eligible for recovery on that new entry too.
++                    val dismissedFailure = hidden != null && (completed?.result as? UiState.Error)?.error === hidden
++                    if (firstObserver || dismissedFailure) retryCompletedFailure()
++                }
++                try {
++                    emitAll(updateState)
++                } finally {
++                    synchronized(lock) { visibleObservers-- }
++                }
++            } else flowOf(UiState.Loading)
++        }
++
++    /** Retry only the failure that still belongs to the current visible request generation. */
++    fun retryFailure(error: Throwable) = synchronized(lock) {
++        retryCompletedFailure(expected = error)
++    }
++
++    fun dismissFailure(error: Throwable) = synchronized(lock) {
++        val previous = completed
++        if (previous?.request == requests.value && (previous.result as? UiState.Error)?.error === error) {
++            muted.value = error
++        }
++    }
++
++    // Caller holds lock. A failed generation can be claimed only once, regardless of UI count.
++    private fun retryCompletedFailure(expected: Throwable? = null) {
++        val previous = completed ?: return
++        val error = (previous.result as? UiState.Error)?.error ?: return
++        if (visibleObservers <= 0 || previous.request != requests.value ||
++            (expected != null && expected !== error)) return
++        requests.value += 1
++    }
++
++    private fun checkUpdate(): Flow<UiState<UpdateInfo>> = requests.flatMapLatest { request ->
++        flow {
++            val cached = synchronized(lock) { completed?.takeIf { it.request == request }?.result }
++            if (cached != null) {
++                emit(cached)
++                return@flow
++            }
++
++            emit(UiState.Loading)
++            val result: UiState<UpdateInfo> = try {
++                val network = client.newBuilder().connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
++                    .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build()
++                val info = me.rerere.mod.UpdateSources.read(fetch = { url ->
++                    val httpRequest = Request.Builder().url(url)
++                        .header("User-Agent", "RikkaHub/${BuildConfig.VERSION_NAME}").build()
++                    network.newCall(httpRequest).awaitConsumed { response ->
++                        if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
++                        val source = response.body.source()
++                        require(!source.request(524289L)) { "Update metadata too large" }
++                        source.readUtf8()
+                     }
 -                } catch (e: Exception) {
 -                    throw Exception("Failed to fetch update info", e)
 -                }
@@ -96,25 +199,26 @@ index 42e4e4e..344e155 100644
 -    }.catch {
 -        emit(UiState.Error(it))
 -    }.flowOn(Dispatchers.IO)
-+        val network = client.newBuilder().connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
-+            .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build()
-+        val info = me.rerere.mod.UpdateSources.read(fetch = { url ->
-+            val request = Request.Builder().url(url)
-+                .header("User-Agent", "RikkaHub/${BuildConfig.VERSION_NAME}").build()
-+            network.newCall(request).await().use { response ->
-+                if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
-+                val source = response.body.source()
-+                require(!source.request(524289L)) { "Update metadata too large" }
-+                source.readUtf8()
++                }) { text ->
++                    json.decodeFromString<UpdateInfo>(text).also { result ->
++                        val download = result.downloads.single()
++                        me.rerere.mod.UpdateChannel.validate(result.version, download.name, download.url)
++                    }
++                }
++                UiState.Success(info)
++            } catch (cancel: CancellationException) {
++                throw cancel
++            } catch (error: Throwable) {
++                currentCoroutineContext().ensureActive()
++                UiState.Error(error)
 +            }
-+        }) { text ->
-+            json.decodeFromString<UpdateInfo>(text).also { result ->
-+                val download = result.downloads.single()
-+                me.rerere.mod.UpdateChannel.validate(result.version, download.name, download.url)
++            currentCoroutineContext().ensureActive()
++            synchronized(lock) {
++                if (requests.value == request) completed = Completed(request, result)
 +            }
-+        }
-+        emit(UiState.Success(info))
-+    }.catch { emit(UiState.Error(it)) }.flowOn(Dispatchers.IO)
++            emit(result)
++        }.flowOn(Dispatchers.IO)
++    }
 
      fun downloadUpdate(context: Context, download: UpdateDownload) {
          runCatching {

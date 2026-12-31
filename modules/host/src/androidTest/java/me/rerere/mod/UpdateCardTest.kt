@@ -19,4 +19,22 @@ class UpdateCardTest {
         ui.onNodeWithText("检查更新失败").assertDoesNotExist()
         ui.runOnIdle { error++ };ui.onNodeWithTag("dismiss-update-error").assertIsDisplayed()
     }
+    @Test fun retryUpdateErrorLeavesDismissAvailable() {
+        var retries=0
+        var dismissed by mutableStateOf(false)
+        ui.setContent { MaterialTheme(colorScheme=darkColorScheme()) {
+            if (!dismissed) UpdateFailureCard(
+                title="检查更新失败",
+                detail="Failed to fetch update info",
+                close="关闭",
+                retryLabel="重试",
+                retryAction={retries++},
+                dismiss={dismissed=true},
+            )
+        } }
+        ui.onNodeWithTag("retry-update-error").assertIsDisplayed().performClick()
+        ui.runOnIdle { org.junit.Assert.assertEquals(1,retries) }
+        ui.onNodeWithTag("dismiss-update-error").assertIsDisplayed().performClick()
+        ui.onNodeWithTag("retry-update-error").assertDoesNotExist()
+    }
 }

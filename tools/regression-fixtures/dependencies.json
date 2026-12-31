@@ -1,0 +1,87 @@
+[
+  {
+    "file": "annotations-26.0.2.jar",
+    "maven": "org/jetbrains/annotations/26.0.2/annotations-26.0.2.jar",
+    "sha256": "2037be378980d3ba9333e97955f3b2cde392aa124d04ca73ce2eee6657199297"
+  },
+  {
+    "file": "hamcrest-core-1.3.jar",
+    "maven": "org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar",
+    "sha256": "66fdef91e9739348df7a096aa384a5685f4e875584cce89386a7a47251c4d8e9"
+  },
+  {
+    "file": "junit-4.13.2.jar",
+    "maven": "junit/junit/4.13.2/junit-4.13.2.jar",
+    "sha256": "8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3"
+  },
+  {
+    "file": "kotlin-build-tools-api-2.5.0.jar",
+    "maven": "org/jetbrains/kotlin/kotlin-build-tools-api/2.5.0/kotlin-build-tools-api-2.5.0.jar",
+    "sha256": "68077e48da6fe8ebcaf03371eb7e0b0103e75256e8a37f57b60fd8e48d3e6b7a"
+  },
+  {
+    "file": "kotlin-compiler-embeddable-2.5.0.jar",
+    "maven": "org/jetbrains/kotlin/kotlin-compiler-embeddable/2.5.0/kotlin-compiler-embeddable-2.5.0.jar",
+    "sha256": "16f389272d6bfd2a02dde9b2f5b99048de8a55ffa03877accb45ec46fba15b81"
+  },
+  {
+    "file": "kotlin-daemon-embeddable-2.5.0.jar",
+    "maven": "org/jetbrains/kotlin/kotlin-daemon-embeddable/2.5.0/kotlin-daemon-embeddable-2.5.0.jar",
+    "sha256": "68e7b6065b9270e64143b73156898182f9c167c4922ad921d5c1791872a52f8d"
+  },
+  {
+    "file": "kotlin-reflect-2.5.0.jar",
+    "maven": "org/jetbrains/kotlin/kotlin-reflect/2.5.0/kotlin-reflect-2.5.0.jar",
+    "sha256": "ab765c9368e133d98b6de21f90c629248733b1a844147d0631321e4a79d8ca75"
+  },
+  {
+    "file": "kotlin-script-runtime-2.5.0.jar",
+    "maven": "org/jetbrains/kotlin/kotlin-script-runtime/2.5.0/kotlin-script-runtime-2.5.0.jar",
+    "sha256": "a990932c6a7e24c06da8138f1641366f3ccf6b767c79a703c893e4d198789e21"
+  },
+  {
+    "file": "kotlin-serialization-compiler-plugin-embeddable-2.5.0.jar",
+    "maven": "org/jetbrains/kotlin/kotlin-serialization-compiler-plugin-embeddable/2.5.0/kotlin-serialization-compiler-plugin-embeddable-2.5.0.jar",
+    "sha256": "93b865bf4a2f4c33693a50eed3e5bdcae62adfdde6c7e39aa40624ce23340695"
+  },
+  {
+    "file": "kotlin-stdlib-2.5.0.jar",
+    "maven": "org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar",
+    "sha256": "6163cdd7e635d01bf9f0329f9b4e7f67bb46454497c235e82d129fee470183a7"
+  },
+  {
+    "file": "kotlinx-coroutines-core-jvm-1.11.0.jar",
+    "maven": "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.11.0/kotlinx-coroutines-core-jvm-1.11.0.jar",
+    "sha256": "d1d75aa01dffbb4d1c520e67e4c4e7f5f6174718e7cb4632412503f2f0e604fa"
+  },
+  {
+    "file": "kotlinx-coroutines-test-jvm-1.11.0.jar",
+    "maven": "org/jetbrains/kotlinx/kotlinx-coroutines-test-jvm/1.11.0/kotlinx-coroutines-test-jvm-1.11.0.jar",
+    "sha256": "d4f7ee71da708af4719dceb6d3200c8f9dc5146ea1a812cb628ed53c64196f96"
+  },
+  {
+    "file": "kotlinx-serialization-core-jvm-1.13.0.jar",
+    "maven": "org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.13.0/kotlinx-serialization-core-jvm-1.13.0.jar",
+    "sha256": "db2eb98f585a408970ce726af9dfbaccbdfe5df498ccd9dba9918d208974302d"
+  },
+  {
+    "file": "kotlinx-serialization-json-jvm-1.13.0.jar",
+    "maven": "org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.13.0/kotlinx-serialization-json-jvm-1.13.0.jar",
+    "sha256": "389b0dd9b4b952db889c160a2478b1cbe54680804f5315756108389dbe9df251"
+  },
+  {
+    "file": "okhttp-jvm-5.5.1.jar",
+    "maven": "com/squareup/okhttp3/okhttp-jvm/5.5.1/okhttp-jvm-5.5.1.jar",
+    "sha256": "4039527bd1f2e40b66e20b0e52c689cf56074b938ea02678141495f5160f1047"
+  },
+  {
+    "file": "okio-jvm-3.18.1.jar",
+    "maven": "com/squareup/okio/okio-jvm/3.18.1/okio-jvm-3.18.1.jar",
+    "sha256": "b97b640557a650d15411f2be29aef558c4e422a83653cb18ba494311dbed18be"
+  },
+  {
+    "file": "json-20250517.jar",
+    "maven": "org/json/json/20250517/json-20250517.jar",
+    "sha256": "3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796"
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "app": [
+    "app/src/androidTest/java/me/rerere/rikkahub/data/ai/mcp/McpDiscoveryLifecycleTest.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/ui/pages/chat/DrawerUpdateVisibilityTest.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt"
+  ],
+  "speech": [
+    "speech/src/androidTest/java/me/rerere/tts/provider/providers/OrdinarySpeechConsumedResponseTest.kt",
+    "speech/src/androidTest/java/me/rerere/tts/provider/providers/QwenStreamingLifecycleTest.kt"
+  ]
+}

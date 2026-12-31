@@ -1,0 +1,760 @@
+diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt b/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt
+--- a/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt
++++ b/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt
+@@ -71,7 +71,7 @@
+ import me.rerere.ai.util.sseFailure
+ import me.rerere.ai.util.toHttpException
+ import me.rerere.ai.util.toJsonRequestBody
+-import me.rerere.common.http.await
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.common.http.jsonPrimitiveOrNull
+ import me.rerere.common.http.sse.newEventSource
+ import okhttp3.OkHttpClient
+@@ -307,13 +307,13 @@
+ 
+         logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
+ 
+-        val response = client.newCall(request).await()
+-        if (!response.isSuccessful) {
+-            val body = response.body.string()
+-            throw response.toHttpException(body, "Failed to get response: ${response.code} $body")
+-        }
+-
+-        val bodyStr = response.body?.string() ?: ""
++        val bodyStr = client.newCall(request).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                val body = response.body.string()
++                throw response.toHttpException(body, "Failed to get response: ${response.code} $body")
++            }
++            response.body?.string() ?: ""
++        }
+         val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+ 
+         // 从 JsonObject 中提取必要的信息
+diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt b/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt
+--- a/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt
++++ b/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt
+@@ -67,7 +67,7 @@
+ import me.rerere.ai.util.stringSafe
+ import me.rerere.ai.util.logResponseContent
+ import me.rerere.ai.util.toJsonRequestBody
+-import me.rerere.common.http.await
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.common.http.jsonPrimitiveOrNull
+ import me.rerere.common.http.sse.newEventSource
+ import okhttp3.HttpUrl
+@@ -146,9 +146,10 @@
+                     .get()
+                     .build()
+             )
+-            val response = client.newCall(request).await()
+-            if (response.isSuccessful) {
+-                val body = response.body?.string() ?: error("empty body")
++            val body = client.newCall(request).awaitConsumed { response ->
++                if (response.isSuccessful) response.body?.string() ?: error("empty body") else null
++            }
++            if (body != null) {
+                 logResponseContent(TAG) { "listModels: $body" }
+                 val bodyObject = json.parseToJsonElement(body).jsonObject
+                 val models = bodyObject["models"]?.jsonArray ?: return@withContext emptyList()
+@@ -213,12 +214,12 @@
+                 .build()
+         )
+ 
+-        val response = client.newCall(request).await()
+-        if (!response.isSuccessful) {
+-            throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
+-        }
+-
+-        val bodyStr = response.body?.string() ?: ""
++        val bodyStr = client.newCall(request).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
++            }
++            response.body?.string() ?: ""
++        }
+         val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+ 
+         val candidate = bodyJson["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/google/InteractionsAPI.kt b/ai/src/main/java/me/rerere/ai/provider/providers/google/InteractionsAPI.kt
+--- a/ai/src/main/java/me/rerere/ai/provider/providers/google/InteractionsAPI.kt
++++ b/ai/src/main/java/me/rerere/ai/provider/providers/google/InteractionsAPI.kt
+@@ -56,7 +56,7 @@
+ import me.rerere.ai.util.parseErrorDetail
+ import me.rerere.ai.util.stringSafe
+ import me.rerere.ai.util.toJsonRequestBody
+-import me.rerere.common.http.await
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.common.http.jsonArrayOrNull
+ import me.rerere.common.http.jsonObjectOrNull
+ import me.rerere.common.http.jsonPrimitiveOrNull
+@@ -104,14 +104,14 @@
+         val requestBody = buildRequestBody(messages, params, stream = false)
+         val request = buildRequest(providerSetting, params, requestBody)
+ 
+-        // await() waits for the response headers; reading the body can still block.
+-        client.newCall(request).await().use { response ->
++        val bodyStr = client.newCall(request).awaitConsumed { response ->
+             if (!response.isSuccessful) {
+                 throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
+             }
+-            val bodyJson = json.parseToJsonElement(response.body.string()).jsonObject
+-            parseInteraction(bodyJson, fallbackModel = params.model.modelId)
+-        }
++            response.body.string()
++        }
++        val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
++        parseInteraction(bodyJson, fallbackModel = params.model.modelId)
+     }
+ 
+     fun streamText(
+diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt b/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt
+--- a/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt
++++ b/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt
+@@ -59,7 +59,7 @@
+ import me.rerere.ai.util.sseFailure
+ import me.rerere.ai.util.toHttpException
+ import me.rerere.ai.util.toJsonRequestBody
+-import me.rerere.common.http.await
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.common.http.jsonArrayOrNull
+ import me.rerere.common.http.jsonObjectOrNull
+ import me.rerere.common.http.jsonPrimitiveOrNull
+@@ -104,13 +104,13 @@
+ 
+         logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
+ 
+-        val response = client.newCall(request).await()
+-        if (!response.isSuccessful) {
+-            val body = response.body.string()
+-            throw response.toHttpException(body, "Failed to get response: ${response.code} $body")
+-        }
+-
+-        val bodyStr = response.body?.string() ?: ""
++        val bodyStr = client.newCall(request).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                val body = response.body.string()
++                throw response.toHttpException(body, "Failed to get response: ${response.code} $body")
++            }
++            response.body?.string() ?: ""
++        }
+         val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+ 
+         // 从 JsonObject 中提取必要的信息
+diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt b/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt
+--- a/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt
++++ b/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt
+@@ -35,7 +35,7 @@
+ import me.rerere.ai.util.logRequestBody
+ import me.rerere.ai.util.mergeCustomBody
+ import me.rerere.ai.util.mergeCustomHeaders
+-import me.rerere.common.http.await
++import me.rerere.common.http.awaitConsumed
+ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+ import okhttp3.MediaType.Companion.toMediaType
+ import okhttp3.MultipartBody
+@@ -68,12 +68,12 @@
+                 .get()
+                 .build()
+ 
+-            val response = client.newCall(request).await()
+-            if (!response.isSuccessful) {
+-                error("Failed to get models: ${response.code} ${response.body?.string()}")
+-            }
+-
+-            val bodyStr = response.body?.string() ?: ""
++            val bodyStr = client.newCall(request).awaitConsumed { response ->
++                if (!response.isSuccessful) {
++                    error("Failed to get models: ${response.code} ${response.body?.string()}")
++                }
++                response.body?.string() ?: ""
++            }
+             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+             val data = bodyJson["data"]?.jsonArray ?: return@withContext emptyList()
+ 
+@@ -158,12 +158,12 @@
+             .post(requestBody.toRequestBody("application/json".toMediaType()))
+             .build()
+ 
+-        val response = client.newCall(request).await()
+-        if (!response.isSuccessful) {
+-            error("Failed to generate embedding: ${response.code} ${response.body?.string()}")
+-        }
+-
+-        val bodyStr = response.body?.string() ?: ""
++        val bodyStr = client.newCall(request).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                error("Failed to generate embedding: ${response.code} ${response.body?.string()}")
++            }
++            response.body?.string() ?: ""
++        }
+         val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+         val data = bodyJson["data"]?.jsonArray ?: error("No data in response")
+         val model = bodyJson["model"]?.jsonPrimitive?.contentOrNull ?: params.model.modelId
+@@ -220,11 +220,13 @@
+             .build()
+ 
+         val items = withContext(Dispatchers.IO) {
+-            val response = client.newCall(request).await()
+-            if (!response.isSuccessful) {
+-                error("Failed to generate image: ${response.code} ${response.body?.string()}")
+-            }
+-            parseImageResponse(response.body.string())
++            val bodyStr = client.newCall(request).awaitConsumed { response ->
++                if (!response.isSuccessful) {
++                    error("Failed to generate image: ${response.code} ${response.body?.string()}")
++                }
++                response.body.string()
++            }
++            parseImageResponse(bodyStr)
+         }
+ 
+         items.forEach { emit(it) }
+@@ -291,11 +293,13 @@
+             .build()
+ 
+         val items = withContext(Dispatchers.IO) {
+-            val response = client.newCall(request).await()
+-            if (!response.isSuccessful) {
+-                error("Failed to edit image: ${response.code} ${response.body?.string()}")
+-            }
+-            parseImageResponse(response.body.string())
++            val bodyStr = client.newCall(request).awaitConsumed { response ->
++                if (!response.isSuccessful) {
++                    error("Failed to edit image: ${response.code} ${response.body?.string()}")
++                }
++                response.body.string()
++            }
++            parseImageResponse(bodyStr)
+         }
+ 
+         items.forEach { emit(it) }
+@@ -345,11 +349,13 @@
+             .configureReferHeaders(providerSetting.baseUrl)
+             .build()
+ 
+-        val response = client.newCall(request).await()
+-        if (!response.isSuccessful) {
+-            error("Failed to edit image: ${response.code} ${response.body?.string()}")
+-        }
+-        parseImageResponse(response.body.string())
++        val bodyStr = client.newCall(request).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                error("Failed to edit image: ${response.code} ${response.body?.string()}")
++            }
++            response.body.string()
++        }
++        parseImageResponse(bodyStr)
+     }
+ 
+     private suspend fun parseImageResponse(bodyStr: String): List<ImageGenerationItem> {
+@@ -380,17 +386,16 @@
+             .get()
+             .build()
+ 
+-        val response = client.newCall(request).await()
+-        if (!response.isSuccessful) {
+-            error("Failed to download generated image: ${response.code} ${response.body.string()}")
+-        }
+-
+-        val body = response.body
+-        val mimeType = body.contentType()?.toString() ?: "image/png"
+-        val base64 = Base64.encode(body.bytes())
++        val (mimeType, bytes) = client.newCall(request).awaitConsumed { response ->
++            if (!response.isSuccessful) {
++                error("Failed to download generated image: ${response.code} ${response.body.string()}")
++            }
++            val body = response.body
++            (body.contentType()?.toString() ?: "image/png") to body.bytes()
++        }
+ 
+         return ImageGenerationItem(
+-            data = base64,
++            data = Base64.encode(bytes),
+             mimeType = mimeType
+         )
+     }
+diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt b/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt
+--- a/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt
++++ b/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt
+@@ -61,7 +61,7 @@
+ import me.rerere.ai.util.sseFailure
+ import me.rerere.ai.util.toHttpException
+ import me.rerere.ai.util.toJsonRequestBody
+-import me.rerere.common.http.await
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.common.http.jsonObjectOrNull
+ import me.rerere.common.http.jsonPrimitiveOrNull
+ import me.rerere.common.http.sse.newEventSource
+@@ -134,18 +134,16 @@
+ 
+         logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
+ 
+-        // await() waits for the response headers; reading the body can still block.
+-        client.newCall(request).await().use { response ->
++        val bodyStr = client.newCall(request).awaitConsumed { response ->
+             if (!response.isSuccessful) {
+                 val body = response.body.string()
+                 throw response.toHttpException(body, "Failed to get response: ${response.code} $body")
+             }
+-
+-            val bodyStr = response.body.string()
+-            logResponseContent(TAG) { "generateText: $bodyStr" }
+-            val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+-            parseResponseOutput(bodyJson)
+-        }
++            response.body.string()
++        }
++        logResponseContent(TAG) { "generateText: $bodyStr" }
++        val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
++        parseResponseOutput(bodyJson)
+     }
+ 
+     internal fun streamText(
+diff --git a/ai/src/main/java/me/rerere/ai/util/Request.kt b/ai/src/main/java/me/rerere/ai/util/Request.kt
+--- a/ai/src/main/java/me/rerere/ai/util/Request.kt
++++ b/ai/src/main/java/me/rerere/ai/util/Request.kt
+@@ -6,7 +6,7 @@
+ import me.rerere.ai.provider.CustomBody
+ import me.rerere.ai.provider.CustomHeader
+ import me.rerere.ai.provider.ProviderSetting
+-import me.rerere.common.http.await
++import me.rerere.common.http.awaitConsumed
+ import okhttp3.Headers
+ import okhttp3.HttpUrl.Companion.toHttpUrl
+ import okhttp3.OkHttpClient
+@@ -60,7 +60,7 @@
+ 
+ /** 执行请求并读出响应体；不是 2xx 时报错，带上路径、状态码和响应体（不带 query，里面可能有 key） */
+ internal suspend fun OkHttpClient.fetchBody(request: Request): String = withContext(Dispatchers.IO) {
+-    newCall(request).await().use { response ->
++    newCall(request).awaitConsumed { response ->
+         val body = response.body.string()
+         if (!response.isSuccessful) {
+             error("Request to ${request.url.encodedPath} failed: ${response.code} $body")
+diff --git a/ai/src/test/java/me/rerere/ai/provider/ProviderResponseConsumptionTest.kt b/ai/src/test/java/me/rerere/ai/provider/ProviderResponseConsumptionTest.kt
+new file mode 100644
+--- /dev/null
++++ b/ai/src/test/java/me/rerere/ai/provider/ProviderResponseConsumptionTest.kt
+@@ -0,0 +1,152 @@
++package me.rerere.ai.provider
++
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.async
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withTimeout
++import me.rerere.ai.agent.RetryPolicy
++import me.rerere.ai.agent.withRetry
++import me.rerere.ai.provider.providers.claude.ClaudeProvider
++import me.rerere.ai.provider.providers.google.GoogleProvider
++import me.rerere.ai.provider.providers.openai.OpenAIProvider
++import me.rerere.ai.ui.UIMessage
++import me.rerere.ai.ui.UIMessagePart
++import okhttp3.Call
++import okhttp3.Dns
++import okhttp3.EventListener
++import okhttp3.MediaType
++import okhttp3.OkHttpClient
++import okhttp3.Protocol
++import okhttp3.Request
++import okhttp3.Response
++import okhttp3.ResponseBody
++import okio.Buffer
++import okio.BufferedSource
++import okio.Source
++import okio.Timeout
++import okio.buffer
++import org.junit.Assert.*
++import org.junit.Test
++import java.io.IOException
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicInteger
++
++/** Actual provider request/response entry points. All URLs are consumed by the in-process interceptor. */
++class ProviderResponseConsumptionTest {
++    private val messages = listOf(UIMessage.user("fixture prompt"))
++    private val params = TextGenerationParams(model = Model(modelId = "fixture-model"))
++    private val base = "https://fixture.invalid/v1"
++    private val key = "synthetic-test-key"
++
++    private data class Fixture(
++        val name: String,
++        val path: String,
++        val json: String,
++        val finish: String,
++        val generate: suspend (OkHttpClient) -> TextGenerationResult
++    )
++
++    private val fixtures = listOf(
++        Fixture("chat completions", "/v1/chat/completions",
++            """{"id":"fixture","model":"fixture-model","choices":[{"message":{"role":"assistant","content":"fixture answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}""",
++            "stop") { OpenAIProvider(it).generateText(ProviderSetting.OpenAI(baseUrl=base, apiKey=key), messages, params) },
++        Fixture("responses", "/v1/responses",
++            """{"id":"fixture","model":"fixture-model","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"fixture answer"}]}],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}""",
++            "completed") { OpenAIProvider(it).generateText(ProviderSetting.OpenAI(baseUrl=base, apiKey=key, useResponseApi=true), messages, params) },
++        Fixture("claude", "/v1/messages",
++            """{"id":"fixture","model":"fixture-model","stop_reason":"end_turn","content":[{"type":"text","text":"fixture answer"}],"usage":{"input_tokens":2,"output_tokens":3}}""",
++            "end_turn") { ClaudeProvider(it).generateText(ProviderSetting.Claude(baseUrl=base, apiKey=key), messages, params) },
++        Fixture("google content", "/v1/models/fixture-model:generateContent",
++            """{"candidates":[{"content":{"role":"model","parts":[{"text":"fixture answer"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":3,"totalTokenCount":5}}""",
++            "STOP") { GoogleProvider(it).generateText(ProviderSetting.Google(baseUrl=base, apiKey=key), messages, params) },
++        Fixture("google interactions", "/v1/interactions",
++            """{"id":"fixture","model":"fixture-model","status":"completed","steps":[{"type":"model_output","content":[{"type":"text","text":"fixture answer"}]}]}""",
++            "completed") { GoogleProvider(it).generateText(ProviderSetting.Google(baseUrl=base, apiKey=key, useInteractionsApi=true), messages, params) },
++    )
++
++    private class FixtureBody(json: String, private val pending: Boolean) : ResponseBody() {
++        val started = CountDownLatch(1)
++        val closed = CountDownLatch(1)
++        val cancelRead = CountDownLatch(1)
++        private val content = Buffer().writeUtf8(json)
++        private val src = object : Source {
++            override fun read(sink: Buffer, byteCount: Long): Long {
++                started.countDown()
++                if (pending) {
++                    check(cancelRead.await(5, TimeUnit.SECONDS)) { "Fixture body did not receive cancellation" }
++                    throw IOException("fixture read cancelled")
++                }
++                return content.read(sink, byteCount)
++            }
++            override fun timeout() = Timeout.NONE
++            override fun close() { closed.countDown() }
++        }.buffer()
++        override fun contentType(): MediaType? = null
++        override fun contentLength() = -1L
++        override fun source(): BufferedSource = src
++    }
++
++    private fun response(request: Request, body: ResponseBody) =
++        Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
++            .code(200).message("fixture").body(body).build()
++
++    private fun client(fixture: Fixture, body: FixtureBody, calls: AtomicInteger): OkHttpClient =
++        OkHttpClient.Builder().dns(Dns { error("External DNS forbidden: $it") })
++            .eventListener(object : EventListener() {
++                override fun canceled(call: Call) {
++                    body.cancelRead.countDown()
++                }
++            })
++            .addInterceptor { chain ->
++                assertEquals("fixture.invalid", chain.request().url.host)
++                assertEquals(fixture.path, chain.request().url.encodedPath)
++                calls.incrementAndGet()
++                response(chain.request(), body)
++            }.build()
++
++    private fun OkHttpClient.release() {
++        dispatcher.cancelAll()
++        connectionPool.evictAll()
++        dispatcher.executorService.shutdownNow()
++    }
++
++    @Test fun normalOneShotResponsesPreserveProviderContentAndFinishMetadata() = runBlocking {
++        fixtures.forEach { fixture ->
++            val body = FixtureBody(fixture.json, pending = false)
++            val calls = AtomicInteger()
++            val client = client(fixture, body, calls)
++            try {
++                val result = fixture.generate(client)
++                assertEquals(fixture.name, listOf("fixture answer"), result.message.parts.filterIsInstance<UIMessagePart.Text>().map { it.text })
++                assertEquals(fixture.name, fixture.finish, result.finishReason)
++                assertEquals(fixture.name, "fixture-model", result.model)
++                assertEquals(fixture.name, 1, calls.get())
++                assertTrue(fixture.name, body.closed.await(3, TimeUnit.SECONDS))
++            } finally {
++                client.release()
++            }
++        }
++    }
++
++    @Test fun cancellingAnyOneShotProviderWhileReadingBodyDoesNotRetry() = runBlocking {
++        fixtures.forEach { fixture ->
++            val body = FixtureBody(fixture.json, pending = true)
++            val calls = AtomicInteger()
++            val client = client(fixture, body, calls)
++            try {
++                val task = async(Dispatchers.IO) { withRetry(RetryPolicy.NETWORK) { fixture.generate(client) } }
++                assertTrue(fixture.name, body.started.await(3, TimeUnit.SECONDS))
++                task.cancel()
++                assertTrue("${fixture.name}: cancellation did not reach actual Call", body.cancelRead.await(3, TimeUnit.SECONDS))
++                withTimeout(3_000) { task.join() }
++                assertTrue(fixture.name, task.isCancelled)
++                assertTrue(fixture.name, body.closed.await(3, TimeUnit.SECONDS))
++                assertEquals("${fixture.name}: stopped calls must not retry", 1, calls.get())
++            } finally {
++                body.cancelRead.countDown()
++                client.release()
++            }
++        }
++    }
++}
+diff --git a/common/src/main/java/me/rerere/common/http/Request.kt b/common/src/main/java/me/rerere/common/http/Request.kt
+--- a/common/src/main/java/me/rerere/common/http/Request.kt
++++ b/common/src/main/java/me/rerere/common/http/Request.kt
+@@ -6,10 +6,13 @@
+ import okhttp3.Response
+ import okhttp3.internal.closeQuietly
+ import okio.IOException
++import kotlin.coroutines.resume
+ import kotlin.coroutines.resumeWithException
+ 
++/** Wait for headers; callers own the returned response and its body. */
+ suspend fun Call.await(): Response {
+     return suspendCancellableCoroutine { continuation ->
++        continuation.invokeOnCancellation { cancel() }
+         enqueue(object : Callback {
+             override fun onFailure(call: Call, e: IOException) {
+                 if (continuation.isActive) {
+@@ -25,3 +28,31 @@
+         })
+     }
+ }
++
++
++/**
++ * Read and close a one-shot response before resuming the caller. Unlike [await], cancellation
++ * reaches the Call while [consume] is reading the body as well as while waiting for headers.
++ * [consume] must return detached data, not the Response, its body, or an open reader/source.
++ */
++suspend fun <T> Call.awaitConsumed(consume: (Response) -> T): T =
++    suspendCancellableCoroutine { continuation ->
++        continuation.invokeOnCancellation { cancel() }
++        enqueue(object : Callback {
++            override fun onFailure(call: Call, e: IOException) {
++                if (continuation.isActive) continuation.resumeWithException(e)
++            }
++
++            override fun onResponse(call: Call, response: Response) {
++                try {
++                    val result = response.use {
++                        if (!continuation.isActive) return
++                        consume(it)
++                    }
++                    continuation.resume(result)
++                } catch (e: Throwable) {
++                    if (continuation.isActive) continuation.resumeWithException(e)
++                }
++            }
++        })
++    }
+diff --git a/common/src/test/java/me/rerere/common/http/RequestCancellationTest.kt b/common/src/test/java/me/rerere/common/http/RequestCancellationTest.kt
+new file mode 100644
+--- /dev/null
++++ b/common/src/test/java/me/rerere/common/http/RequestCancellationTest.kt
+@@ -0,0 +1,215 @@
++package me.rerere.common.http
++
++import kotlinx.coroutines.CompletableDeferred
++import kotlinx.coroutines.CoroutineDispatcher
++import kotlinx.coroutines.CoroutineStart
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.async
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withTimeout
++import okhttp3.Call
++import okhttp3.Dns
++import okhttp3.MediaType
++import okhttp3.OkHttpClient
++import okhttp3.Protocol
++import okhttp3.Request
++import okhttp3.Response
++import okhttp3.ResponseBody
++import okio.Buffer
++import okio.BufferedSource
++import okio.ForwardingSource
++import okio.buffer
++import org.junit.Assert.*
++import org.junit.Test
++import java.io.Closeable
++import java.io.IOException
++import java.net.InetAddress
++import java.net.Proxy
++import java.net.ServerSocket
++import java.net.Socket
++import java.util.concurrent.CompletableFuture
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.LinkedBlockingQueue
++import java.util.concurrent.TimeUnit
++import kotlin.concurrent.thread
++import kotlin.coroutines.CoroutineContext
++
++/** Synthetic HTTP only: a loopback peer or an in-process interceptor, never an upstream API. */
++class RequestCancellationTest {
++    private val synthetic = Request.Builder().url("https://fixture.invalid/").build()
++
++    /** Accept precisely one loopback GET and keep headers or the response body pending. */
++    private class PendingPeer(partialBody: Boolean) : Closeable {
++        private val listener = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
++        @Volatile private var peer: Socket? = null
++        val request = Request.Builder().url("http://127.0.0.1:${listener.localPort}/fixture").build()
++        val received = CompletableFuture<Unit>()
++        val disconnected = CompletableFuture<Boolean>()
++        private val worker = thread(isDaemon = true, name = "request-cancellation-fixture") {
++            try {
++                listener.accept().use { socket ->
++                    peer = socket
++                    socket.soTimeout = 5_000
++                    val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
++                    check(reader.readLine().startsWith("GET /fixture "))
++                    while (reader.readLine()?.isNotEmpty() == true) { /* headers */ }
++                    if (partialBody) {
++                        socket.getOutputStream().apply {
++                            write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 10\r\nConnection: close\r\n\r\npart".toByteArray(Charsets.US_ASCII))
++                            flush()
++                        }
++                    }
++                    received.complete(Unit)
++                    disconnected.complete(reader.read() == -1)
++                }
++            } catch (e: Exception) {
++                received.completeExceptionally(e)
++                disconnected.completeExceptionally(e)
++            }
++        }
++
++        override fun close() {
++            peer?.close()
++            listener.close()
++            worker.join(2_000)
++        }
++    }
++
++    private fun clientBuilder() = OkHttpClient.Builder()
++        .proxy(Proxy.NO_PROXY)
++        .dns(Dns { host ->
++            check(host == "127.0.0.1") { "External DNS forbidden in fixture: $host" }
++            listOf(InetAddress.getByName("127.0.0.1"))
++        })
++        .retryOnConnectionFailure(false)
++        .connectTimeout(3, TimeUnit.SECONDS)
++        .readTimeout(10, TimeUnit.SECONDS)
++
++    private fun OkHttpClient.release() {
++        dispatcher.cancelAll()
++        connectionPool.evictAll()
++        dispatcher.executorService.shutdownNow()
++    }
++
++    @Test fun cancelAwaitBeforeHeadersCancelsTheActualCall() = runBlocking {
++        PendingPeer(false).use { peer ->
++            val client = clientBuilder().build()
++            try {
++                val call = client.newCall(peer.request)
++                val task = async(Dispatchers.IO) { call.await().use { it.body.string() } }
++                peer.received.get(3, TimeUnit.SECONDS)
++                task.cancel()
++                assertTrue("Coroutine cancelled but actual HTTP call remains live", call.isCanceled())
++                assertTrue("Loopback peer did not observe disconnect", peer.disconnected.get(3, TimeUnit.SECONDS))
++                withTimeout(3_000) { task.join() }
++                assertTrue(task.isCancelled)
++            } finally {
++                client.release()
++            }
++        }
++    }
++
++    @Test fun cancelDuringBodyConsumptionCancelsSocketAndReleasesCollector() = runBlocking {
++        PendingPeer(true).use { peer ->
++            val client = clientBuilder().build()
++            try {
++                val call = client.newCall(peer.request)
++                val bodyRead = CompletableDeferred<Unit>()
++                val task = async(Dispatchers.IO) {
++                    call.awaitConsumed {
++                        bodyRead.complete(Unit)
++                        it.body.string()
++                    }
++                }
++                peer.received.get(3, TimeUnit.SECONDS)
++                withTimeout(3_000) { bodyRead.await() }
++                task.cancel()
++                assertTrue("A partial response body keeps the actual call live after stop", call.isCanceled())
++                assertTrue("Loopback peer did not observe body-read cancellation", peer.disconnected.get(3, TimeUnit.SECONDS))
++                withTimeout(3_000) { task.join() }
++                assertTrue(task.isCancelled)
++            } finally {
++                client.release()
++            }
++        }
++    }
++
++    private class TrackedBody : ResponseBody() {
++        val closed = CountDownLatch(1)
++        private val source = object : ForwardingSource(Buffer().writeUtf8("fixture")) {
++            override fun close() {
++                closed.countDown()
++                super.close()
++            }
++        }.buffer()
++        override fun contentType(): MediaType? = null
++        override fun contentLength() = 7L
++        override fun source(): BufferedSource = source
++    }
++
++    private fun response(request: Request, body: ResponseBody, code: Int = 200): Response =
++        Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
++            .code(code).message("fixture").body(body).build()
++
++    @Test fun cancellationAfterHeadersBeforeAwaitResumeClosesDiscardedResponse() = runBlocking {
++        val body = TrackedBody()
++        val client = clientBuilder().addInterceptor { response(it.request(), body) }.build()
++        val queued = LinkedBlockingQueue<Runnable>()
++        val dispatcher = object : CoroutineDispatcher() {
++            override fun dispatch(context: CoroutineContext, block: Runnable) {
++                queued.add(block)
++            }
++        }
++        try {
++            val call = client.newCall(synthetic)
++            var delivered = false
++            val task = launch(dispatcher, start = CoroutineStart.UNDISPATCHED) {
++                call.await().use { delivered = true }
++            }
++            val continuation = checkNotNull(queued.poll(3, TimeUnit.SECONDS))
++            task.cancel()
++            // Resume task only after cancellation won the delivery race.
++            continuation.run()
++            withTimeout(3_000) { task.join() }
++            assertFalse(delivered)
++            assertTrue("Discarded response must close", body.closed.await(3, TimeUnit.SECONDS))
++            assertTrue("Cancellation must reach the actual Call", call.isCanceled())
++        } finally {
++            client.release()
++        }
++    }
++
++    @Test fun consumedSuccessReturnsTheActualBodyAndClosesResponse() = runBlocking {
++        val body = TrackedBody()
++        val client = clientBuilder().addInterceptor { response(it.request(), body) }.build()
++        try {
++            assertEquals("fixture", client.newCall(synthetic).awaitConsumed { it.body.string() })
++            assertTrue(body.closed.await(3, TimeUnit.SECONDS))
++        } finally {
++            client.release()
++        }
++    }
++
++    @Test fun consumedFailurePreservesExceptionAndClosesEvenUnreadBody() = runBlocking {
++        val body = TrackedBody()
++        val client = clientBuilder().addInterceptor { response(it.request(), body, 503) }.build()
++        val failure = IOException("HTTP fixture 503")
++        try {
++            val result = runCatching { client.newCall(synthetic).awaitConsumed {
++                assertEquals(503, it.code)
++                throw failure
++            } }
++            val actual = result.exceptionOrNull()
++            // Coroutine stack trace recovery may copy the IOException in JVM assertion mode.
++            // Preserve class, message and the exact original exception in its causal chain.
++            assertEquals(failure.javaClass, actual?.javaClass)
++            assertEquals(failure.message, actual?.message)
++            assertTrue("Consumed failure lost the original IOException",
++                generateSequence(actual) { it.cause }.take(16).any { it === failure })
++            assertTrue(body.closed.await(3, TimeUnit.SECONDS))
++        } finally {
++            client.release()
++        }
++    }
++}

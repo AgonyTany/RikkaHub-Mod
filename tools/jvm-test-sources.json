@@ -1,0 +1,70 @@
+{
+  "restore-journal": [
+    "app/src/test/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManagerTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/sync/PendingRestoreTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/ui/pages/setting/ProxyConnectionProbeTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt"
+  ],
+  "common": [
+    "common/src/test/java/me/rerere/common/http/RequestCancellationTest.kt",
+    "common/src/test/java/me/rerere/common/http/SseFlowReliabilityTest.kt",
+    "common/src/test/java/me/rerere/common/http/sse/RealEventSourceTest.kt"
+  ],
+  "speech": [
+    "speech/src/test/java/me/rerere/asr/ASRProviderSettingDeepSeekTest.kt",
+    "speech/src/test/java/me/rerere/asr/ASRProviderSettingMiMoTest.kt",
+    "speech/src/test/java/me/rerere/asr/ASRProviderSettingStepTest.kt",
+    "speech/src/test/java/me/rerere/asr/ASRProviderSettingVolcengineTest.kt",
+    "speech/src/test/java/me/rerere/asr/ASRVoiceTurnTest.kt",
+    "speech/src/test/java/me/rerere/asr/providers/PendingTranscriptionTest.kt",
+    "speech/src/test/java/me/rerere/asr/providers/VolcengineASRProtocolTest.kt",
+    "speech/src/test/java/me/rerere/tts/provider/TTSProviderSettingDeepSeekTest.kt",
+    "speech/src/test/java/me/rerere/tts/provider/TTSProviderSettingElevenLabsTest.kt",
+    "speech/src/test/java/me/rerere/tts/provider/TTSProviderSettingFishAudioTest.kt",
+    "speech/src/test/java/me/rerere/tts/provider/TTSProviderSettingMiMoTest.kt",
+    "speech/src/test/java/me/rerere/tts/provider/TTSProviderSettingStepTest.kt",
+    "speech/src/test/java/me/rerere/tts/provider/providers/MiMoTTSProviderTest.kt",
+    "speech/src/test/java/me/rerere/tts/provider/providers/SpeechSseFixtureTest.kt",
+    "speech/src/test/java/me/rerere/tts/provider/providers/VolcengineTTSProviderTest.kt"
+  ],
+  "ai": [
+    "ai/src/test/java/me/rerere/ai/agent/RetryTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/ProviderResponseConsumptionTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/chatgpt/ChatGPTProviderTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/claude/ClaudeRequestMessageTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/google/GoogleRequestMessageTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/google/InteractionsApiTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/google/vertex/VertexConsumedResponseTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/grok/GrokProviderTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/openai/ChatCompletionsRequestMessageTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/openai/OpenAIProviderImageEditTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/openai/ResponseApiRequestMessageTest.kt",
+    "ai/src/test/java/me/rerere/ai/util/JsonRequestBodyTest.kt",
+    "ai/src/test/java/me/rerere/ai/util/RequestHeadersTest.kt"
+  ],
+  "search": [
+    "search/src/test/java/me/rerere/search/AnySearchServiceTest.kt",
+    "search/src/test/java/me/rerere/search/CustomJsSearchServiceTest.kt",
+    "search/src/test/java/me/rerere/search/DoubaoSearchServiceTest.kt",
+    "search/src/test/java/me/rerere/search/ExaSearchServiceTest.kt",
+    "search/src/test/java/me/rerere/search/ExampleUnitTest.kt",
+    "search/src/test/java/me/rerere/search/HttpResponseLifecycleTest.kt",
+    "search/src/test/java/me/rerere/search/KimiSearchServiceTest.kt"
+  ],
+  "oauth": [
+    "oauth/src/test/java/me/rerere/oauth/OAuthConsumedResponseTest.kt",
+    "oauth/src/test/java/me/rerere/oauth/OAuthHttpClientTest.kt",
+    "oauth/src/test/java/me/rerere/oauth/OAuthLoopbackCallbackServerTest.kt"
+  ],
+  "mediagen": [
+    "mediagen/src/test/java/me/rerere/mediagen/provider/MediaGenerationCapabilitiesTest.kt",
+    "mediagen/src/test/java/me/rerere/mediagen/provider/MediaGenerationProviderSettingTest.kt",
+    "mediagen/src/test/java/me/rerere/mediagen/provider/providers/MediaConsumedResponseTest.kt",
+    "mediagen/src/test/java/me/rerere/mediagen/provider/providers/aliyun/AliyunMediaGenerationProviderTest.kt",
+    "mediagen/src/test/java/me/rerere/mediagen/provider/providers/apimart/ApiMartMediaGenerationProviderTest.kt",
+    "mediagen/src/test/java/me/rerere/mediagen/provider/providers/minimax/MiniMaxMediaGenerationProviderTest.kt",
+    "mediagen/src/test/java/me/rerere/mediagen/provider/providers/openai/OpenAIMediaGenerationProviderTest.kt",
+    "mediagen/src/test/java/me/rerere/mediagen/provider/providers/openrouter/OpenRouterMediaGenerationProviderTest.kt",
+    "mediagen/src/test/java/me/rerere/mediagen/provider/providers/volcengine/VolcengineMediaGenerationProviderTest.kt"
+  ]
+}

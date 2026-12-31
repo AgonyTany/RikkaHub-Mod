@@ -1,0 +1,823 @@
+diff --git a/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/chat/DrawerUpdateVisibilityTest.kt b/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/chat/DrawerUpdateVisibilityTest.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/chat/DrawerUpdateVisibilityTest.kt
+@@ -0,0 +1,192 @@
++package me.rerere.rikkahub.ui.pages.chat
++
++import android.util.Log
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.LazyListState
++import androidx.compose.foundation.lazy.rememberLazyListState
++import androidx.compose.material3.DrawerState
++import androidx.compose.material3.DrawerValue
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.ModalDrawerSheet
++import androidx.compose.material3.ModalNavigationDrawer
++import androidx.compose.material3.PermanentNavigationDrawer
++import androidx.compose.material3.Text
++import androidx.compose.material3.rememberDrawerState
++import androidx.compose.runtime.CompositionLocalProvider
++import androidx.compose.runtime.SideEffect
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.testTag
++import androidx.compose.ui.test.assertIsDisplayed
++import androidx.compose.ui.test.junit4.createComposeRule
++import androidx.compose.ui.test.onNodeWithTag
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.Lifecycle
++import androidx.lifecycle.LifecycleOwner
++import androidx.lifecycle.LifecycleRegistry
++import androidx.lifecycle.compose.LocalLifecycleOwner
++import androidx.test.ext.junit.runners.AndroidJUnit4
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.awaitCancellation
++import kotlinx.coroutines.flow.flow
++import kotlinx.coroutines.launch
++import me.rerere.rikkahub.utils.UiState
++import me.rerere.rikkahub.utils.UpdateInfo
++import org.junit.Assert.*
++import org.junit.Rule
++import org.junit.Test
++import org.junit.runner.RunWith
++import java.util.concurrent.atomic.AtomicInteger
++
++/** The production visibility collector inside actual Material3 drawers, not a hidden-content mock. */
++@RunWith(AndroidJUnit4::class)
++class DrawerUpdateVisibilityTest {
++    @get:Rule val ui = createComposeRule()
++
++    private class Probe {
++        val starts = AtomicInteger()
++        val active = AtomicInteger()
++        val stops = AtomicInteger()
++        val compositions = AtomicInteger()
++        val updates = flow<UiState<UpdateInfo>> {
++            starts.incrementAndGet()
++            active.incrementAndGet()
++            try {
++                emit(UiState.Idle)
++                awaitCancellation()
++            } finally {
++                active.decrementAndGet()
++                stops.incrementAndGet()
++            }
++        }
++    }
++
++    private class Owner : LifecycleOwner {
++        private val registry = LifecycleRegistry(this)
++        override val lifecycle: LifecycleRegistry get() = registry
++    }
++
++    @Test fun modalClosedCancelsAndReopensOnlyOneCollectionAcrossScrollAndLifecycle() {
++        val probe = Probe()
++        val unrelated = mutableStateOf(0)
++        lateinit var drawer: DrawerState
++        lateinit var scroll: LazyListState
++        lateinit var scope: CoroutineScope
++        lateinit var owner: Owner
++        ui.setContent {
++            MaterialTheme {
++                val currentOwner = remember { Owner().apply { lifecycle.currentState = Lifecycle.State.RESUMED } }
++                val currentDrawer = rememberDrawerState(DrawerValue.Closed)
++                val currentScope = rememberCoroutineScope()
++                val currentScroll = rememberLazyListState()
++                SideEffect {
++                    owner = currentOwner
++                    drawer = currentDrawer
++                    scroll = currentScroll
++                    scope = currentScope
++                }
++                CompositionLocalProvider(LocalLifecycleOwner provides currentOwner) {
++                    ModalNavigationDrawer(drawerState = currentDrawer, drawerContent = {
++                        SideEffect { probe.compositions.incrementAndGet() }
++                        // Exactly the entry-level production collector, outside the lazy header.
++                        val state = collectDrawerUpdateState(probe.updates, currentDrawer, enabled = true)
++                        ModalDrawerSheet(Modifier.width(240.dp)) {
++                            LazyColumn(state = currentScroll, modifier = Modifier.height(260.dp)) {
++                                item {
++                                    Text(
++                                        if (state === UiState.Idle) "ready" else "waiting",
++                                        modifier = Modifier.testTag("update-header"),
++                                    )
++                                }
++                                items(40) { Text("fixture item $it", Modifier.height(40.dp)) }
++                            }
++                        }
++                    }) {
++                        Text("unrelated ${unrelated.value}")
++                    }
++                }
++            }
++        }
++        ui.waitForIdle()
++        assertTrue("Locked Material3 drawer must really be composed while closed", probe.compositions.get() > 0)
++        assertEquals(0, probe.starts.get())
++
++        ui.runOnIdle { scope.launch { drawer.open() } }
++        ui.waitUntil(timeoutMillis = 5_000) { probe.starts.get() == 1 && probe.active.get() == 1 }
++        ui.onNodeWithTag("update-header").assertIsDisplayed()
++        ui.runOnIdle {
++            unrelated.value++
++            scope.launch { scroll.scrollToItem(20) }
++        }
++        ui.waitUntil(timeoutMillis = 5_000) { scroll.firstVisibleItemIndex >= 20 }
++        ui.runOnIdle { scope.launch { scroll.scrollToItem(0) } }
++        ui.onNodeWithTag("update-header").assertIsDisplayed()
++        assertEquals("Recomposition and lazy-header scrolling are not entry events", 1, probe.starts.get())
++
++        ui.runOnIdle { scope.launch { drawer.close() } }
++        ui.waitUntil(timeoutMillis = 5_000) { probe.active.get() == 0 && probe.stops.get() == 1 }
++        ui.runOnIdle { assertTrue(drawer.isClosed) }
++        assertEquals(1, probe.starts.get())
++
++        ui.runOnIdle { scope.launch { drawer.open() } }
++        ui.waitUntil(timeoutMillis = 5_000) { probe.starts.get() == 2 && probe.active.get() == 1 }
++        ui.onNodeWithTag("update-header").assertIsDisplayed()
++        // An open drawer on a background screen is not an eligible entry.
++        ui.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.CREATED }
++        ui.waitUntil(timeoutMillis = 5_000) { probe.active.get() == 0 && probe.stops.get() == 2 }
++        ui.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
++        ui.waitUntil(timeoutMillis = 5_000) { probe.starts.get() == 3 && probe.active.get() == 1 }
++        ui.runOnIdle { scope.launch { drawer.close() } }
++        ui.waitUntil(timeoutMillis = 5_000) { probe.active.get() == 0 && probe.stops.get() == 3 }
++        assertEquals(3, probe.starts.get())
++        Log.i("RikkaFit", "update-modal closedInitially=true scrollStable=true resume=true starts=3 stops=3")
++    }
++
++    @Test fun permanentDrawerStaysVisibleAndOnlyDisablingOrLeavingStopsCollection() {
++        val probe = Probe()
++        val enabled = mutableStateOf(true)
++        val present = mutableStateOf(true)
++        val redraw = mutableStateOf(0)
++        ui.setContent {
++            MaterialTheme {
++                val owner = remember { Owner().apply { lifecycle.currentState = Lifecycle.State.RESUMED } }
++                CompositionLocalProvider(LocalLifecycleOwner provides owner) {
++                    if (present.value) {
++                        PermanentNavigationDrawer(drawerContent = {
++                            val state = collectDrawerUpdateState(probe.updates, drawerState = null, enabled = enabled.value)
++                            ModalDrawerSheet(Modifier.width(160.dp)) {
++                                Column {
++                                    Text(
++                                        if (state === UiState.Idle) "ready" else "waiting",
++                                        modifier = Modifier.fillMaxWidth().testTag("permanent-update-header"),
++                                    )
++                                    Text("redraw ${redraw.value}")
++                                }
++                            }
++                        }) { Text("fixture content") }
++                    }
++                }
++            }
++        }
++        ui.waitUntil(timeoutMillis = 5_000) { probe.starts.get() == 1 && probe.active.get() == 1 }
++        ui.onNodeWithTag("permanent-update-header").assertIsDisplayed()
++        ui.runOnIdle { redraw.value++ }
++        ui.waitForIdle()
++        assertEquals(1, probe.starts.get())
++
++        ui.runOnIdle { enabled.value = false }
++        ui.waitUntil(timeoutMillis = 5_000) { probe.active.get() == 0 && probe.stops.get() == 1 }
++        ui.runOnIdle { enabled.value = true }
++        ui.waitUntil(timeoutMillis = 5_000) { probe.starts.get() == 2 && probe.active.get() == 1 }
++        ui.runOnIdle { present.value = false }
++        ui.waitUntil(timeoutMillis = 5_000) { probe.active.get() == 0 && probe.stops.get() == 2 }
++        assertEquals(2, probe.starts.get())
++        Log.i("RikkaFit", "update-permanent visibleInitially=true redrawStable=true starts=2 stops=2")
++    }
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatDrawer.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatDrawer.kt
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatDrawer.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatDrawer.kt
+@@ -20,6 +20,7 @@
+ import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.material3.AlertDialog
+ import androidx.compose.material3.ContainedLoadingIndicator
++import androidx.compose.material3.DrawerState
+ import androidx.compose.material3.DropdownMenu
+ import androidx.compose.material3.DropdownMenuItem
+ import androidx.compose.material3.Icon
+@@ -108,6 +109,7 @@
+     vm: ChatVM,
+     settings: Settings,
+     current: Conversation,
++    drawerState: DrawerState?,
+ ) {
+     val scope = rememberCoroutineScope()
+     val context = LocalContext.current
+@@ -184,6 +186,13 @@
+         }
+     }
+
++    // Collect at drawer level, not inside the lazy header. Scrolling/recomposition isn't a new entry.
++    val updateState = collectDrawerUpdateState(
++        updates = vm.updateState,
++        drawerState = drawerState,
++        enabled = updateChecksEnabled && !BuildConfig.IS_PLAY_STORE,
++    )
++
+     // 矮屏（如手表、横屏手机）上顶部固定会把会话列表挤没，改为跟随列表一起滚动
+     val windowHeight = LocalWindowInfo.current.containerDpSize.height
+     val scrollableHeader = windowHeight < 640.dp
+@@ -195,7 +204,6 @@
+             verticalArrangement = Arrangement.spacedBy(8.dp),
+         ) {
+             if (updateChecksEnabled && !BuildConfig.IS_PLAY_STORE) {
+-                val updateState by vm.updateState.collectAsStateWithLifecycle()
+                 UpdateCard(updateState)
+             }
+
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
+@@ -223,7 +223,8 @@
+                         navController = navController,
+                         current = conversation,
+                         vm = vm,
+-                        settings = setting
++                        settings = setting,
++                        drawerState = null,
+                     )
+                 }
+             ) {
+@@ -256,7 +257,8 @@
+                         navController = navController,
+                         current = conversation,
+                         vm = vm,
+-                        settings = setting
++                        settings = setting,
++                        drawerState = drawerState,
+                     )
+                 }
+             ) {
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
+@@ -58,7 +58,6 @@
+ import me.rerere.rikkahub.ui.hooks.readBooleanPreference
+ import me.rerere.rikkahub.ui.hooks.readStringPreference
+ import me.rerere.rikkahub.ui.hooks.writeStringPreference
+-import me.rerere.rikkahub.utils.UiState
+ import me.rerere.rikkahub.utils.UpdateChecker
+ import me.rerere.rikkahub.web.ApiException
+ import java.util.Locale
+@@ -330,13 +329,8 @@
+         }
+     }
+
+-    // Update checker
++    // Keep update collection tied to the visible entry, not other VM's 5s state caches.
+     val updateState = updateChecker.visibleUpdateState(settingsStore.settingsFlow)
+-        .stateIn(
+-            viewModelScope,
+-            SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
+-            UiState.Loading,
+-        )
+
+     /**
+      * 处理消息发送
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/DrawerUpdateState.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/DrawerUpdateState.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/DrawerUpdateState.kt
+@@ -0,0 +1,27 @@
++package me.rerere.rikkahub.ui.pages.chat
++
++import androidx.compose.material3.DrawerState
++import androidx.compose.material3.DrawerValue
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import kotlinx.coroutines.flow.Flow
++import me.rerere.rikkahub.utils.UiState
++import me.rerere.rikkahub.utils.UpdateInfo
++
++/** A modal drawer stays composed when closed; only a visible entry may check updates. */
++@Composable
++internal fun collectDrawerUpdateState(
++    updates: Flow<UiState<UpdateInfo>>,
++    drawerState: DrawerState?, // null is a permanent, always visible drawer.
++    enabled: Boolean,
++): UiState<UpdateInfo> {
++    // A partial opening gesture isn't an entry. Stop at the start of closing,
++    // rather than retaining the request until the animation/VM timeout ends.
++    if (!enabled || (drawerState != null &&
++            (!drawerState.isOpen || drawerState.targetValue != DrawerValue.Open))) {
++        return UiState.Loading
++    }
++    val state by updates.collectAsStateWithLifecycle(initialValue = UiState.Loading)
++    return state
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/home/ProfilePage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/home/ProfilePage.kt
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/home/ProfilePage.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/home/ProfilePage.kt
+@@ -70,6 +70,7 @@
+ import me.rerere.rikkahub.ui.hooks.EditStateContent
+ import me.rerere.rikkahub.ui.hooks.useEditState
+ import me.rerere.rikkahub.ui.theme.CustomColors
++import me.rerere.rikkahub.utils.UiState
+ import me.rerere.rikkahub.utils.plus
+ import org.koin.androidx.compose.koinViewModel
+
+@@ -78,7 +79,7 @@
+ fun ProfilePage(vm: ProfileVM = koinViewModel()) {
+     val settings = LocalSettings.current
+     val navController = LocalNavController.current
+-    val updateState by vm.updateState.collectAsStateWithLifecycle()
++    val updateState by vm.updateState.collectAsStateWithLifecycle(initialValue = UiState.Loading)
+     val onUpdateDisplaySetting = vm::updateDisplaySetting
+     val nicknameEditState = useEditState<String> { nickname ->
+         onUpdateDisplaySetting { it.copy(userNickname = nickname) }
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/home/ProfileVM.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/home/ProfileVM.kt
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/home/ProfileVM.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/home/ProfileVM.kt
+@@ -3,25 +3,19 @@
+ import androidx.core.net.toUri
+ import androidx.lifecycle.ViewModel
+ import androidx.lifecycle.viewModelScope
+-import kotlinx.coroutines.flow.SharingStarted
+-import kotlinx.coroutines.flow.StateFlow
+-import kotlinx.coroutines.flow.stateIn
+ import kotlinx.coroutines.launch
+ import me.rerere.rikkahub.data.datastore.DisplaySetting
+ import me.rerere.rikkahub.data.datastore.SettingsStore
+ import me.rerere.rikkahub.data.files.FilesManager
+ import me.rerere.rikkahub.data.model.Avatar
+-import me.rerere.rikkahub.utils.UiState
+ import me.rerere.rikkahub.utils.UpdateChecker
+-import me.rerere.rikkahub.utils.UpdateInfo
+
+ class ProfileVM(
+     private val settingsStore: SettingsStore,
+     private val filesManager: FilesManager,
+     updateChecker: UpdateChecker,
+ ) : ViewModel() {
+-    val updateState: StateFlow<UiState<UpdateInfo>> = updateChecker.visibleUpdateState(settingsStore.settingsFlow)
+-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UiState.Loading)
++    val updateState = updateChecker.visibleUpdateState(settingsStore.settingsFlow)
+
+     fun updateDisplaySetting(transform: (DisplaySetting) -> DisplaySetting) {
+         viewModelScope.launch {
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -1282,6 +1282,7 @@
+   <string name="unpin_chat">إلغاء تثبيت الدردشة</string>
+   <string name="update_card_check_failed">فشل التحقق من التحديث</string>
+   <string name="update_card_close">إغلاق</string>
++  <string name="update_card_retry">إعادة المحاولة</string>
+   <string name="update_card_downloading">جارٍ التنزيل، يرجى التحقق من شريط الحالة لمتابعة التقدم</string>
+   <string name="update_card_new_version_found">تم العثور على إصدار جديد %s</string>
+   <string name="update_card_unknown_error">خطأ غير معروف</string>
+diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
+--- a/app/src/main/res/values-de/strings.xml
++++ b/app/src/main/res/values-de/strings.xml
+@@ -1092,6 +1092,7 @@
+   <string name="unpin_chat">Chat loslösen</string>
+   <string name="update_card_check_failed">Updateprüfung fehlgeschlagen</string>
+   <string name="update_card_close">Schließen</string>
++  <string name="update_card_retry">Erneut versuchen</string>
+   <string name="update_card_downloading">Wird heruntergeladen, den Fortschritt findest du in der Statusleiste</string>
+   <string name="update_card_new_version_found">Neue Version gefunden: %s</string>
+   <string name="update_card_unknown_error">Unbekannter Fehler</string>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -1051,6 +1051,7 @@
+   <string name="unpin_chat">チャットのピン留めを解除</string>
+   <string name="update_card_check_failed">更新チェックに失敗しました</string>
+   <string name="update_card_close">閉じる</string>
++  <string name="update_card_retry">再試行</string>
+   <string name="update_card_downloading">ダウンロード中です。進捗はステータスバーでご確認ください</string>
+   <string name="update_card_new_version_found">新しいバージョンが見つかりました %s</string>
+   <string name="update_card_unknown_error">不明なエラー</string>
+diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+--- a/app/src/main/res/values-ko-rKR/strings.xml
++++ b/app/src/main/res/values-ko-rKR/strings.xml
+@@ -1051,6 +1051,7 @@
+   <string name="unpin_chat">채팅 고정 해제</string>
+   <string name="update_card_check_failed">업데이트 확인 실패</string>
+   <string name="update_card_close">닫기</string>
++  <string name="update_card_retry">재시도</string>
+   <string name="update_card_downloading">다운로드 중입니다. 진행 상황은 상태 표시줄을 확인하세요.</string>
+   <string name="update_card_new_version_found">새 버전 발견 %s</string>
+   <string name="update_card_unknown_error">알 수 없는 오류</string>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -1051,6 +1051,7 @@
+   <string name="unpin_chat">Открепить чат</string>
+   <string name="update_card_check_failed">Проверка обновления не удалась</string>
+   <string name="update_card_close">Закрыть</string>
++  <string name="update_card_retry">Повторить</string>
+   <string name="update_card_downloading">Идёт загрузка, следите за прогрессом в строке состояния</string>
+   <string name="update_card_new_version_found">Найдена новая версия %s</string>
+   <string name="update_card_unknown_error">Неизвестная ошибка</string>
+diff --git a/app/src/main/res/values-th/strings.xml b/app/src/main/res/values-th/strings.xml
+--- a/app/src/main/res/values-th/strings.xml
++++ b/app/src/main/res/values-th/strings.xml
+@@ -1123,6 +1123,7 @@
+   <string name="unpin_chat">เลิกปักหมุดแชท</string>
+   <string name="update_card_check_failed">ตรวจสอบการอัปเดตไม่สำเร็จ</string>
+   <string name="update_card_close">ปิด</string>
++  <string name="update_card_retry">ลองอีกครั้ง</string>
+   <string name="update_card_downloading">กำลังดาวน์โหลด โปรดดูความคืบหน้าที่แถบสถานะ</string>
+   <string name="update_card_new_version_found">พบเวอร์ชันใหม่ %s</string>
+   <string name="update_card_unknown_error">เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ</string>
+diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
+--- a/app/src/main/res/values-zh-rTW/strings.xml
++++ b/app/src/main/res/values-zh-rTW/strings.xml
+@@ -1049,6 +1049,7 @@
+   <string name="unpin_chat">取消釘選聊天</string>
+   <string name="update_card_check_failed">檢查更新失敗</string>
+   <string name="update_card_close">關閉</string>
++  <string name="update_card_retry">重試</string>
+   <string name="update_card_downloading">正在下載，請查看狀態列以瞭解進度</string>
+   <string name="update_card_new_version_found">發現新版本 %s</string>
+   <string name="update_card_unknown_error">未知錯誤</string>
+diff --git a/app/src/main/res/values-zh/strings.xml b/app/src/main/res/values-zh/strings.xml
+--- a/app/src/main/res/values-zh/strings.xml
++++ b/app/src/main/res/values-zh/strings.xml
+@@ -1099,6 +1099,7 @@
+   <string name="unpin_chat">取消置顶聊天</string>
+   <string name="update_card_check_failed">检查更新失败</string>
+   <string name="update_card_close">关闭</string>
++  <string name="update_card_retry">重试</string>
+   <string name="update_card_downloading">正在下载，请在状态栏查看进度</string>
+   <string name="update_card_new_version_found">发现新版本 %s</string>
+   <string name="update_card_unknown_error">未知错误</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1133,6 +1133,7 @@
+   <string name="unpin_chat">Unpin the Chat</string>
+   <string name="update_card_check_failed">Check update failed</string>
+   <string name="update_card_close">Close</string>
++  <string name="update_card_retry">Retry</string>
+   <string name="update_card_downloading">Downloading, please check status bar for progress</string>
+   <string name="update_card_new_version_found">New version found %s</string>
+   <string name="update_card_unknown_error">Unknown error</string>
+diff --git a/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt b/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt
+@@ -0,0 +1,350 @@
++package me.rerere.rikkahub.utils
++
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.ExperimentalCoroutinesApi
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.cancelAndJoin
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.collect
++import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.test.resetMain
++import kotlinx.coroutines.test.setMain
++import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeout
++import me.rerere.mod.UpdateChannel
++import me.rerere.mod.UpdateSources
++import me.rerere.rikkahub.AppScope
++import me.rerere.rikkahub.data.datastore.Settings
++import okhttp3.Call
++import okhttp3.Dns
++import okhttp3.EventListener
++import okhttp3.MediaType
++import okhttp3.OkHttpClient
++import okhttp3.Protocol
++import okhttp3.Response
++import okhttp3.ResponseBody
++import okhttp3.ResponseBody.Companion.toResponseBody
++import okio.Buffer
++import okio.BufferedSource
++import okio.Source
++import okio.Timeout
++import okio.buffer
++import org.junit.After
++import org.junit.Assert.*
++import org.junit.Before
++import org.junit.Test
++import java.io.Closeable
++import java.io.IOException
++import java.util.concurrent.CopyOnWriteArrayList
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicReference
++
++/** Only in-process synthetic HTTP: every network URL is intercepted and external DNS is forbidden. */
++@OptIn(ExperimentalCoroutinesApi::class)
++class UpdateCheckerRecoveryTest {
++    @Before fun mainDispatcher() { Dispatchers.setMain(Dispatchers.Default) }
++    @After fun resetDispatcher() { Dispatchers.resetMain() }
++
++    private enum class Mode { OFFLINE, ONLINE, MIRROR_ONLY, BLOCK_BODY }
++    private class Rig : Closeable {
++        private val version = "3.5.1.7"
++        private val name = "RikkaHub-Mod-$version-arm64-v8a.apk"
++        private val url = "https://github.com/AgonyTany/RikkaHub-Mod/releases/download/v$version/$name"
++        private val api = """{"tag_name":"v$version","draft":false,"prerelease":false,"body":"fixture","published_at":"2026-12-31T00:00:00Z","assets":[{"name":"$name","state":"uploaded","size":1048576,"browser_download_url":"$url"}]}"""
++        private val feed = """{"version":"$version","publishedAt":"2026-12-31T00:00:00Z","changelog":"fixture","downloads":[{"name":"$name","url":"$url","size":"1.0 MB"}]}"""
++        val requests = CopyOnWriteArrayList<String>()
++        val mode = AtomicReference(Mode.OFFLINE)
++        val readingBody = CountDownLatch(1)
++        val bodyCancelled = CountDownLatch(1)
++        val bodyClosed = CountDownLatch(1)
++        private val body = object : ResponseBody() {
++            private val src = object : Source {
++                override fun read(sink: Buffer, byteCount: Long): Long {
++                    readingBody.countDown()
++                    check(bodyCancelled.await(6, TimeUnit.SECONDS)) { "Fixture body did not receive cancellation" }
++                    throw IOException("Synthetic update read cancelled")
++                }
++                override fun timeout() = Timeout.NONE
++                override fun close() { bodyClosed.countDown() }
++            }.buffer()
++            override fun contentType(): MediaType? = null
++            override fun contentLength() = -1L
++            override fun source(): BufferedSource = src
++        }
++        val client = OkHttpClient.Builder()
++            .dns(Dns { error("External DNS forbidden in fixture: $it") })
++            .eventListener(object : EventListener() {
++                override fun canceled(call: Call) { bodyCancelled.countDown() }
++            })
++            .addInterceptor { chain ->
++                val requestUrl = chain.request().url.toString()
++                requests.add(requestUrl)
++                val scenario = mode.get()
++                val code = when {
++                    scenario == Mode.OFFLINE -> 503
++                    scenario == Mode.MIRROR_ONLY && requestUrl != UpdateSources.mirror -> 503
++                    else -> 200
++                }
++                val content = when {
++                    scenario == Mode.BLOCK_BODY -> body
++                    code != 200 -> "synthetic offline".toResponseBody()
++                    requestUrl == UpdateSources.api -> api.toResponseBody()
++                    else -> feed.toResponseBody()
++                }
++                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
++                    .code(code).message("fixture").body(content).build()
++            }.build()
++        val scope = AppScope()
++        val checker = UpdateChecker(client, scope)
++        val settings = MutableStateFlow(Settings())
++        val four = listOf(UpdateSources.api, UpdateChannel.feed, UpdateSources.rawFeed, UpdateSources.mirror)
++
++        override fun close() {
++            scope.cancel()
++            bodyCancelled.countDown()
++            client.dispatcher.cancelAll()
++            // This scope outlives runBlocking; wait before @After resets Dispatchers.Main.
++            runBlocking { withTimeout(3_000) { scope.coroutineContext[Job]!!.join() } }
++            client.dispatcher.executorService.shutdownNow()
++            client.connectionPool.evictAll()
++        }
++
++        fun disable() { settings.value = settings.value.copy(displaySetting = settings.value.displaySetting.copy(updateCheckDisabledUntilEpochMillis = Long.MAX_VALUE)) }
++        fun enable() { settings.value = settings.value.copy(displaySetting = settings.value.displaySetting.copy(updateCheckDisabledUntilEpochMillis = 0L)) }
++    }
++
++    private class Visible(scope: CoroutineScope, updates: kotlinx.coroutines.flow.Flow<UiState<UpdateInfo>>) {
++        constructor(scope: CoroutineScope, rig: Rig) : this(scope, rig.checker.visibleUpdateState(rig.settings))
++        val state = MutableStateFlow<UiState<UpdateInfo>>(UiState.Loading)
++        private val job: Job = scope.launch {
++            updates.collect { state.value = it }
++        }
++
++        suspend fun close() = job.cancelAndJoin()
++        suspend fun failure(): Throwable = (withTimeout(3_000) { state.first { it is UiState.Error } } as UiState.Error).error
++        suspend fun success(): UpdateInfo = (withTimeout(3_000) { state.first { it is UiState.Success } } as UiState.Success).data
++        suspend fun awaitLoading() { withTimeout(3_000) { state.first { it === UiState.Loading } } }
++    }
++
++    private suspend fun CountDownLatch.reached(): Boolean = withContext(Dispatchers.IO) { await(3, TimeUnit.SECONDS) }
++
++    @Test fun reenteringAfterDismissedFourRouteFailureRecoversOnTheSameChecker() = runBlocking {
++        Rig().use { rig ->
++            val first = Visible(rig.scope, rig)
++            val error = first.failure()
++            assertEquals(rig.four, rig.requests.toList())
++            rig.checker.dismissFailure(error)
++            withTimeout(3_000) { first.state.first { it === UiState.Idle } }
++            first.close()
++            // Network reachability changes without re-creating the app singleton.
++            rig.mode.set(Mode.ONLINE)
++            val second = Visible(rig.scope, rig)
++            val recovered = second.success()
++            assertEquals("3.5.1.7", recovered.version)
++            assertEquals(rig.four + UpdateSources.api, rig.requests.toList())
++            println("UPDATE_REOPEN first=4 recovered=5 version=${recovered.version}")
++            second.close()
++        }
++    }
++
++    @Test fun reenablingUpdateRemindersAfterFailureRestartsOnlyTheFailedCheck() = runBlocking {
++        Rig().use { rig ->
++            val view = Visible(rig.scope, rig)
++            view.failure()
++            assertEquals(rig.four, rig.requests.toList())
++            rig.disable()
++            view.awaitLoading()
++            rig.mode.set(Mode.ONLINE)
++            rig.enable()
++            assertEquals("3.5.1.7", view.success().version)
++            assertEquals(rig.four + UpdateSources.api, rig.requests.toList())
++            println("UPDATE_REENABLE calls=${rig.requests.size} success=true")
++            view.close()
++        }
++    }
++
++    @Test fun twoViewsRetryOnceAndOldErrorCannotRestartSuccessfulCheck() = runBlocking {
++        Rig().use { rig ->
++            val first = Visible(rig.scope, rig)
++            val second = Visible(rig.scope, rig)
++            val previous = first.failure()
++            assertSame(previous, second.failure())
++            assertEquals(rig.four, rig.requests.toList())
++            rig.mode.set(Mode.ONLINE)
++            // Both UI cards can deliver the same retry click; only one new request generation.
++            withContext(Dispatchers.Default) {
++                val a = launch { rig.checker.retryFailure(previous) }
++                val b = launch { rig.checker.retryFailure(previous) }
++                a.join(); b.join()
++            }
++            assertEquals("3.5.1.7", first.success().version)
++            assertEquals("3.5.1.7", second.success().version)
++            rig.checker.retryFailure(previous)
++            rig.checker.dismissFailure(previous)
++            first.close(); second.close()
++            val reopened = Visible(rig.scope, rig)
++            assertEquals("3.5.1.7", reopened.success().version)
++            assertEquals(rig.four + UpdateSources.api, rig.requests.toList())
++            println("UPDATE_SINGLE_FLIGHT views=2 retryCalls=1 staleErrorIgnored=true")
++            reopened.close()
++        }
++    }
++
++    @Test fun initialAndDisabledSettingsDoNotFetchAndValidMirrorIsCached() = runBlocking {
++        Rig().use { rig ->
++            rig.settings.value = Settings(init = true)
++            rig.mode.set(Mode.MIRROR_ONLY)
++            val view = Visible(rig.scope, rig)
++            view.awaitLoading()
++            delay(100)
++            assertTrue(rig.requests.isEmpty())
++            rig.disable()
++            rig.settings.value = rig.settings.value.copy(init = false)
++            delay(100)
++            assertTrue(rig.requests.isEmpty())
++            rig.enable()
++            assertEquals("3.5.1.7", view.success().version)
++            assertEquals(rig.four, rig.requests.toList())
++            view.close()
++            withTimeout(3_000) {
++                while (rig.checker.updateState.value !== UiState.Loading) delay(5)
++            }
++            val reopened = Visible(rig.scope, rig)
++            assertEquals("3.5.1.7", reopened.success().version)
++            assertEquals(rig.four, rig.requests.toList())
++            println("UPDATE_CACHE mirrorCalls=4 replayReset=true reopenedCalls=4 disabledAndInitCalls=0")
++            reopened.close()
++        }
++    }
++
++    @Test fun disableDuringPartialResponseCancelsTheCallAndDoesNotContinueFallback() = runBlocking {
++        Rig().use { rig ->
++            rig.mode.set(Mode.BLOCK_BODY)
++            val first = Visible(rig.scope, rig)
++            val second = Visible(rig.scope, rig)
++            assertTrue(rig.readingBody.reached())
++            assertEquals(listOf(UpdateSources.api), rig.requests.toList())
++            // One collector leaving does not cancel the shared request while the other is eligible.
++            first.close()
++            assertFalse(rig.bodyCancelled.await(100, TimeUnit.MILLISECONDS))
++            rig.disable()
++            assertTrue("Disabling last eligible view did not cancel actual response read", rig.bodyCancelled.reached())
++            assertTrue(rig.bodyClosed.reached())
++            assertEquals(listOf(UpdateSources.api), rig.requests.toList())
++            rig.mode.set(Mode.ONLINE)
++            rig.enable()
++            assertEquals("3.5.1.7", second.success().version)
++            assertEquals(listOf(UpdateSources.api, UpdateSources.api), rig.requests.toList())
++            println("UPDATE_CANCEL callsBeforeDisable=1 socketCancelled=true bodyClosed=true fallbackAfterCancel=0 restoredCalls=2")
++            second.close()
++        }
++    }
++
++    @Test fun eachNewFailureCanBeRetriedAndOldFailureCannotTriggerAnotherGeneration() = runBlocking {
++        Rig().use { rig ->
++            val view = Visible(rig.scope, rig)
++            val first = view.failure()
++            assertEquals(rig.four, rig.requests.toList())
++            rig.checker.retryFailure(first)
++            val second = (withTimeout(3_000) {
++                view.state.first { it is UiState.Error && it.error !== first }
++            } as UiState.Error).error
++            assertEquals(rig.four + rig.four, rig.requests.toList())
++            rig.checker.retryFailure(first)
++            delay(100)
++            assertEquals(8, rig.requests.size)
++            rig.mode.set(Mode.ONLINE)
++            rig.checker.retryFailure(second)
++            assertEquals("3.5.1.7", view.success().version)
++            assertEquals(rig.four + rig.four + UpdateSources.api, rig.requests.toList())
++            println("UPDATE_RETRY_AGAIN oldErrorIgnored=true calls=9 recovered=true")
++            view.close()
++        }
++    }
++
++    @Test fun leavingTheLastVisibleViewCancelsAndReenteringRestartsWithoutFallback() = runBlocking {
++        Rig().use { rig ->
++            rig.mode.set(Mode.BLOCK_BODY)
++            val view = Visible(rig.scope, rig)
++            assertTrue(rig.readingBody.reached())
++            assertEquals(listOf(UpdateSources.api), rig.requests.toList())
++            view.close()
++            assertTrue(rig.bodyCancelled.reached())
++            assertTrue(rig.bodyClosed.reached())
++            assertEquals(listOf(UpdateSources.api), rig.requests.toList())
++            rig.mode.set(Mode.ONLINE)
++            val reopened = Visible(rig.scope, rig)
++            assertEquals("3.5.1.7", reopened.success().version)
++            assertEquals(listOf(UpdateSources.api, UpdateSources.api), rig.requests.toList())
++            println("UPDATE_LEAVE cancelled=true fallback=0 reenterCalls=2")
++            reopened.close()
++        }
++    }
++
++    @Test fun newViewCanRecoverDismissedErrorEvenWhileAnotherRetainsItsSubscription() = runBlocking {
++        Rig().use { rig ->
++            val retained = Visible(rig.scope, rig)
++            val error = retained.failure()
++            rig.checker.dismissFailure(error)
++            withTimeout(3_000) { retained.state.first { it === UiState.Idle } }
++            assertEquals(rig.four, rig.requests.toList())
++            rig.mode.set(Mode.ONLINE)
++            // Two distinct eligible views may overlap (e.g. during navigation).
++            val entered = Visible(rig.scope, rig)
++            assertEquals("3.5.1.7", entered.success().version)
++            assertEquals("3.5.1.7", retained.success().version)
++            assertEquals(rig.four + UpdateSources.api, rig.requests.toList())
++            println("UPDATE_DISMISSED_OVERLAP retainedView=true recoveredCalls=5")
++            retained.close(); entered.close()
++        }
++    }
++
++    @Test fun staleDismissCannotReshowCurrentDismissedFailure() = runBlocking {
++        Rig().use { rig ->
++            val view = Visible(rig.scope, rig)
++            val previous = view.failure()
++            rig.checker.retryFailure(previous)
++            val current = (withTimeout(3_000) {
++                view.state.first { it is UiState.Error && it.error !== previous }
++            } as UiState.Error).error
++            rig.checker.dismissFailure(current)
++            withTimeout(3_000) { view.state.first { it === UiState.Idle } }
++            // Simulate a delayed click callback from the previously rendered card.
++            rig.checker.dismissFailure(previous)
++            delay(150)
++            assertSame("An old card must not replace the currently dismissed error", UiState.Idle, view.state.value)
++            assertEquals(rig.four + rig.four, rig.requests.toList())
++            println("UPDATE_STALE_DISMISS currentHidden=true calls=8")
++            view.close()
++        }
++    }
++
++    @Test fun recollectingOneStableEntryFlowRecoversWithoutRecreatingItOrPolling() = runBlocking {
++        Rig().use { rig ->
++            val sameEntry = rig.checker.visibleUpdateState(rig.settings)
++            val first = Visible(rig.scope, sameEntry)
++            val error = first.failure()
++            rig.checker.dismissFailure(error)
++            withTimeout(3_000) { first.state.first { it === UiState.Idle } }
++            first.close()
++            rig.mode.set(Mode.ONLINE)
++            delay(100)
++            assertEquals(4, rig.requests.size)
++            val reopened = Visible(rig.scope, sameEntry)
++            assertEquals("3.5.1.7", reopened.success().version)
++            reopened.close()
++            val cached = Visible(rig.scope, sameEntry)
++            assertEquals("3.5.1.7", cached.success().version)
++            assertEquals(rig.four + UpdateSources.api, rig.requests.toList())
++            cached.close()
++            println("UPDATE_STABLE_ENTRY fastReopen=true successCached=true calls=5")
++        }
++    }
++
++}

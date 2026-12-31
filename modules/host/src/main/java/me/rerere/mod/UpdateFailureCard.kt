@@ -11,7 +11,14 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 
 @Composable
-fun UpdateFailureCard(title:String,detail:String,close:String,dismiss:()->Unit) {
+fun UpdateFailureCard(
+    title:String,
+    detail:String,
+    close:String,
+    retryLabel:String?=null,
+    retryAction:(()->Unit)?=null,
+    dismiss:()->Unit,
+) {
     Card {
         Column(Modifier.fillMaxWidth().padding(8.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -21,6 +28,11 @@ fun UpdateFailureCard(title:String,detail:String,close:String,dismiss:()->Unit) 
                 }
             }
             Text(detail,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.error)
+            if (retryLabel != null && retryAction != null) {
+                TextButton(onClick=retryAction,modifier=Modifier.align(Alignment.End).testTag("retry-update-error")) {
+                    Text(retryLabel)
+                }
+            }
         }
     }
 }

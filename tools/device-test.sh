@@ -26,13 +26,16 @@ for i in {1..120}; do
     adb shell svc wifi disable
     adb shell svc data disable
     app_result=0
-    ./gradlew :app:connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.ui.pages.setting.DisplayFontUiTest -Pandroid.enableAdditionalTestOutput=true --stacktrace || app_result=$?
+    ./gradlew :app:connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.ui.pages.setting.DisplayFontUiTest,me.rerere.rikkahub.data.ai.mcp.McpDiscoveryLifecycleTest,me.rerere.rikkahub.ui.pages.chat.DrawerUpdateVisibilityTest -Pandroid.enableAdditionalTestOutput=true --stacktrace || app_result=$?
+    speech_result=0
+    ./gradlew :speech:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.tts.provider.providers.OrdinarySpeechConsumedResponseTest,me.rerere.tts.provider.providers.QwenStreamingLifecycleTest --stacktrace || speech_result=$?
     kill "$perf_pid" 2>/dev/null || true
     wait "$perf_pid" 2>/dev/null || true
     cat "$perf_log"
     python3 ../tools/device-reports.py
     if (( result != 0 )); then exit "$result"; fi
     if (( app_result != 0 )); then exit "$app_result"; fi
+    if (( speech_result != 0 )); then exit "$speech_result"; fi
     # Collect only the three known synthetic screenshots from the fresh debug fixture.
     proof_dir="$RUNNER_TEMP/display-proof"
     mkdir "$proof_dir"

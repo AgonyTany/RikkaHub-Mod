@@ -3,76 +3,42 @@ from collections import Counter
 from pathlib import Path
 import xml.etree.ElementTree as ET
 import sys
+import json
 
 DISPLAY_CLASS = 'me.rerere.rikkahub.ui.pages.setting.DisplayFontUiTest'
 REPORT_ROOTS = {
     'plugin-runtime': Path('mod/plugin-runtime/build/outputs/androidTest-results/connected'),
     'host': Path('mod/host/build/outputs/androidTest-results/connected'),
     'app': Path('app/build/outputs/androidTest-results/connected'),
+    'speech': Path('speech/build/outputs/androidTest-results/connected'),
 }
-REQUIRED = {
-    'plugin-runtime': {
-        'me.rerere.mod.runtime.WorkerTest.isolatedAndRecoverable',
-        'me.rerere.mod.runtime.WorkerTest.cancelledWorkerDrainsBeforeNextInvocation',
-        'me.rerere.mod.runtime.PolicyRecoveryTest.lostPreviouslySavedPolicyDoesNotAllowExecution',
-        'me.rerere.mod.runtime.PolicyRecoveryTest.legacyPolicyMigratesWithoutChangingDecisionsAndLaterIncompleteFileIsClosed',
-    },
-    'host': {
-        'me.rerere.mod.BackupServiceTest.serviceSurvivesCallerAndCancels',
-        'me.rerere.mod.CompatibleInstallUiTest.corruptNativeZipUsesOriginalError',
-        'me.rerere.mod.CompatibleInstallUiTest.localCompatiblePreviewThenInstall',
-        'me.rerere.mod.CompatibleInstallUiTest.unsupportedLocalArchiveDoesNotInstall',
-        'me.rerere.mod.CompatibleSkillRuntimeTest.importedStaticSkillsRunAndRemainReversible',
-        'me.rerere.mod.ExtensionFitTest.narrowLargeFontCandidatesRemainDistinctAndSelectable',
-        'me.rerere.mod.ExtensionFitTest.shortEmptyPluginPanelKeepsManagementReachable',
-        'me.rerere.mod.ExtensionFitTest.shortInstallSheetAllowsAllChoicesWithLargeFont',
-        'me.rerere.mod.FullDeviceTest.androidWorkspaceRoundTrip',
-        'me.rerere.mod.HostRoundTripTest.pluginRoundTrip',
-        'me.rerere.mod.InlineUiTest.atomicDelete',
-        'me.rerere.mod.InlineUiTest.inlineIconPixels',
-        'me.rerere.mod.ManagerTest.managerLifecycle',
-        'me.rerere.mod.ManagerUsabilityTest.narrowManagerReadableAndPermissionCancel',
-        'me.rerere.mod.MarketUiTest.cachedDetailsBlockUpgradeUntilRefresh',
-        'me.rerere.mod.MarketUiTest.marketInstallOffline',
-        'me.rerere.mod.MarketUiTest.reviewBatchBeforeUpdating',
-        'me.rerere.mod.PerformanceProbeTest.offlineVmAndCatalogDiagnostics',
-        'me.rerere.mod.PermissionUiTest.askAgainAfterGrant',
-        'me.rerere.mod.PluginLibraryIntegrityTest.corruptHistoryRecordIsQuarantinedAndRepairable',
-        'me.rerere.mod.PluginLibraryIntegrityTest.failedDependencyKeepsOtherActiveRegistration',
-        'me.rerere.mod.PluginLibraryIntegrityTest.failedIndexWriteDoesNotRestartAnUnchangedPlugin',
-        'me.rerere.mod.PluginLibraryIntegrityTest.quarantinedOlderVersionCannotReplaceAcceptedVersionOnRestart',
-        'me.rerere.mod.PluginLibraryIntegrityTest.missingLegacyHistoryNeverAutomaticallyEnablesAnotherVersion',
-        'me.rerere.mod.QuickTabTest.longPressMovesWithoutStealingTap',
-        'me.rerere.mod.QuickTabTest.narrowModeSelectorsLocalizedAndIndependent',
-        'me.rerere.mod.RecoveryTest.frozenStartRollbackAndReport',
-        'me.rerere.mod.RecoveryTest.persistentFailureIsIsolated',
-        'me.rerere.mod.SdkExampleTest.directExampleRequiresPermissionAndReturnsResult',
-        'me.rerere.mod.SdkExampleTest.loadExampleRunsAfterNativeInstall',
-        'me.rerere.mod.SdkExampleTest.templateExampleRunsAfterNativeInstall',
-        'me.rerere.mod.SshBackupTest.restoreToDifferentDeviceKey',
-        'me.rerere.mod.TaskDispatchTest.directSelectedOnly',
-        'me.rerere.mod.UpdateCardTest.dismissUpdateError',
-        'me.rerere.mod.WorkspaceUiTest.workspaceApprovalAndRevocation',
-    },
-    'app': {
-        f'{DISPLAY_CLASS}.narrowChineseFontChoicesRemainReadable',
-        f'{DISPLAY_CLASS}.enlargedEnglishFontChoicesRemainReadable',
-        f'{DISPLAY_CLASS}.wideLandscapeFontChoicesKeepNativeSingleRow',
-        f'{DISPLAY_CLASS}.importedFontSampleTracksImportedFileNotCurrentChoice',
-        f'{DISPLAY_CLASS}.chatFontPreviewRatioDoesNotResizeSettings',
-    },
-}
+def load_manifest(path):
+    raw=json.loads(path.read_text())
+    if set(raw)!=set(REPORT_ROOTS):
+        raise ValueError('Device test manifest module mismatch')
+    all_ids=[]
+    for module,ids in raw.items():
+        if not isinstance(ids,list) or not ids or any(not isinstance(i,str) or '.' not in i for i in ids):
+            raise ValueError(f'Invalid device test manifest: {module}')
+        all_ids.extend(ids)
+    if len(all_ids)!=len(set(all_ids)):
+        raise ValueError('Duplicate device test manifest identity')
+    return {module:set(ids) for module,ids in raw.items()}
+
+REQUIRED = load_manifest(Path(__file__).with_name('device-test-cases.json'))
+SOURCE_FILES=json.loads(Path(__file__).with_name('device-test-sources.json').read_text())
 
 def verify_source_inventory(root):
     from test_reports import source_test_ids
+    if set(REQUIRED)!=set(REPORT_ROOTS) or set(SOURCE_FILES)!={'app','speech'}:
+        raise ValueError('Device test inventory module mismatch')
     for module,required in REQUIRED.items():
-        paths=sorted((root/'mod'/module/'src/androidTest').rglob('*.kt')) if module!='app' else [
-            root/'app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt']
+        paths=sorted((root/'mod'/module/'src/androidTest').rglob('*.kt')) if module not in SOURCE_FILES else [root/path for path in SOURCE_FILES[module]]
         actual=Counter(identity for path in paths for identity in source_test_ids(path))
         wanted=Counter(required)
         if actual!=wanted:
             raise ValueError(f'{module}: device test source inventory differs: missing={list((wanted-actual).elements())}; extra={list((actual-wanted).elements())}')
-    print(f'Device source inventory: {sum(map(len,REQUIRED.values()))} exact declarations')
+    print(f'Device source inventory: {sum(map(len,REQUIRED.values()))} exact identities')
 
 
 def verify(root=Path('.')):
