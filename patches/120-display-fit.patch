@@ -238,16 +238,18 @@ index 3bf756b..d1c9cda 100644
      val extension = displayName.substringAfterLast('.', "")
 diff --git a/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt b/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt
 new file mode 100644
-index 0000000..cfe8713
+index 0000000..8b25dac
 --- /dev/null
 +++ b/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,369 @@
 +package me.rerere.rikkahub.ui.pages.setting
 +
 +import android.graphics.Bitmap
 +import androidx.compose.foundation.layout.Column
 +import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
 +import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.width
 +import androidx.compose.material3.LocalTextStyle
 +import androidx.compose.material3.MaterialExpressiveTheme
 +import androidx.compose.material3.MaterialTheme
@@ -267,10 +269,13 @@ index 0000000..cfe8713
 +import androidx.compose.ui.semantics.SemanticsActions
 +import androidx.compose.ui.test.*
 +import androidx.compose.ui.test.junit4.createComposeRule
++import androidx.compose.ui.text.MultiParagraph
 +import androidx.compose.ui.text.TextLayoutResult
 +import androidx.compose.ui.text.TextStyle
 +import androidx.compose.ui.text.font.FontFamily
 +import androidx.compose.ui.text.intl.LocaleList
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.Constraints
 +import androidx.compose.ui.unit.DpSize
 +import androidx.compose.ui.unit.dp
 +import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -280,6 +285,7 @@ index 0000000..cfe8713
 +import java.io.File
 +import java.nio.file.Files
 +import java.security.MessageDigest
++import kotlin.math.ceil
 +import me.rerere.rikkahub.R
 +import me.rerere.rikkahub.data.datastore.ChatFontFamily
 +import me.rerere.rikkahub.data.datastore.DisplaySetting
@@ -348,11 +354,75 @@ index 0000000..cfe8713
 +        val node = ui.onNodeWithTag(tag, useUnmergedTree = true).assertIsDisplayed()
 +        val results = mutableListOf<TextLayoutResult>()
 +        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action -> assertTrue(action(results)) }
-+        val result = results.single()
-+        assertFalse("$tag overflows: ${result.layoutInput.text}", result.hasVisualOverflow)
++        val raw = results.single()
++        val semantics = node.fetchSemanticsNode()
++        val bounds = semantics.boundsInRoot
++        val input = raw.layoutInput
++        val text = input.text.text
++        val naturalWidth = ceil(raw.multiParagraph.intrinsics.maxIntrinsicWidth).toInt()
++        val allRawText = raw.lineCount > 0 &&
++            raw.getLineEnd(raw.lineCount - 1) == text.length &&
++            (0 until raw.lineCount).none(raw::isLineEllipsized)
++        // Compose foundation 1.13.1 TextStringSimpleNode reconstructs a semantics
++        // MultiParagraph using the original maximum parent constraints, but retains the
++        // actual intrinsic-sized layoutSize. Its synthetic paragraph width is then the
++        // available parent width, not the drawn text width. Only repair that exact case:
++        // an intact short text whose measured width already fits its entire natural width.
++        // Never correct height overflow, missing/truncated lines or genuinely narrow text.
++        val intrinsicSemanticsMismatch = raw.didOverflowWidth &&
++            !raw.didOverflowHeight && !raw.multiParagraph.didExceedMaxLines && allRawText &&
++            raw.size == semantics.size && raw.size.width > 0 && raw.size.height > 0 &&
++            raw.size.width == naturalWidth &&
++            raw.size.width < input.constraints.maxWidth &&
++            raw.multiParagraph.width == input.constraints.maxWidth.toFloat()
++        val result = if (intrinsicSemanticsMismatch) {
++            val measured = MultiParagraph(
++                intrinsics = raw.multiParagraph.intrinsics,
++                constraints = Constraints(maxWidth = raw.size.width, maxHeight = raw.size.height),
++                maxLines = input.maxLines,
++                overflow = input.overflow,
++            )
++            TextLayoutResult(input, measured, raw.size)
++        } else raw
++        val lines = (0 until result.lineCount).joinToString(";") { line ->
++            "${result.getLineStart(line)}..${result.getLineEnd(line)}" +
++                ":${result.getLineLeft(line)},${result.getLineTop(line)}.." +
++                "${result.getLineRight(line)},${result.getLineBottom(line)}"
++        }
++        android.util.Log.i("RikkaFit", "layout tag=$tag size=${raw.size} visible=${bounds.width}x${bounds.height}" +
++            " constraints=${input.constraints} density=${input.density.density} fontScale=${input.density.fontScale}" +
++            " fontSp=${input.style.fontSize} naturalWidth=$naturalWidth" +
++            " raw=${raw.multiParagraph.width}x${raw.multiParagraph.height}" +
++            " rawOverflowWidth=${raw.didOverflowWidth} rawOverflowHeight=${raw.didOverflowHeight}" +
++            " intrinsicSemanticsMismatch=$intrinsicSemanticsMismatch" +
++            " measured=${result.multiParagraph.width}x${result.multiParagraph.height}" +
++            " overflow=${result.hasVisualOverflow} lines=$lines")
++        assertEquals("$tag layout size must be the actual unclipped node size", result.size, semantics.size)
++        assertFalse("$tag overflows: ${input.text}", result.hasVisualOverflow)
++        assertFalse("$tag exceeds the allowed line count", result.multiParagraph.didExceedMaxLines)
 +        assertTrue("$tag was ellipsized", (0 until result.lineCount).none(result::isLineEllipsized))
-+        val bounds = node.fetchSemanticsNode().boundsInRoot
-+        assertTrue("$tag clipped by its parent", bounds.width + 2f >= result.size.width && bounds.height + 2f >= result.size.height)
++        assertTrue("$tag has no visible lines", result.lineCount > 0)
++        assertEquals("$tag lost text", text.length, result.getLineEnd(result.lineCount - 1))
++        assertEquals("$tag lost visible text", text.trimEnd().length,
++            result.getLineEnd(result.lineCount - 1, visibleEnd = true))
++        // Independent per-line and per-glyph checks in the actual node, not just the
++        // paragraph's allocated width. One pixel accounts for fractional glyph positions.
++        fun checkFit(left: Float, top: Float, right: Float, bottom: Float, part: String) {
++            assertTrue("$tag $part clipped: $left,$top..$right,$bottom in ${result.size}",
++                left >= -1f && top >= -1f && right <= result.size.width + 1f &&
++                    bottom <= result.size.height + 1f)
++        }
++        for (line in 0 until result.lineCount) {
++            checkFit(result.getLineLeft(line), result.getLineTop(line),
++                result.getLineRight(line), result.getLineBottom(line), "line $line")
++        }
++        for (offset in text.indices) {
++            if (text[offset].isWhitespace()) continue
++            val glyph = result.getBoundingBox(offset)
++            checkFit(glyph.left, glyph.top, glyph.right, glyph.bottom, "glyph $offset")
++        }
++        assertTrue("$tag clipped by its parent", bounds.width + 2f >= result.size.width &&
++            bounds.height + 2f >= result.size.height)
 +        return result
 +    }
 +
@@ -411,6 +481,7 @@ index 0000000..cfe8713
 +    @Test fun chatFontPreviewRatioDoesNotResizeSettings() {
 +        setting.value = DisplaySetting(chatFontFamily = ChatFontFamily.SERIF)
 +        var ambient: TextStyle? = null
++        val clippedControl = mutableStateOf(false)
 +        ui.setContent {
 +            DeviceConfigurationOverride(
 +                DeviceConfigurationOverride.ForcedSize(DpSize(620.dp, 800.dp)) then
@@ -429,14 +500,23 @@ index 0000000..cfe8713
 +                    ) {
 +                        Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer) {
 +                            Column(Modifier.padding(horizontal = 16.dp)) {
-+                                CardGroup {
-+                                    formItem(headlineContent = {
-+                                        Text(androidx.compose.ui.res.stringResource(R.string.setting_display_page_font_size_title),
-+                                            modifier = Modifier.testTag("display-preview-setting-label"))
-+                                    }) {
-+                                        val base = LocalTextStyle.current
-+                                        SideEffect { ambient = base }
-+                                        DisplayChatFontPreview(display, chosen)
++                                if (clippedControl.value) {
++                                    // Real clipped Compose controls, not mocked TextLayoutResults.
++                                    Text("This text must be visibly complete",
++                                        modifier = Modifier.width(12.dp).testTag("display-proof-clipped-width"),
++                                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
++                                    Text("Height must not clip text",
++                                        modifier = Modifier.height(1.dp).testTag("display-proof-clipped-height"))
++                                } else {
++                                    CardGroup {
++                                        formItem(headlineContent = {
++                                            Text(androidx.compose.ui.res.stringResource(R.string.setting_display_page_font_size_title),
++                                                modifier = Modifier.testTag("display-preview-setting-label"))
++                                        }) {
++                                            val base = LocalTextStyle.current
++                                            SideEffect { ambient = base }
++                                            DisplayChatFontPreview(display, chosen)
++                                        }
 +                                    }
 +                                }
 +                            }
@@ -474,8 +554,23 @@ index 0000000..cfe8713
 +                if (color.alpha > 0.8f && color.red < 0.5f && color.green < 0.5f && color.blue < 0.5f) ink++
 +            }
 +            assertTrue("actual Markdown specimen must be drawn at ratio $ratio", ink > 5)
-+            assertEquals("settings label does not inherit chat ratio", normalLabel,
-+                layout("display-preview-setting-label").layoutInput.style.fontSize.value, 0.001f)
++            val settingsFontSize = layout("display-preview-setting-label").layoutInput.style.fontSize.value
++            assertEquals("settings label does not inherit chat ratio", normalLabel, settingsFontSize, 0.001f)
++            android.util.Log.i("RikkaFit", "chat-preview-ratio ratio=$ratio height_px=$height" +
++                " ink_samples=$ink settings_font_sp=$settingsFontSize")
++        }
++        // Verify the corrected gate actually rejects real width/height truncation.
++        // These artificial controls appear only after the normal preview assertions.
++        ui.runOnIdle { clippedControl.value = true }
++        for (tag in listOf("display-proof-clipped-width", "display-proof-clipped-height")) {
++            val rejection = assertThrows(AssertionError::class.java) { layout(tag) }
++            val message = rejection.message.orEmpty()
++            assertTrue("negative control must fail for actual text overflow, not lookup: $message",
++                message.startsWith("$tag overflows:") || message.startsWith("$tag was ellipsized") ||
++                    message.startsWith("$tag exceeds the allowed line count") ||
++                    message.startsWith("$tag lost ") || message.startsWith("$tag line ") ||
++                    message.startsWith("$tag glyph "))
++            android.util.Log.i("RikkaFit", "clipped-control rejected tag=$tag")
 +        }
 +    }
 +

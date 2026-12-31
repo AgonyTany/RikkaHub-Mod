@@ -31,9 +31,11 @@ fun MentionCandidateRow(ref:Mention,onClick:()->Unit) {
             horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             MentionIcon(ref,Modifier.size(18.dp))
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                // Identity-bearing text wraps rather than hiding a distinguishing suffix.
-                Text(title,modifier=Modifier.testTag("mention-title:${ref.key}"),style=MaterialTheme.typography.bodyMedium)
-                if(detail!=null) Text(detail,modifier=Modifier.testTag("mention-detail:${ref.key}"),
+                // Both identity fields occupy the available column width, while their glyphs wrap
+                // naturally and align at start. This also keeps Compose 1.13.1's reconstructed
+                // semantics paragraph width consistent with the measured text width.
+                Text(title,modifier=Modifier.fillMaxWidth().testTag("mention-title:${ref.key}"),style=MaterialTheme.typography.bodyMedium)
+                if(detail!=null) Text(detail,modifier=Modifier.fillMaxWidth().testTag("mention-detail:${ref.key}"),
                     style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

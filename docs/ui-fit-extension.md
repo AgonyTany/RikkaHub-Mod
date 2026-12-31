@@ -17,3 +17,11 @@
 `ExtensionFitTest.shortEmptyPluginPanelKeepsManagementReachable`：320×154dp 的矮屏合成窗口，2倍字号，真实插件空态支持滚动到管理按钮并触发。截图在内存采集并核验有效像素尺寸，不把截图存在、视图可达或语义测试等同于设计全量视觉评审。
 
 当前 Dot 云端没有可用 Android SDK/KVM，因此源码结构及身份区分缺陷构造与设备实跑结果严格区分；新测试须纳入真实 Android 模拟器 CI 门禁。合成窗口用于验证短可用空间（例如横屏、IME或小弹层），不等同所有设备分辨率/系统方向的真实覆盖。若CI测试失败要按真实结果返工，而不是降低标准或擅自调整原生页面。既有第15阶段 Manager 260dp/1.5倍、ModeSelectors、暗色行内图标像素、市场批量、备份及权限/恢复测试保留。
+
+### 候选真实设备回归返工（候选基线 `3e027a7d2c66bbec6eac4d1633ebf357e9bc3410`）
+
+真实 CI [52962382717 / device 163978214126](https://github.com/AgonyTany/RikkaHub-Mod/actions/runs/52962382717/job/163978214126) 中，窄屏候选第一项标题布局 619×368px（4行、可见尺寸相同、无溢出/省略），随后 `detail` 的 `hasVisualOverflow` 断言失败（`ExtensionFitTest.kt:43`）；短安装选择和插件空态均通过。失败发生在先前父裁切尺寸检查之前，不能据此声称真实字形被裁掉。
+
+固定官方 BOM `2026.12.00` 对应 Compose foundation/ui-text `1.13.1`。其正式源 JAR 中 `TextStringSimpleNode.applySemantics()` 调用 `ParagraphLayoutCache.slowCreateTextLayoutResultOrNull()`，后者重用实际按自然宽度测量的 `layoutSize`，但用之前约束的最大宽度重建 `MultiParagraph`；`MultiParagraph.width` 等于 `constraints.maxWidth`，`TextLayoutResult.didOverflowWidth` 则直接比较 `size.width < multiParagraph.width`。短明细的自然宽度小于可用列宽时因此会报告横向溢出，即使所有字形均已容纳。这个机制也解释了同一行占满列宽的长标题通过，而短明细失败。真实失败日志未输出该明细宽高，需下一轮设备实测确认。
+
+候选标题和明细明确占满原有 `weight(1f)` 列宽，二者仍按原字体、颜色、间距自然换行并起始对齐，不改变窗宽/字号、候选名称/来源、稳定键、查询或选择。原设备断言全部保留；新增逐行左右上下边界、最后逻辑字符结束位置的检查，并在断言前记录测量值、实际可见尺寸、段落尺寸、约束和各行边界，确保真溢出和父裁切仍能被发现。这是基于精确依赖源的最小修正，必须以下一次 Android CI 核验，不能将本地源码预检视为设备通过。

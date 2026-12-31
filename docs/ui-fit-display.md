@@ -10,6 +10,16 @@
 
 第5项测试仅将原聊天字号预览的 Surface/Markdown 和 style copy 抽出内部组件，保留字号/行高乘以原 ratio、字体、主题、padding 及原 slider 0.5–2.0 范围。锁定 BetterText v0.1.8 的原 Markdown 视图并无 Compose GetTextLayoutResult，因此验证原 style 数值、真实 Markdown 布局高度和非空像素变化，并直接核对普通设置标签的 Compose TextLayoutResult 字号不被聊天设置缩放。不借修改原生第三方渲染库制造测试接口。
 
+## 固定 Compose 的真实设备测试修正
+
+首轮 Android 模拟器 run 52962382717 / device 163978214126 已实际编译本组测试，但五个用例均在 `TextLayoutResult.hasVisualOverflow` 失败，包括宽屏的短样本 Aa 和未改动的普通 Chat Font Size 标签。未通过、未产出三张合格截图，不能宣称视觉验收成功。
+
+固定 BOM 2026.12.00 的 AndroidX Compose foundation/ui-text 1.13.1 官方源码中，实际绘制的 `ParagraphLayoutCache.layoutText` 使用 `finalMaxWidth = ceil(maxIntrinsicWidth).coerceIn(minWidth, maxWidth)`；但简单 Text 的语义回调 `slowCreateTextLayoutResultOrNull` 用原父容器 max 约束重新构建 MultiParagraph，并保留实际收缩的 layoutSize。MultiParagraph 的 width 直接等于传入 maxWidth；TextLayoutResult 据此将实际已完整容纳、但没有占满父容器的短文字错误标记为宽度溢出。这不是把大字号或窄屏实际裁切视为正常。
+
+修正只在测试中处理这种精确情形：实际语义节点未裁切尺寸与结果 size 一致，宽度恰为原字体内在宽度的向上取整，原 MultiParagraph 宽度恰为父约束上限，且原结果无高度溢出、无截断行、无省略、无丢字时，才使用原文本和已解析字体的同一 intrinsics、maxLines、overflow 在真实 measured size 重新计算。其余溢出保持原样拒绝。重算结果仍须通过无溢出/完整逻辑和可见文字/每行与字形边界及父裁切核验；全组日志保留原始与修正尺寸、约束、系统字号比例、文本字号及行边界。原生产 UI 源码、字体/字号、五项测试及三个合成截图名不变。第5项另有两种真实 Compose 故意裁切的负控制（宽度省略/高度裁切）必须被同一测试门拒绝；记录实际 Markdown 三个倍率的高度、暗色像素及设置字号。
+
+源码证据为官方 Google Maven 1.13.1 sources.jar 的 `ParagraphLayoutCache.kt`（layoutWithConstraints/slowCreateTextLayoutResultOrNull）、`LayoutUtils.kt`（finalMaxWidth）、`MultiParagraph.kt`（width=constraints.maxWidth）、`TextLayoutResult.kt`（didOverflowWidth/Height）。修正后必须由新 CI 实际运行全部37个用例并查看三张真实合成截图；本地源级结论与重新组装检查不代表设备 Green。
+
 ## Android 模拟器门
 
 在真正的 app GitHub Debug 变体中只运行 `DisplayFontUiTest`：

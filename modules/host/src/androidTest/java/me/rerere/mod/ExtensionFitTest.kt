@@ -39,15 +39,34 @@ class ExtensionFitTest {
         }
         assertEquals(1,layouts.size)
         val layout=layouts.single()
-        val ellipsis=(0 until layout.lineCount).any(layout::isLineEllipsized)
-        assertFalse("Candidate content clipped: $role",layout.hasVisualOverflow)
-        assertFalse("Candidate content ellipsized: $role",ellipsis)
-        val visible=node.fetchSemanticsNode().boundsInRoot
-        assertTrue("Candidate width clipped by parent: $role",visible.width+2f>=layout.size.width)
-        assertTrue("Candidate height clipped by parent: $role",visible.height+2f>=layout.size.height)
+        val lines=0 until layout.lineCount
+        val ellipsis=lines.any(layout::isLineEllipsized)
+        val semantics=node.fetchSemanticsNode()
+        val visible=semantics.boundsInRoot
+        val lineBounds=lines.joinToString(";") { line ->
+            "${layout.getLineLeft(line)},${layout.getLineTop(line)},${layout.getLineRight(line)},${layout.getLineBottom(line)}:${layout.getLineEnd(line)}"
+        }
+        // Emit the actual dimensions before any assertions so a failure distinguishes paragraph
+        // overflow, semantics reconstruction, and clipping by the list viewport.
         Log.i("RikkaFit","candidate-layout role=$role width_px=${layout.size.width} height_px=${layout.size.height} " +
             "lines=${layout.lineCount} overflow=${layout.hasVisualOverflow} ellipsis=$ellipsis " +
-            "visible_width_px=${visible.width.roundToInt()} visible_height_px=${visible.height.roundToInt()}")
+            "visible_width_px=${visible.width.roundToInt()} visible_height_px=${visible.height.roundToInt()} " +
+            "node_width_px=${semantics.size.width} node_height_px=${semantics.size.height} " +
+            "paragraph_width_px=${layout.multiParagraph.width} paragraph_height_px=${layout.multiParagraph.height} " +
+            "constraints=${layout.layoutInput.constraints} overflow_width=${layout.didOverflowWidth} overflow_height=${layout.didOverflowHeight} " +
+            "line_bounds_and_end=$lineBounds")
+        assertFalse("Candidate content clipped: $role",layout.hasVisualOverflow)
+        assertFalse("Candidate content ellipsized: $role",ellipsis)
+        assertTrue("Candidate width clipped by parent: $role",visible.width+2f>=layout.size.width)
+        assertTrue("Candidate height clipped by parent: $role",visible.height+2f>=layout.size.height)
+        assertTrue("Candidate must have a text line: $role",layout.lineCount>0)
+        assertEquals("Candidate text not fully laid out: $role",layout.layoutInput.text.length,layout.getLineEnd(layout.lineCount-1))
+        for (line in lines) {
+            assertTrue("Candidate line $line exceeds its width: $role",
+                layout.getLineLeft(line)>=-2f && layout.getLineRight(line)<=layout.size.width+2f)
+            assertTrue("Candidate line $line exceeds its height: $role",
+                layout.getLineTop(line)>=-2f && layout.getLineBottom(line)<=layout.size.height+2f)
+        }
     }
 
     private fun visibleAction(tag:String):String {
