@@ -1,8 +1,8 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesUIPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesUIPage.kt
-index 3bf756b..d1c9cda 100644
+index 3bf756b..cac9492 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesUIPage.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesUIPage.kt
-@@ -6,6 +6,7 @@ import android.net.Uri
+@@ -6,14 +6,18 @@ import android.net.Uri
  import androidx.activity.compose.rememberLauncherForActivityResult
  import androidx.activity.result.contract.ActivityResultContracts
  import androidx.compose.foundation.layout.Arrangement
@@ -10,8 +10,9 @@ index 3bf756b..d1c9cda 100644
  import androidx.compose.foundation.layout.Column
  import androidx.compose.foundation.layout.PaddingValues
  import androidx.compose.foundation.layout.Row
-@@ -13,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxSize
  import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
  import androidx.compose.foundation.layout.padding
  import androidx.compose.foundation.lazy.LazyColumn
 +import androidx.compose.foundation.selection.selectableGroup
@@ -20,13 +21,25 @@ index 3bf756b..d1c9cda 100644
  import androidx.compose.material3.Icon
  import androidx.compose.material3.IconButton
  import androidx.compose.material3.LargeFlexibleTopAppBar
-@@ -34,8 +37,14 @@ import androidx.compose.ui.Alignment
+@@ -23,6 +27,8 @@ import androidx.compose.material3.Scaffold
+ import androidx.compose.material3.Slider
+ import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
++import androidx.compose.material3.ToggleButton
++import androidx.compose.material3.ToggleButtonDefaults
+ import androidx.compose.material3.TopAppBarDefaults
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+@@ -34,14 +40,24 @@ import androidx.compose.ui.Alignment
  import androidx.compose.ui.Modifier
  import androidx.compose.ui.input.nestedscroll.nestedScroll
  import androidx.compose.ui.platform.LocalContext
 +import androidx.compose.ui.platform.LocalDensity
 +import androidx.compose.ui.platform.testTag
  import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.semantics.role
++import androidx.compose.ui.semantics.semantics
 +import androidx.compose.ui.text.AnnotatedString
 +import androidx.compose.ui.text.TextStyle
  import androidx.compose.ui.text.font.FontFamily
@@ -35,7 +48,14 @@ index 3bf756b..d1c9cda 100644
  import androidx.compose.ui.text.style.TextOverflow
  import androidx.compose.ui.unit.dp
  import androidx.compose.ui.unit.sp
-@@ -75,7 +84,8 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import me.rerere.ui.toast.ToastType
+ import java.io.File
++import kotlin.math.floor
+ import kotlin.math.roundToInt
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.launch
+@@ -75,7 +91,8 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
      val context = LocalContext.current
      val toaster = LocalToaster.current
      val scope = rememberCoroutineScope()
@@ -45,7 +65,7 @@ index 3bf756b..d1c9cda 100644
 
      fun updateDisplaySetting(setting: DisplaySetting) {
          displaySetting = setting
-@@ -254,33 +264,11 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
+@@ -254,33 +271,11 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                      formItem(
                          headlineContent = { Text(stringResource(R.string.setting_display_page_chat_font_family_title)) },
                      ) {
@@ -84,7 +104,7 @@ index 3bf756b..d1c9cda 100644
                              }
                          }
                      }
-@@ -312,13 +300,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
+@@ -312,13 +307,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                                      IconButton(
                                          onClick = {
                                              deleteCustomChatFontInternal(context, displaySetting.chatCustomFontPath)
@@ -99,7 +119,7 @@ index 3bf756b..d1c9cda 100644
                                          }
                                      ) {
                                          Icon(
-@@ -346,21 +328,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
+@@ -346,21 +335,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                              modifier = Modifier.fillMaxWidth(),
                          )
                          // 预览放在凹下去的底色里，和设置项本身区分开
@@ -122,7 +142,7 @@ index 3bf756b..d1c9cda 100644
                      }
                  }
              }
-@@ -424,6 +392,113 @@ private fun ChatFontFamily.toFontFamilyUI(customFontFamily: FontFamily): FontFam
+@@ -424,6 +399,149 @@ private fun ChatFontFamily.toFontFamilyUI(customFontFamily: FontFamily): FontFam
      ChatFontFamily.CUSTOM -> customFontFamily
  }
 
@@ -177,7 +197,7 @@ index 3bf756b..d1c9cda 100644
 +        // Match ConnectedChoiceButtons: the selected item has weight 1.3 and
 +        // every item has 8dp padding on both sides. Measure actual localized
 +        // glyphs (including system font scale and imported font specimens).
-+        val widest = options.maxOf { family ->
++        val widths = options.associateWith { family ->
 +            val label = measure.measure(
 +                AnnotatedString(labels.getValue(family)), style = labelStyle.copy(fontSize = 11.sp),
 +                softWrap = false, maxLines = 1,
@@ -188,39 +208,75 @@ index 3bf756b..d1c9cda 100644
 +            ).size.width
 +            maxOf(label, sample)
 +        }
-+        val cellWidth = maxOf(48.dp, with(density) { widest.toDp() } + 16.dp)
++        val cellWidth = maxOf(48.dp, with(density) { widths.values.max().toDp() } + 16.dp)
 +        val singleRow = maxWidth >= cellWidth * (options.size + 0.3f) + gap * (options.size - 1)
++
++        // A touch-target-only two-column threshold can split complete Latin words
++        // even when all glyphs technically fit once wrapped. Calculate each actual
++        // pair's available pixel widths using its current selected weight, rounded
++        // native padding and gap. An unselected pair has equal weights. Re-evaluate
++        // on selection changes rather than penalizing other pairs with a nonexistent
++        // selected item or allowing a fraction of a pixel to clip a label.
++        val gapPx = with(density) { gap.roundToPx() }
++        val sidePaddingPx = with(density) { 8.dp.roundToPx() }
++        val minimumTargetPx = with(density) { 48.dp.roundToPx() }
++        val twoColumnsFit = options.chunked(2).all { row ->
++            val availablePx = constraints.maxWidth - gapPx * (row.size - 1)
++            val totalWeight = row.size + if (selected in row) 0.3 else 0.0
++            row.all { family ->
++                val weight = if (family == selected) 1.3 else 1.0
++                val allocatedPx = floor(availablePx * weight / totalWeight).toInt()
++                allocatedPx >= maxOf(minimumTargetPx, widths.getValue(family) + 2 * sidePaddingPx)
++            }
++        }
 +        val columns = when {
 +            singleRow -> options.size
-+            maxWidth >= 48.dp * 2.3f + gap -> 2
++            twoColumnsFit -> 2
 +            else -> 1
++        }
++        val choiceContent: @Composable (ChatFontFamily) -> Unit = { family ->
++            Column(horizontalAlignment = Alignment.CenterHorizontally) {
++                Text(
++                    text = "Aa",
++                    modifier = Modifier.testTag("display-font-sample-${family.name}"),
++                    fontFamily = fonts.getValue(family),
++                    style = sampleStyle,
++                )
++                Text(
++                    text = labels.getValue(family),
++                    modifier = Modifier.testTag("display-font-label-${family.name}"),
++                    autoSize = if (singleRow) TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 11.sp) else null,
++                    maxLines = if (singleRow) 1 else Int.MAX_VALUE,
++                    softWrap = !singleRow,
++                    overflow = if (singleRow) TextOverflow.Ellipsis else TextOverflow.Clip,
++                    textAlign = TextAlign.Center,
++                    style = labelStyle,
++                )
++            }
 +        }
 +        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
 +            options.chunked(columns).forEach { row ->
-+                ConnectedChoiceButtons(
-+                    options = row,
-+                    selected = selected,
-+                    onSelect = onSelect,
-+                    minHeight = 64.dp,
-+                ) { family, _ ->
-+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-+                        Text(
-+                            text = "Aa",
-+                            modifier = Modifier.testTag("display-font-sample-${family.name}"),
-+                            fontFamily = fonts.getValue(family),
-+                            style = sampleStyle,
-+                        )
-+                        Text(
-+                            text = labels.getValue(family),
-+                            modifier = Modifier.testTag("display-font-label-${family.name}"),
-+                            autoSize = if (singleRow) TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 11.sp) else null,
-+                            maxLines = if (singleRow) 1 else Int.MAX_VALUE,
-+                            softWrap = !singleRow,
-+                            overflow = if (singleRow) TextOverflow.Ellipsis else TextOverflow.Clip,
-+                            textAlign = TextAlign.Center,
-+                            style = labelStyle,
-+                        )
-+                    }
++                if (row.size == 1) {
++                    // A standalone choice uses the native symmetrical ToggleButton
++                    // shape; connected leading corners only make sense beside a peer.
++                    val family = row.single()
++                    ToggleButton(
++                        checked = family == selected,
++                        onCheckedChange = { if (family != selected) onSelect(family) },
++                        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)
++                            .semantics { role = Role.RadioButton },
++                        colors = ToggleButtonDefaults.colors(
++                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
++                        ),
++                        contentPadding = PaddingValues(horizontal = 8.dp),
++                    ) { choiceContent(family) }
++                } else {
++                    ConnectedChoiceButtons(
++                        options = row,
++                        selected = selected,
++                        onSelect = onSelect,
++                        minHeight = 64.dp,
++                    ) { family, _ -> choiceContent(family) }
 +                }
 +            }
 +        }
@@ -238,18 +294,21 @@ index 3bf756b..d1c9cda 100644
      val extension = displayName.substringAfterLast('.', "")
 diff --git a/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt b/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt
 new file mode 100644
-index 0000000..8b25dac
+index 0000000..7feb518
 --- /dev/null
 +++ b/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt
-@@ -0,0 +1,369 @@
+@@ -0,0 +1,437 @@
 +package me.rerere.rikkahub.ui.pages.setting
 +
 +import android.graphics.Bitmap
++import androidx.compose.foundation.ScrollState
 +import androidx.compose.foundation.layout.Column
 +import androidx.compose.foundation.layout.fillMaxWidth
 +import androidx.compose.foundation.layout.height
 +import androidx.compose.foundation.layout.padding
 +import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
 +import androidx.compose.material3.LocalTextStyle
 +import androidx.compose.material3.MaterialExpressiveTheme
 +import androidx.compose.material3.MaterialTheme
@@ -306,11 +365,13 @@ index 0000000..8b25dac
 +    @get:Rule val ui = createComposeRule()
 +    private val app = InstrumentationRegistry.getInstrumentation().targetContext
 +    private val setting = mutableStateOf(DisplaySetting())
++    private val fixtureHeight = mutableStateOf<Int?>(null)
++    private var fixtureScroll: ScrollState? = null
 +
 +    private fun setPanel(width: Int, height: Int, scale: Float, locale: String, dark: Boolean) {
 +        ui.setContent {
 +            DeviceConfigurationOverride(
-+                DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, height.dp)) then
++                DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, (fixtureHeight.value ?: height).dp)) then
 +                    DeviceConfigurationOverride.FontScale(scale) then
 +                    DeviceConfigurationOverride.Locales(LocaleList(locale))
 +            ) {
@@ -336,8 +397,10 @@ index 0000000..8b25dac
 +    private fun FontFixture() {
 +        val display = setting.value
 +        val fonts = rememberDisplayFontChoices(display)
-+        // The same outer and CardGroup form padding as SettingPreferencesUIPage.
-+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
++        // Match the page's scrolling LazyColumn item and its outer/CardGroup padding.
++        val scroll = rememberScrollState()
++        SideEffect { fixtureScroll = scroll }
++        Column(Modifier.verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp)) {
 +            CardGroup {
 +                formItem(headlineContent = {
 +                    Text(androidx.compose.ui.res.stringResource(R.string.setting_display_page_chat_font_family_title))
@@ -426,17 +489,37 @@ index 0000000..8b25dac
 +        return result
 +    }
 +
++    private fun completeLabel(family: ChatFontFamily, label: String) {
++        val result = layout("display-font-label-${family.name}")
++        assertEquals(label, result.layoutInput.text.text)
++        // Full text can still look wrong if a single short word is split between lines.
++        assertEquals("$label must be one intact line", 1, result.lineCount)
++        assertEquals("$label must retain its native label size", 11f, result.layoutInput.style.fontSize.value, 0.001f)
++        assertEquals("$label must be completely visible on that line", label.length,
++            result.getLineEnd(0, visibleEnd = true))
++        layout("display-font-sample-${family.name}")
++    }
++
 +    private fun labels(expected: List<String>) {
 +        for ((family, label) in ChatFontFamily.entries.zip(expected)) {
-+            val result = layout("display-font-label-${family.name}")
-+            assertEquals(label, result.layoutInput.text.text)
-+            layout("display-font-sample-${family.name}")
++            completeLabel(family, label)
 +        }
 +    }
 +
 +    private fun rowTop(family: ChatFontFamily): Float =
 +        ui.onNodeWithTag("display-font-sample-${family.name}", useUnmergedTree = true)
 +            .fetchSemanticsNode().boundsInRoot.top
++
++    private fun assertTwoRows() {
++        assertEquals(rowTop(ChatFontFamily.DEFAULT), rowTop(ChatFontFamily.SERIF), 2f)
++        assertEquals(rowTop(ChatFontFamily.MONOSPACE), rowTop(ChatFontFamily.CUSTOM), 2f)
++        assertTrue(rowTop(ChatFontFamily.MONOSPACE) > rowTop(ChatFontFamily.DEFAULT))
++    }
++
++    private fun assertFourRows() {
++        val tops = ChatFontFamily.entries.map(::rowTop)
++        assertTrue("four distinct vertical rows required: $tops", tops.zipWithNext().all { (a, b) -> b > a + 2f })
++    }
 +
 +    private fun screenshot(name: String) {
 +        val image = ui.onNodeWithTag("display-font-fixture").captureToImage().asAndroidBitmap()
@@ -454,27 +537,68 @@ index 0000000..8b25dac
 +    @Test fun narrowChineseFontChoicesRemainReadable() {
 +        setPanel(260, 560, 1.5f, "zh-CN", false)
 +        labels(listOf("默认", "衬线体", "等宽字体", "自定义"))
-+        // Smaller width must use multiple rows rather than shrinking to ellipses.
-+        assertTrue(rowTop(ChatFontFamily.MONOSPACE) > rowTop(ChatFontFamily.DEFAULT))
++        // The actual Chinese labels fit two connected choices per row at this scale.
++        assertTwoRows()
 +        ui.onNode(hasText("衬线体") and hasClickAction()).performClick()
 +        ui.runOnIdle { assertEquals(ChatFontFamily.SERIF, setting.value.chatFontFamily) }
 +        labels(listOf("默认", "衬线体", "等宽字体", "自定义"))
++        assertTwoRows()
 +        screenshot("display-narrow-zh-light")
++
++        // The longer second-row label is wider than the old unselected slot when
++        // Custom is chosen on the reference device. Let actual measured fit decide
++        // the layout, but never split a label; selecting Serif must restore 2x2.
++        ui.onNode(hasText("自定义") and hasClickAction()).performClick()
++        ui.runOnIdle { assertEquals(ChatFontFamily.CUSTOM, setting.value.chatFontFamily) }
++        labels(listOf("默认", "衬线体", "等宽字体", "自定义"))
++        val stillTwoRows = kotlin.math.abs(rowTop(ChatFontFamily.DEFAULT) - rowTop(ChatFontFamily.SERIF)) <= 2f
++        if (stillTwoRows) assertTwoRows() else assertFourRows()
++        android.util.Log.i("RikkaFit", "display-font-custom-zh rows=${if (stillTwoRows) 2 else 4}")
++        ui.onNode(hasText("衬线体") and hasClickAction()).performClick()
++        ui.runOnIdle { assertEquals(ChatFontFamily.SERIF, setting.value.chatFontFamily) }
++        labels(listOf("默认", "衬线体", "等宽字体", "自定义"))
++        assertTwoRows()
 +    }
 +
 +    @Test fun enlargedEnglishFontChoicesRemainReadable() {
 +        setPanel(260, 560, 2f, "en-US", true)
-+        labels(listOf("Default", "Serif", "Monospace", "Custom"))
++        val expected = listOf("Default", "Serif", "Monospace", "Custom")
++        labels(expected)
++        assertFourRows()
 +        ui.onNode(hasText("Monospace") and hasClickAction()).performClick()
 +        ui.runOnIdle { assertEquals(ChatFontFamily.MONOSPACE, setting.value.chatFontFamily) }
-+        labels(listOf("Default", "Serif", "Monospace", "Custom"))
++        labels(expected)
++        assertFourRows()
 +        screenshot("display-narrow-en-dark")
++
++        // A shorter real viewport must retain the same font size and allow users
++        // to reach and select *every* item through the page's scroll behavior.
++        ui.runOnIdle { fixtureHeight.value = 240 }
++        ui.waitForIdle()
++        ui.runOnIdle {
++            val scroll = checkNotNull(fixtureScroll)
++            assertTrue("short viewport must have actual scroll range: ${scroll.maxValue}",
++                scroll.maxValue > 0 && scroll.maxValue < Int.MAX_VALUE)
++        }
++        for ((family, label) in ChatFontFamily.entries.zip(expected)) {
++            ui.onNode(hasText(label) and hasClickAction()).performScrollTo().assertIsDisplayed().performClick()
++            ui.runOnIdle { assertEquals(family, setting.value.chatFontFamily) }
++            completeLabel(family, label)
++        }
++        ui.runOnIdle {
++            val scroll = checkNotNull(fixtureScroll)
++            assertTrue("last font must actually be reached by scrolling", scroll.value > 0)
++            android.util.Log.i("RikkaFit", "display-font-scroll scale=2.0 height_dp=240 offset_px=${scroll.value}" +
++                " max_px=${scroll.maxValue} selected=${setting.value.chatFontFamily}")
++        }
 +    }
 +
 +    @Test fun wideLandscapeFontChoicesKeepNativeSingleRow() {
 +        setPanel(620, 300, 1f, "en-US", true)
 +        labels(listOf("Default", "Serif", "Monospace", "Custom"))
-+        assertEquals(rowTop(ChatFontFamily.DEFAULT), rowTop(ChatFontFamily.MONOSPACE), 2f)
++        for (family in ChatFontFamily.entries) {
++            assertEquals(rowTop(ChatFontFamily.DEFAULT), rowTop(family), 2f)
++        }
 +        screenshot("display-wide-en-dark")
 +    }
 +

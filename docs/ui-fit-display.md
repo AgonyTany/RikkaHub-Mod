@@ -20,12 +20,20 @@
 
 源码证据为官方 Google Maven 1.13.1 sources.jar 的 `ParagraphLayoutCache.kt`（layoutWithConstraints/slowCreateTextLayoutResultOrNull）、`LayoutUtils.kt`（finalMaxWidth）、`MultiParagraph.kt`（width=constraints.maxWidth）、`TextLayoutResult.kt`（didOverflowWidth/Height）。修正后必须由新 CI 实际运行全部37个用例并查看三张真实合成截图；本地源级结论与重新组装检查不代表设备 Green。
 
+## 真实截图审验后的整词布局修正
+
+候选 389493280a9bf7677ddf19d94c8facf00e865d93 的 run 52967063951 / device 163993696809 已通过全部37项设备用例，实际 artifact 18331238725 三张 PNG 已下载、核对 SHA-256 并逐张目视。中文浅色 683×1470 和宽英文深色 1077×521 形态清晰；260dp 英文深色、2× 系统字号的 683×1470 图仍可见 Monosp/ace、Custo/m，虽旧测试无裁切和省略，仍不满足整词可读的视觉验收。真实 layout 日志表明英文自然宽分别为 Default 205px、Serif 135px、Monospace 324px、Custom 215px；旧两列内容区域根据选中权重仅有 180/213/246px，切换后 Monospace 为 0..6/6..9 两行、Custom 为 0..5/5..6 两行。三图未因此全部认定视觉合格。
+
+原因是旧两列回退仅验证48dp触控目标，没有验证原字号下实际完整字宽。保留宽屏原四项连接式按钮；两列现在逐对使用真实已解析本地标签11sp与各字体“Aa”样本自然像素宽，计算该行原生1.3/1选择权重、实际像素间隔与双侧8dp padding，向下取整的按钮像素分配必须同时满足完整文字与48dp最小触控目标。仅有实际不足才退单列，不改变字号、不增加可用视口、不跨行强制挤词。中文实际1.5×的等宽字体181px在未选中底对213px可用时仍保持两列；如果选择造成该项真实不足才回退。单列用同一原生 Material3 ToggleButton 的独立对称形状，保留64dp最低高度、原容器色、双侧8dp、RadioButton选择语义和已有回调；连接式组件不改。原页面 LazyColumn 保证纵向可滚动。
+
+现有三个截图测试增加所有原四种字号标签11sp的完整单行、可见文本终止、无溢出/父裁切的严格断言，明确核验中文2×2、窄英文4个独立纵向完整行、宽英文原1×4；中文截图完成后再实际选择自定义、核验每项完整单行并按实际占用保留两列或回退单列，再切回衬线恢复2×2。英文正常560dp高场景先验证并保存同名截图，随后在同一次 Compose setContent 的状态驱动真实240dp短视口中保留可滚动合成面板，实际滚动到并点击每个选项，逐项检查完整文本、原字号和选择状态。RikkaFit日志记录真实滚动范围和偏移，DisplayProof仍仅记录原三张PNG签收。新增生产变更仅限字体选项的行列/独立原生按钮，现有五项设备用例、截图名、聊天比例、字体内容/选择/删除、原主题及权限调用边界均保留。修正后必须再次完成37项设备用例、新图片取回及三张目视方为视觉通过；不能用旧37项绿灯代替此次实证。
+
 ## Android 模拟器门
 
 在真正的 app GitHub Debug 变体中只运行 `DisplayFontUiTest`：
 
-- narrowChineseFontChoicesRemainReadable：260dp、1.5×、中文浅色；文字真实布局无溢出、省略及父裁切，选项仍可点。
-- enlargedEnglishFontChoicesRemainReadable：260dp、2×、英文深色，同样核验。
+- narrowChineseFontChoicesRemainReadable：260dp、1.5×、中文浅色；当前默认及衬线选择均保留2×2完整标签、原字号、无溢出/省略/父裁切，选项仍可点。
+- enlargedEnglishFontChoicesRemainReadable：260×560dp、2×、英文深色，四个独立纵向选项完整单行；同一用例另缩至240dp高验证逐项实际滚动可达、文字完整及选择。
 - wideLandscapeFontChoicesKeepNativeSingleRow：620dp宽布局、1×，英文深色，仍为单行原生连接式选项。
 - importedFontSampleTracksImportedFileNotCurrentChoice：实际使用 APK 内置测试字体文件切换与删除，独立标本更新，非活动选择不重置。
 - chatFontPreviewRatioDoesNotResizeSettings：0.5/1/2×实际预览比值、布局与无误全局变化。
