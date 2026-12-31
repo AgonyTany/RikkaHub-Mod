@@ -49,7 +49,11 @@ def verify(target, version):
     check(app/"utils/CrashHandler.kt", "CrashReport.persist(", "Recovery.freeze(")
     check(app/"ui/activity/SafeModeActivity.kt", "RescuePanel()", "CrashReport.export(")
     check(app/"ui/components/ui/ExtensionSelector.kt", "panel.toggle", "panel.items")
-    check(app/"service/ChatService.kt", "NetworkReason.describe(")
+    # Keep upstream's localized retry reason and counters; the mod must not reclassify it.
+    chat = check(app/"service/ChatService.kt", "R.string.chat_generation_network_disconnected",
+                 "R.string.chat_generation_network_retrying,\n            context.getString(reason),",
+                 "attempt.retry,", "attempt.maxRetries,")
+    require("NetworkReason.describe(" not in chat, "retry wording must come from upstream")
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':

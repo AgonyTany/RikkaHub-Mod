@@ -68,7 +68,7 @@ index 795d183..35999cc 100644
  )
 
 diff --git a/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt b/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
-index 189f05e..6ae5360 100644
+index 189f05e..290aa9f 100644
 --- a/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
 @@ -753,7 +753,10 @@ class ChatService(
@@ -83,14 +83,3 @@ index 189f05e..6ae5360 100644
              senderName = if (turn.assistant.useAssistantAvatar) {
                  turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
              } else {
-@@ -978,7 +981,9 @@ class ChatService(
-         }
-         return context.getString(
-             R.string.chat_generation_network_retrying,
--            context.getString(reason),
-+            if (reason == R.string.chat_generation_network_disconnected) {
-+                me.rerere.mod.NetworkReason.describe(context, cause)
-+            } else context.getString(reason),
-             attempt.retry,
-             attempt.maxRetries,
-         )

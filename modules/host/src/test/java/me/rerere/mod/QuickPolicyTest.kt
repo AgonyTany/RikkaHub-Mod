@@ -7,10 +7,6 @@ import me.rerere.mod.plugins.*
 import me.rerere.mod.runtime.*
 import org.junit.Assert.*
 import org.junit.Test
-import java.io.IOException
-import java.io.EOFException
-import java.net.SocketException
-import javax.net.ssl.SSLHandshakeException
 
 class QuickPolicyTest {
     @Test fun allCategoriesAndDisabledVisible() {
@@ -36,11 +32,5 @@ class QuickPolicyTest {
         assertFalse(selected.isExecuted);assertSame(history,payload.start(history,tools))
         val normal=TurnDispatch.resolve(TurnTags.EMPTY,UsageMode.MIXED,UsageMode.MIXED,emptySet(),enabled)
         assertEquals(enabled,normal.plugins);assertSame(history,normal.prepare(plan,true){""}.start(history,tools))
-    }
-    @Test fun networkCausesAreDistinct() {
-        assertEquals(R.string.mod_net_handshake,NetworkReason.resource(IOException(SSLHandshakeException("test"))))
-        assertEquals(R.string.mod_net_reset,NetworkReason.resource(SocketException("Connection reset")))
-        assertEquals(R.string.mod_net_eof,NetworkReason.resource(EOFException()))
-        assertEquals(R.string.mod_net_other,NetworkReason.resource(IOException("unrelated")))
     }
 }

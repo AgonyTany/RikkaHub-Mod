@@ -28,6 +28,29 @@ class MarketTest {
         } finally {dir.deleteRecursively()}
     }
 
+    @Test fun detailInstallAndUpgradeHaveDifferentEligibility() {
+        val dir=Files.createTempDirectory("market-detail").toFile()
+        try {
+            val repo=Marketplace.DEFAULT
+            val item=Marketplace.parse(repo,data).single()
+            val installed=Installed("a".repeat(64),origin=repo,catalog=true)
+            val row=PluginRow(item.spec.copy(version="0.9.0"),installed,me.rerere.mod.runtime.Identity(item.spec.id,"b".repeat(64)))
+            val market=Marketplace(dir){data}
+            fun allowed(old:PluginRow?, cached:Boolean, listing:Listing=item):Boolean {
+                val result=CatalogResult(listOf(listing),cached)
+                val updates=market.updateList(LibraryState(listOfNotNull(old)),repo,result)
+                return listing.canInstallFromDetails(old,updates)
+            }
+            assertTrue(allowed(null,true)) // A cached index does not disallow first install.
+            assertFalse(allowed(null,false,item.copy(spec=item.spec.copy(api=999))))
+            assertTrue(allowed(row,false))
+            assertFalse(allowed(row,true))
+            assertFalse(allowed(row.copy(version=installed.copy(catalog=false)),false))
+            assertFalse(allowed(row.copy(spec=item.spec),false))
+            assertFalse(allowed(row.copy(spec=item.spec.copy(version="2.0.0")),false))
+        } finally {dir.deleteRecursively()}
+    }
+
     @Test fun updatesOnlyFromOriginalFreshCatalog() {
         val folder=Files.createTempDirectory("market-policy").toFile()
         try {

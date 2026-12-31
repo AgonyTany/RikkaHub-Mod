@@ -115,13 +115,15 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
             } else if(selected!=null) {
                 val spec=selected.spec
                 val old=state.rows.find {it.spec.id==spec.id}
+                val allowed=selected.canInstallFromDetails(old,updates)
                 val label=when {
                     !selected.compatible -> R.string.market_incompatible
                     old==null -> R.string.mod_install
                     old.version.origin!=repo -> R.string.market_other
                     old.version.pinned -> R.string.mod_pinned
-                    PluginManifest.meets(old.spec.version,spec.version) -> R.string.market_installed
-                    else -> R.string.market_update
+                    allowed -> R.string.market_update
+                    data?.cached==true && old.version.catalog && !PluginManifest.meets(old.spec.version,spec.version) -> R.string.market_cached
+                    else -> R.string.market_installed
                 }
                 item {Text(spec.name,style=MaterialTheme.typography.headlineSmall);Text("${selected.author} · ${spec.version}");Text(repo,style=MaterialTheme.typography.bodySmall)}
                 item {Text(spec.description.orEmpty())}
@@ -132,7 +134,7 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
                     if(spec.dependencies.isNotEmpty()) Text(stringResource(R.string.mod_requires)+": "+spec.dependencies.entries.joinToString())
                 }}}
                 item {Text(stringResource(R.string.market_changes),style=MaterialTheme.typography.titleMedium);Text(selected.changes)}
-                item {Button(modifier=Modifier.testTag("market-install"),enabled=!pending && label in setOf(R.string.mod_install,R.string.market_update),onClick={
+                item {Button(modifier=Modifier.testTag("market-install"),enabled=!pending && allowed,onClick={
                     pending=true;failed=false
                     scope.launch {
                         try {

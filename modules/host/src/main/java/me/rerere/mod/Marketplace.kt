@@ -9,6 +9,8 @@ import me.rerere.mod.runtime.Access
 
 internal data class Listing(val repo:String,val spec:PluginManifest,val tag:String,val sha:String,val author:String,val changes:String) {
     val compatible get() = spec.api==PLUGIN_API && spec.permissions.all { key->Access.entries.any { it.key==key } }
+    // New installs may use a cached listing; upgrades must pass the same policy as the batch.
+    fun canInstallFromDetails(old:PluginRow?,updates:List<Listing>) = compatible && (old==null || this in updates)
     fun verified(data:ByteArray):ByteArray {
         require(compatible && data.digest()==sha && PluginPackage.read(data).spec==spec) { "Catalog/package mismatch" }
         return data
