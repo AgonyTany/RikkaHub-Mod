@@ -46,6 +46,8 @@ def verify(target, version):
     check(app/"ui/pages/backup/tabs/ImportExportTab.kt", "BackupJobs.start(", "BackupJobs.cancel()")
     check(target/"mod/host/src/main/AndroidManifest.xml", "BackupService", 'android:exported="false"')
     check(app/"ui/activity/SafeModeActivity.kt", "ArchiveImport.stage(", "restoreLocal(archive)")
+    check(app/"utils/CrashHandler.kt", "CrashReport.persist(", "Recovery.freeze(")
+    check(app/"ui/activity/SafeModeActivity.kt", "RescuePanel()", "CrashReport.export(")
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':

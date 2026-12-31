@@ -61,13 +61,23 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
     private fun activate() {
         if (!paused) registry.enableAll(rows.filterValues { it.version.enabled }.keys)
     }
-    @Synchronized fun load() {
+    @Synchronized fun emergencyPause() {
+        registry.disableAll()
+        paused=true
+        load(true)
+        paused=true
+        write();announce()
+    }
+    @Synchronized fun disableForRecovery(id:String) = transaction {
+        check(paused);syncDisabled(id)
+    }
+    @Synchronized fun load(forcePaused:Boolean = false) {
         if (loaded) return
         if (!index.exists()) { loaded=true;return }
         try {
             val data=Json.parseToJsonElement(index.inputStream().use { it.bounded(512*1024) }.decodeToString()).jsonObject
             require(data.getValue("schema").jsonPrimitive.int==1)
-            paused=data.getValue("paused").jsonPrimitive.boolean
+            paused=forcePaused || data.getValue("paused").jsonPrimitive.boolean
             val items=data.getValue("items").jsonArray
             require(items.size<=128)
             quarantine.clear()
@@ -166,5 +176,5 @@ internal object Libraries {
     fun assets(actor:Identity) = checkNotNull(library).assets(actor)
     @Synchronized fun get(context:Context): PluginLibrary = library ?: PluginLibrary(
         File(context.applicationContext.filesDir,"plugins"),PluginHost.registry,PluginHost.scripts(context)
-    ).also { library=it }
+    ).also { if(Recovery.blocked(context)) it.emergencyPause();library=it }
 }

@@ -92,4 +92,9 @@
     <string name="mod_backup_done">备份完成</string>
     <string name="mod_backup_cancelled">已取消备份</string>
     <string name="mod_backup_failure">备份失败，请检查空间和文件权限</string>
+    <string name="mod_safe_plugins">停用并管理插件</string>
+    <string name="mod_safe_desc">第三方插件已暂停。可单独禁用或回滚有问题的插件，进入应用后再从插件管理页重新启用。</string>
+    <string name="mod_safe_export">导出完整崩溃报告</string>
+    <string name="mod_safe_done">报告已导出，请在分享前检查隐私信息。</string>
+    <string name="mod_safe_failure">导出崩溃报告失败</string>
 </resources>

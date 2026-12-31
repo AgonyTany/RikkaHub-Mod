@@ -150,7 +150,7 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
             if (state.error) item { Text(stringResource(R.string.mod_unsafe),color=MaterialTheme.colorScheme.error) }
             if (row==null) {
                 item { ListItem(headlineContent={ Text(stringResource(R.string.mod_master)) },trailingContent={
-                    Switch(!state.paused,{ enabled -> modify { lib.pause(!enabled) } },Modifier.testTag("master"),enabled=!busy)
+                    Switch(!state.paused,{ enabled -> modify { if(enabled) Recovery.resume(context,lib) else lib.pause(true) } },Modifier.testTag("master"),enabled=!busy)
                 }) }
                 if (state.rows.isNotEmpty()) {
                 item { FilledTonalButton(onClick={modal="install"},enabled=!busy,modifier=Modifier.testTag("install")) {Text(installLabel)} }
