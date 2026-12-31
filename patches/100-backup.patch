@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt b/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt
-index 957c11e..c0791a0 100644
+index 957c11e..1a7945c 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt
 @@ -43,11 +43,15 @@ class BackupManager(
@@ -64,7 +64,20 @@ index 957c11e..c0791a0 100644
                          for (entry in zip.entries()) {
                              currentCoroutineContext().ensureActive()
                              if (entry.isDirectory) continue
-@@ -133,6 +149,10 @@ class BackupManager(
+@@ -123,7 +139,11 @@ class BackupManager(
+                             }
+                             zip.getInputStream(entry).use { input ->
+                                 FileOutputStream(target).use { output ->
+-                                    input.copyTo(output)
++                                    require(entry.size >= 0 && entry.size < staging.usableSpace - 32L * 1024 * 1024)
++                                    val checksum = java.util.zip.CRC32()
++                                    val checked = java.util.zip.CheckedInputStream(input, checksum)
++                                    val copied = me.rerere.mod.BackupCopy.transfer(checked, output, entry.size)
++                                    require(copied == entry.size && checksum.value == entry.crc) { "Backup entry integrity check failed" }
+                                     output.fd.sync()
+                                 }
+                             }
+@@ -133,6 +153,10 @@ class BackupManager(
                      require(restoredEntries > 0) { "No selected data found in the backup" }
                      require(!stagedWal.exists() || stagedDatabase.exists()) { "Backup WAL has no matching database" }
                      if (stagedDatabase.exists()) {
@@ -75,7 +88,7 @@ index 957c11e..c0791a0 100644
                          DatabaseBackup.normalize(context, stagedDatabase)
                          // Reject unsupported schemas before publishing; run supported old migrations on the copy.
                          val room = AppDatabaseFactory.create(context, stagedDatabase.absolutePath)
-@@ -141,6 +161,7 @@ class BackupManager(
+@@ -141,6 +165,7 @@ class BackupManager(
                          } finally {
                              room.close()
                          }
@@ -83,7 +96,7 @@ index 957c11e..c0791a0 100644
                          DatabaseBackup.removeSidecars(stagedDatabase)
                      }
 
-@@ -158,7 +179,7 @@ class BackupManager(
+@@ -158,7 +183,7 @@ class BackupManager(
                      currentCoroutineContext().ensureActive()
                      restore.publish(staging)
                  } finally {
@@ -92,6 +105,19 @@ index 957c11e..c0791a0 100644
                  }
              }
          }
+@@ -193,9 +218,10 @@ class BackupManager(
+         return true
+     }
+
+-    private fun addFile(zip: ZipOutputStream, file: File, name: String) {
++    private suspend fun addFile(zip: ZipOutputStream, file: File, name: String) {
+         zip.putNextEntry(ZipEntry(name))
+-        file.inputStream().use { it.copyTo(zip) }
++        val length = file.length()
++        file.inputStream().use { check(me.rerere.mod.BackupCopy.transfer(it, zip, length) == length) }
+         zip.closeEntry()
+     }
+
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/sync/PendingRestore.kt b/app/src/main/java/me/rerere/rikkahub/data/sync/PendingRestore.kt
 index d209770..81e6c6c 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/sync/PendingRestore.kt
@@ -162,7 +188,7 @@ index 4bc762c..641abe4 100644
              settings.copy(
                  backupReminderConfig = settings.backupReminderConfig.copy(
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
-index 951bd5e..2daa622 100644
+index 951bd5e..232b6a0 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
 @@ -24,6 +24,17 @@ import androidx.compose.ui.unit.dp
@@ -254,7 +280,7 @@ index 951bd5e..2daa622 100644
 +                                    FileInputStream(exportFile).use { input ->
 +                                        if (full) FullBackup.write(input,output,checkNotNull(password).first) { bytes ->
 +                                            ensureActive(); report = "${bytes * 100 / exportFile.length().coerceAtLeast(1)}%"
-+                                        } else input.copyTo(output)
++                                        } else me.rerere.mod.BackupCopy.transfer(input,output,exportFile.length()) { report = "${it / 1048576} MiB" }
 +                                    }
 +                                }
 +                            }
@@ -304,7 +330,7 @@ index 951bd5e..2daa622 100644
                  isRestoring = true
                  runCatching {
                      when (importType) {
-@@ -109,17 +182,54 @@ fun ImportExportTab(
+@@ -109,17 +182,56 @@ fun ImportExportTab(
                              val tempFile =
                                  File(context.cacheDir, "temp_restore_${System.currentTimeMillis()}.zip")
 
@@ -316,7 +342,9 @@ index 951bd5e..2daa622 100644
 +                                val files = WebDavConfig.BackupItem.FILES in selectedBackupItems
 +                                val portable = withContext(Dispatchers.IO) {
 +                                    requireNotNull(context.contentResolver.openInputStream(sourceUri)).use { input ->
-+                                        FileOutputStream(tempFile).use { input.copyTo(it) }
++                                        FileOutputStream(tempFile).use { out ->
++                                            me.rerere.mod.BackupCopy.transfer(input,out,context.cacheDir.usableSpace-32L*1024*1024) { report="${it / 1048576} MiB" }
++                                        }
 +                                    }
 +                                    java.util.zip.ZipFile(tempFile).use { archive ->
 +                                        when {
@@ -369,7 +397,7 @@ index 951bd5e..2daa622 100644
                          }
 
                          "chatbox" -> {
-@@ -171,6 +281,7 @@ fun ImportExportTab(
+@@ -171,6 +283,7 @@ fun ImportExportTab(
                          onShowRestartDialog()
                      }
                  }.onFailure { e ->
@@ -377,12 +405,12 @@ index 951bd5e..2daa622 100644
                      e.printStackTrace()
                      toaster.show(
                          context.getString(R.string.backup_page_restore_failed, e.message ?: ""),
-@@ -202,14 +313,23 @@ fun ImportExportTab(
+@@ -202,14 +315,23 @@ fun ImportExportTab(
                      WebDavConfig.BackupItem.FILES -> stringResource(R.string.backup_page_files)
                  }
              }
-+            if ((isExporting || isRestoring) && report.isNotBlank()) item(
-+                headlineContent = { Text(report) },
++            if (isExporting || isRestoring) item(
++                headlineContent = { Text(report.ifBlank { stringResource(if (isRestoring) R.string.backup_page_importing else R.string.backup_page_exporting) }) },
 +                trailingContent = { TextButton(onClick={operation?.cancel()}) { Text(stringResource(R.string.cancel)) } },
 +            )
 +            if (saved) item(
@@ -408,7 +436,7 @@ index 951bd5e..2daa622 100644
                  headlineContent = { Text(stringResource(R.string.backup_page_local_backup_export)) },
                  supportingContent = {
                      Text(
-@@ -224,7 +344,7 @@ fun ImportExportTab(
+@@ -224,7 +346,7 @@ fun ImportExportTab(
              )
 
              item(
@@ -417,7 +445,7 @@ index 951bd5e..2daa622 100644
                      {
                          showImportConfirmDialog = true
                      }
-@@ -249,7 +369,7 @@ fun ImportExportTab(
+@@ -249,7 +371,7 @@ fun ImportExportTab(
              title = { Text(stringResource(R.string.backup_page_import_from_other_app)) },
          ) {
              item(
@@ -426,7 +454,7 @@ index 951bd5e..2daa622 100644
                      {
                          importType = "deepseek"
                          openDocumentLauncher.launch(arrayOf("application/zip"))
-@@ -265,7 +385,7 @@ fun ImportExportTab(
+@@ -265,7 +387,7 @@ fun ImportExportTab(
              )
 
              item(
@@ -435,7 +463,7 @@ index 951bd5e..2daa622 100644
                      {
                          importType = "chatbox"
                          openDocumentLauncher.launch(arrayOf("application/zip"))
-@@ -279,7 +399,7 @@ fun ImportExportTab(
+@@ -279,7 +401,7 @@ fun ImportExportTab(
              )
 
              item(
@@ -444,3 +472,56 @@ index 951bd5e..2daa622 100644
                      {
                          importType = "cherry"
                          openDocumentLauncher.launch(arrayOf("application/zip"))
+diff --git a/app/src/test/java/me/rerere/rikkahub/data/sync/PendingRestoreTest.kt b/app/src/test/java/me/rerere/rikkahub/data/sync/PendingRestoreTest.kt
+index 3e4f0b4..1b09972 100644
+--- a/app/src/test/java/me/rerere/rikkahub/data/sync/PendingRestoreTest.kt
++++ b/app/src/test/java/me/rerere/rikkahub/data/sync/PendingRestoreTest.kt
+@@ -173,5 +173,48 @@ class PendingRestoreTest {
+         }
+     }
+
++    private fun stageTrees() {
++        val r=restore();val tmp=r.createStagingDirectory()
++        write(database(),"old database")
++        write(File(temporary.root,"files/workspaces/one/files/original"),"old")
++        write(File(temporary.root,"files/plugins/index.json"),"old plugin")
++        write(File(tmp,"payload/files/workspaces/one/files/next"),"new")
++        write(File(tmp,"payload/files/plugins/index.json"),"new plugin")
++        write(File(tmp,"payload/database/rikka_hub"),"new database")
++        write(File(tmp,"settings.json"),"next settings")
++        val outside=write(File(temporary.root,"unrelated/keep"),"untouched")
++        java.nio.file.Files.createSymbolicLink(File(temporary.root,"files/workspaces/one/link").toPath(),outside.parentFile.toPath())
++        r.publish(tmp)
++    }
++
++    @Test fun rollbackRestoresBothTreesAndDatabase() = runBlocking {
++        stageTrees()
++        try {
++            restore().apply {
++                assertEquals("new plugin",File(temporary.root,"files/plugins/index.json").readText())
++                assertTrue(File(temporary.root,"files/workspaces/one/files/next").isFile)
++                throw IOException("synthetic disk failure")
++            }
++            error("failure expected")
++        } catch (_: RestoreFailedException) {
++            assertEquals("old database",database().readText())
++            assertEquals("old plugin",File(temporary.root,"files/plugins/index.json").readText())
++            assertEquals("old",File(temporary.root,"files/workspaces/one/files/original").readText())
++            assertFalse(File(temporary.root,"files/workspaces/one/files/next").exists())
++            assertEquals("untouched",File(temporary.root,"unrelated/keep").readText())
++        }
++    }
++
++    @Test fun resumeReplacedTreesAndCleanWithoutFollowingLinks() = runBlocking {
++        stageTrees()
++        try { restore().apply { throw SimulatedProcessDeath() } } catch (_: SimulatedProcessDeath) {}
++        assertTrue(restore().apply { assertEquals("next settings",it) })
++        assertFalse(restore().apply { error("duplicate restore") })
++        assertEquals("untouched",File(temporary.root,"unrelated/keep").readText())
++        assertEquals("new",File(temporary.root,"files/workspaces/one/files/next").readText())
++        assertFalse(File(temporary.root,"files/workspaces/one/files/original").exists())
++        assertEquals("new plugin",File(temporary.root,"files/plugins/index.json").readText())
++    }
++
+     private class SimulatedProcessDeath : Error()
+ }
