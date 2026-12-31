@@ -174,6 +174,89 @@ index d209770..81e6c6c 100644
              path.startsWith("files/") -> resolveInside(filesDir, path.removePrefix("files/"))
              else -> error("Invalid restore path: $path")
          }
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/activity/SafeModeActivity.kt b/app/src/main/java/me/rerere/rikkahub/ui/activity/SafeModeActivity.kt
+index fb87508..2f58422 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/activity/SafeModeActivity.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/activity/SafeModeActivity.kt
+@@ -70,6 +70,11 @@ import me.rerere.rikkahub.ui.hooks.writeStringPreference
+ import me.rerere.rikkahub.ui.theme.RikkahubTheme
+ import me.rerere.rikkahub.RouteActivity
+ import me.rerere.rikkahub.utils.CrashHandler
++import me.rerere.rikkahub.utils.SecretCipher
++import me.rerere.mod.ArchiveImport
++import me.rerere.mod.BackupPassword
++import me.rerere.mod.R as ModR
++import kotlinx.coroutines.CompletableDeferred
+ import org.koin.android.ext.android.inject
+ import java.io.File
+ import java.time.LocalDateTime
+@@ -106,6 +111,48 @@ class SafeModeActivity : ComponentActivity() {
+                 val busy = exporting || importing
+                 val scope = rememberCoroutineScope()
+                 val context = LocalContext.current
++                var request by remember { mutableStateOf<CompletableDeferred<Pair<CharArray,Boolean>?>?>(null) }
++                var confirmFull by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
++                request?.let { q ->
++                    me.rerere.mod.BackupPrompt(false, { q.complete(null) }) { chars,keep ->
++                        if (!q.complete(chars to keep)) chars.fill('\u0000')
++                    }
++                }
++                confirmFull?.let { q ->
++                    me.rerere.ui.components.RikkaConfirmDialog(
++                        show=true,title=stringResource(ModR.string.mod_backup_full_restore),
++                        confirmText=stringResource(R.string.confirm),dismissText=stringResource(R.string.cancel),
++                        onConfirm={q.complete(true)},onDismiss={q.complete(false)}
++                    ) { Text(stringResource(ModR.string.mod_backup_restore_desc)) }
++                }
++                suspend fun restoreLocal(file:File) {
++                    val kind=withContext(Dispatchers.IO) { ArchiveImport.inspect(file) }
++                    if(kind==ArchiveImport.Format.ORIGINAL) {
++                        backupManager.stageRestore(file,true,true)
++                        return
++                    }
++                    if(kind==ArchiveImport.Format.FULL) {
++                        val q=CompletableDeferred<Boolean>();confirmFull=q
++                        try { if(!q.await()) throw CancellationException() } finally {confirmFull=null;q.cancel()}
++                    }
++                    var stored=withContext(Dispatchers.IO) { BackupPassword.load(context,SecretCipher::decrypt) }
++                    while(true) {
++                        val pair=stored?.let { it to false } ?: run {
++                            val q=CompletableDeferred<Pair<CharArray,Boolean>?>();request=q
++                            try {q.await() ?: throw CancellationException()} finally {request=null;q.cancel()}
++                        }
++                        stored=null
++                        try {
++                            ArchiveImport.stage(file,context.cacheDir,kind,pair.first) { plain,complete ->
++                                backupManager.stageRestore(plain,true,true,pair.first,complete)
++                            }
++                            if(pair.second) withContext(Dispatchers.IO) { runCatching { BackupPassword.remember(context,pair.first,SecretCipher::encrypt) } }
++                            return
++                        } catch (_:javax.crypto.AEADBadTagException) {
++                            Toast.makeText(context,ModR.string.mod_backup_wrong,Toast.LENGTH_SHORT).show()
++                        } finally {pair.first.fill('\u0000')}
++                    }
++                }
+                 // 崩溃后进不去主界面时的兜底：导出和备份页一样的完整备份包，之后能在备份页正常导入
+                 val exportLauncher = rememberLauncherForActivityResult(
+                     ActivityResultContracts.CreateDocument("application/zip")
+@@ -153,7 +200,7 @@ class SafeModeActivity : ComponentActivity() {
+                                     try {
+                                         val input = contentResolver.openInputStream(uri)
+                                             ?: error("Cannot open the selected file")
+-                                        input.use { file.outputStream().use { output -> it.copyTo(output) } }
++                                        input.use { stream -> file.outputStream().use { output -> me.rerere.mod.BackupCopy.transfer(stream,output,cacheDir.usableSpace-32L*1024*1024) } }
+                                     } catch (e: Throwable) {
+                                         file.delete()
+                                         throw e
+@@ -161,7 +208,7 @@ class SafeModeActivity : ComponentActivity() {
+                                 }
+                             }
+                             try {
+-                                backupManager.stageRestore(archive, includeDatabase = true, includeFiles = true)
++                                restoreLocal(archive)
+                             } finally {
+                                 archive.delete()
+                             }
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/BackupVM.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/BackupVM.kt
 index 4bc762c..641abe4 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/BackupVM.kt
@@ -188,7 +271,7 @@ index 4bc762c..641abe4 100644
              settings.copy(
                  backupReminderConfig = settings.backupReminderConfig.copy(
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
-index 951bd5e..956796d 100644
+index 951bd5e..86b6825 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
 @@ -24,6 +24,18 @@ import androidx.compose.ui.unit.dp
@@ -354,7 +437,7 @@ index 951bd5e..956796d 100644
                  isRestoring = true
                  runCatching {
                      when (importType) {
-@@ -109,17 +190,56 @@ fun ImportExportTab(
+@@ -109,17 +190,50 @@ fun ImportExportTab(
                              val tempFile =
                                  File(context.cacheDir, "temp_restore_${System.currentTimeMillis()}.zip")
 
@@ -370,12 +453,10 @@ index 951bd5e..956796d 100644
 +                                            me.rerere.mod.BackupCopy.transfer(input,out,context.cacheDir.usableSpace-32L*1024*1024) { report="${it / 1048576} MiB" }
 +                                        }
 +                                    }
-+                                    java.util.zip.ZipFile(tempFile).use { archive ->
-+                                        when {
-+                                            archive.getEntry(FullBackup.ENTRY)!=null -> 2
-+                                            db && archive.getEntry(SshSnapshot.ENTRY)!=null -> 1
-+                                            else -> 0
-+                                        }
++                                    when (me.rerere.mod.ArchiveImport.inspect(tempFile)) {
++                                        me.rerere.mod.ArchiveImport.Format.FULL -> 2
++                                        me.rerere.mod.ArchiveImport.Format.SSH -> if (db) 1 else 0
++                                        else -> 0
 +                                    }
                                  }
 -                            }
@@ -397,17 +478,13 @@ index 951bd5e..956796d 100644
 +                                        val password = key(false,retry)
 +                                        try {
 +                                            if (portable==2) {
-+                                                val plain = File(context.cacheDir,"full-${java.util.UUID.randomUUID()}.zip")
-+                                                try {
-+                                                    withContext(Dispatchers.IO) {
-+                                                        FullBackup.read(tempFile,plain,password.first) { bytes ->
-+                                                            ensureActive();report="${bytes / 1048576} MiB"
-+                                                        }
-+                                                    }
-+                                                    manager.stageRestore(plain,true,true,password.first,true) { bytes ->
++                                                me.rerere.mod.ArchiveImport.stage(tempFile,context.cacheDir,
++                                                    me.rerere.mod.ArchiveImport.Format.FULL,password.first,
++                                                    { bytes -> report="${bytes / 1048576} MiB" }) { plain, complete ->
++                                                    manager.stageRestore(plain,true,true,password.first,complete) { bytes ->
 +                                                        report="${bytes / 1048576} MiB"
 +                                                    }
-+                                                } finally { plain.delete() }
++                                                }
 +                                            } else manager.stageRestore(tempFile,db,files,password.first)
 +                                            rememberKey(password)
 +                                            break
@@ -421,7 +498,7 @@ index 951bd5e..956796d 100644
                          }
 
                          "chatbox" -> {
-@@ -171,6 +291,7 @@ fun ImportExportTab(
+@@ -171,6 +285,7 @@ fun ImportExportTab(
                          onShowRestartDialog()
                      }
                  }.onFailure { e ->
@@ -429,7 +506,7 @@ index 951bd5e..956796d 100644
                      e.printStackTrace()
                      toaster.show(
                          context.getString(R.string.backup_page_restore_failed, e.message ?: ""),
-@@ -202,14 +323,23 @@ fun ImportExportTab(
+@@ -202,14 +317,23 @@ fun ImportExportTab(
                      WebDavConfig.BackupItem.FILES -> stringResource(R.string.backup_page_files)
                  }
              }
@@ -460,7 +537,7 @@ index 951bd5e..956796d 100644
                  headlineContent = { Text(stringResource(R.string.backup_page_local_backup_export)) },
                  supportingContent = {
                      Text(
-@@ -224,7 +354,7 @@ fun ImportExportTab(
+@@ -224,7 +348,7 @@ fun ImportExportTab(
              )
 
              item(
@@ -469,7 +546,7 @@ index 951bd5e..956796d 100644
                      {
                          showImportConfirmDialog = true
                      }
-@@ -249,7 +379,7 @@ fun ImportExportTab(
+@@ -249,7 +373,7 @@ fun ImportExportTab(
              title = { Text(stringResource(R.string.backup_page_import_from_other_app)) },
          ) {
              item(
@@ -478,7 +555,7 @@ index 951bd5e..956796d 100644
                      {
                          importType = "deepseek"
                          openDocumentLauncher.launch(arrayOf("application/zip"))
-@@ -265,7 +395,7 @@ fun ImportExportTab(
+@@ -265,7 +389,7 @@ fun ImportExportTab(
              )
 
              item(
@@ -487,7 +564,7 @@ index 951bd5e..956796d 100644
                      {
                          importType = "chatbox"
                          openDocumentLauncher.launch(arrayOf("application/zip"))
-@@ -279,7 +409,7 @@ fun ImportExportTab(
+@@ -279,7 +403,7 @@ fun ImportExportTab(
              )
 
              item(
