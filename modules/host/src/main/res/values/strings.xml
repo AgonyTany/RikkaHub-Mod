@@ -119,4 +119,5 @@
     <string name="mod_net_http">HTTP protocol error</string>
     <string name="mod_net_socket">Connection interrupted</string>
     <string name="mod_net_other">Network request failed</string>
+    <string name="market_batch">Update all from this source</string>
 </resources>

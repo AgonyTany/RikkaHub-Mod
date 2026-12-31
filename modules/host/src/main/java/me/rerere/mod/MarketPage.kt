@@ -19,7 +19,7 @@ import me.rerere.mod.runtime.Access
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:Marketplace?=null,
+internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:Marketplace?=null, library:PluginLibrary?=null,
                         download:(Listing)->ByteArray={it.download()},install:(Listing,ByteArray)->Unit) {
     val app=LocalContext.current.applicationContext
     val catalog=remember { custom ?: Marketplace(File(app.filesDir,"mod-market")) }
@@ -34,8 +34,46 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<Category?>(null) }
     var pending by remember { mutableStateOf(false) }
+    var review by remember { mutableStateOf<List<Listing>>(emptyList()) }
+    var summary by remember { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }
     val selected=listing
+    val updates=data?.let { catalog.updateList(state,repo,it) }.orEmpty()
+    if(review.isNotEmpty() && library!=null) {
+        val batch=review
+        me.rerere.ui.components.RikkaConfirmDialog(true,stringResource(R.string.market_batch),stringResource(R.string.mod_confirm),stringResource(R.string.mod_cancel),
+            onConfirm={
+                review=emptyList();pending=true;failed=false;summary=""
+                scope.launch {
+                    var done=0
+                    try {
+                        for(item in batch) {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    val verified=item.verified(download(item))
+                                    ensureActive()
+                                    library.install(verified,item.repo,item.spec.id,catalog=true)
+                                }
+                                done++
+                            } catch (e:CancellationException) {throw e} catch (_:Exception) {failed=true}
+                        }
+                    } finally {
+                        pending=false;summary="$done / ${batch.size}"
+                    }
+                }
+            },onDismiss={review=emptyList()}) {
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text(repo);Text(stringResource(R.string.mod_notice))
+                for(item in batch) {
+                    Text(item.spec.name+" · "+item.spec.version,style=MaterialTheme.typography.titleMedium)
+                    Text(item.changes)
+                    val previous=state.rows.singleOrNull {it.spec.id==item.spec.id}?.spec?.permissions.orEmpty()
+                    val added=item.spec.permissions-previous.toSet()
+                    if(added.isNotEmpty()) Text(stringResource(R.string.mod_changes)+": "+Access.entries.filter { it.key in added }.map { permissionName(it) }.joinToString(),color=MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
     fun leave() { when {edit->edit=false;selected!=null->listing=null;else->back()} }
     BackHandler {leave()}
     fun change(next:List<String>,select:String) {
@@ -55,7 +93,7 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
     }
     Scaffold(topBar={TopAppBar(title={Text(stringResource(if(edit) R.string.market_sources else R.string.market_title))},
         navigationIcon={PluginBack {leave()}},actions={
-            if(!edit && selected==null) TextButton(onClick={edit=true},modifier=Modifier.testTag("sources")) {Text(stringResource(R.string.market_sources))}
+            if(!edit && selected==null && !pending) TextButton(onClick={edit=true},modifier=Modifier.testTag("sources")) {Text(stringResource(R.string.market_sources))}
         })}) { padding ->
         key(edit,repo,selected) {LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             if(pending || (!edit && data==null && !failed)) item {LinearProgressIndicator(Modifier.fillMaxWidth())}
@@ -106,8 +144,10 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
             } else {
                 item {Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                     Text(repo,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-                    TextButton(onClick={revision++},enabled=data!=null || failed){Text(stringResource(R.string.market_refresh))}
+                    TextButton(onClick={revision++},enabled=!pending && (data!=null || failed)){Text(stringResource(R.string.market_refresh))}
                 }}
+                if (summary.isNotBlank()) item {Text(stringResource(R.string.market_batch)+" · "+summary)}
+                if (updates.isNotEmpty() && library!=null) item { FilledTonalButton(onClick={review=updates},enabled=!pending,modifier=Modifier.testTag("batch")) {Text(stringResource(R.string.market_batch)+" (${updates.size})")} }
                 if(data?.cached==true) item {Text(stringResource(R.string.market_cached),color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 item { OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().testTag("market-search"),singleLine=true,placeholder={Text(stringResource(R.string.market_search))}) }
                 item {Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -120,7 +160,7 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
                 }
                 if(data!=null && entries.isEmpty()) item {Text(stringResource(R.string.mod_no_match))}
                 items(entries,key={it.spec.id}) { item ->
-                    Card(onClick={listing=item},modifier=Modifier.fillMaxWidth().testTag("market:${item.spec.id}")) {
+                    Card(onClick={listing=item},enabled=!pending,modifier=Modifier.fillMaxWidth().testTag("market:${item.spec.id}")) {
                         Column(Modifier.padding(16.dp)) {
                             Text(item.spec.name,style=MaterialTheme.typography.titleMedium)
                             Text("${item.author} · ${item.spec.version}",style=MaterialTheme.typography.bodySmall)

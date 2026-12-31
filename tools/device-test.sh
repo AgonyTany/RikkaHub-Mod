@@ -36,6 +36,7 @@ for i in {1..120}; do
     grep -r --include='*.xml' 'frozenStartRollbackAndReport' mod/host/build/outputs/androidTest-results
     grep -r --include='*.xml' 'persistentFailureIsIsolated' mod/host/build/outputs/androidTest-results
     grep -r --include='*.xml' 'marketInstallOffline' mod/host/build/outputs/androidTest-results
+    grep -r --include='*.xml' 'reviewBatchBeforeUpdating' mod/host/build/outputs/androidTest-results
     exit 0
   fi
   sleep 3

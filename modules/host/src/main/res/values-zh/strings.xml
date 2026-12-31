@@ -119,4 +119,5 @@
     <string name="mod_net_http">HTTP 协议异常</string>
     <string name="mod_net_socket">连接中断</string>
     <string name="mod_net_other">网络请求失败</string>
+    <string name="market_batch">更新此来源的全部插件</string>
 </resources>

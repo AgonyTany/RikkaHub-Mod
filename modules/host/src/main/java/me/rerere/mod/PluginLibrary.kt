@@ -11,7 +11,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 internal data class Installed(val hash:String, val previous:String?=null, val enabled:Boolean=false,
-    val origin:String?=null, val pinned:Boolean=false, val fault:Fault?=null)
+    val origin:String?=null, val pinned:Boolean=false, val fault:Fault?=null, val catalog:Boolean=false)
 internal data class PluginRow(val spec: PluginManifest, val version: Installed, val subject: Identity)
 internal data class LibraryState(val rows:List<PluginRow> = emptyList(),val paused:Boolean=false,val error:Boolean=false)
 
@@ -59,7 +59,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
             put("schema",1);put("paused",paused)
             putJsonArray("items") { quarantine.forEach { add(it) }; rows.forEach { (id,row) -> addJsonObject {
                 val v=row.version
-                put("id",id);put("hash",v.hash);put("enabled",v.enabled);put("pinned",v.pinned)
+                put("id",id);put("hash",v.hash);put("enabled",v.enabled);put("pinned",v.pinned);put("catalog",v.catalog)
                 v.fault?.let { put("fault",it.name) }
                 v.previous?.let { put("previous",it) };v.origin?.let { put("origin",it) }
             } } }
@@ -98,7 +98,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
                 val obj=item.jsonObject
                 fun field(key:String)=obj[key]?.jsonPrimitive?.contentOrNull
                 val id=requireNotNull(field("id"))
-                val v=Installed(requireNotNull(field("hash")),field("previous"),field("enabled").toBoolean(),field("origin"),field("pinned").toBoolean(),Fault.entries.find { it.name==field("fault") })
+                val v=Installed(requireNotNull(field("hash")),field("previous"),field("enabled").toBoolean(),field("origin"),field("pinned").toBoolean(),Fault.entries.find { it.name==field("fault") },field("catalog").toBoolean())
                 val info=read(v.hash)
                 require(id==info.spec.id && id !in rows)
                 rows[id]=attach(info,v)
@@ -123,14 +123,16 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
         val keep=rows.values.flatMap { listOfNotNull(it.version.hash,it.version.previous) }.toSet()
         old.values.flatMap { listOfNotNull(it.version.hash,it.version.previous) }.distinct().filterNot { it in keep }.forEach { blob(it).delete() }
     }
-    @Synchronized fun install(payload: ByteArray, source:String?=null, updateOf:String?=null) {
+    @Synchronized fun install(payload: ByteArray, source:String?=null, updateOf:String?=null, catalog:Boolean=false) {
         load()
         val bytes=payload.copyOf();val info=PluginPackage.read(bytes);val id=info.spec.id
         val old=rows[id]
         val repair=quarantine.firstOrNull { (it as? JsonObject)?.get("id")==JsonPrimitive(id) }
         require(if (old==null) updateOf==null && (repair!=null || rows.size+quarantine.size<128) else updateOf==id)
         val origin=source?.let(GitHubSource::normalize)?.substringBefore("/releases/")
+        if(catalog) require(origin!=null && Marketplace.source(origin)==origin)
         if (old!=null) {
+            require(!old.version.catalog || catalog)
             require(!old.version.pinned && old.version.origin==origin)
             require(!PluginManifest.meets(old.spec.version,info.spec.version))
         }
@@ -138,7 +140,7 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
         atomic(blob(hash),bytes)
         try { transaction {
             if (old!=null) { registry.uninstall(id);syncDisabled(id) }
-            rows[id]=attach(info,Installed(hash,old?.version?.hash,origin=origin))
+            rows[id]=attach(info,Installed(hash,old?.version?.hash,origin=origin,catalog=catalog))
             if(repair!=null) quarantine.remove(repair)
         } } catch(e:Exception) { if(rows.values.none { it.version.hash==hash || it.version.previous==hash }) blob(hash).delete();throw e }
     }

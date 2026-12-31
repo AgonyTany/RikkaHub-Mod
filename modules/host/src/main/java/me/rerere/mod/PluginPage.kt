@@ -53,7 +53,7 @@ object PluginBootstrap {
     }
 }
 
-private data class Candidate(val bytes:ByteArray,val origin:String?,val spec:PluginManifest,val updating:String?)
+private data class Candidate(val bytes:ByteArray,val origin:String?,val spec:PluginManifest,val updating:String?,val catalog:Boolean)
 
 @Composable
 fun PluginPage(back:()->Unit) {
@@ -114,18 +114,18 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
         }
     }
     fun modify(action:()->Unit) = perform { withContext(Dispatchers.IO) { action() } }
-    fun inspect(origin:String?,expected:String?,read:()->ByteArray) = perform {
+    fun inspect(origin:String?,expected:String?,catalog:Boolean=false,read:()->ByteArray) = perform {
         val candidate=withContext(Dispatchers.IO) {
             val bytes=read();val spec=PluginPackage.read(bytes).spec
             require(expected==null || spec.id==expected)
             val current=state.rows.find { it.spec.id==spec.id }
             val repo=origin?.let { GitHubSource.normalize(it).substringBefore("/releases/") }
             if (current!=null) {
-                require(!current.version.pinned && current.version.origin==repo)
+                require(!current.version.pinned && current.version.origin==repo && (!current.version.catalog || catalog))
                 if (current.version.hash==bytes.digest()) return@withContext null
                 require(!PluginManifest.meets(current.spec.version,spec.version))
             }
-            Candidate(bytes,repo,spec,current?.spec?.id)
+            Candidate(bytes,repo,spec,current?.spec?.id,catalog)
         }
         if (candidate==null) snack.showSnackbar(context.getString(R.string.mod_ready)) else pending=candidate
     }
@@ -137,9 +137,9 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
         return
     }
     if(market!=null) {
-        MarketPage(state,checkNotNull(market),{market=null}) { listing,bytes ->
+        MarketPage(state,checkNotNull(market),{market=null}, library=lib) { listing,bytes ->
             market=null
-            inspect(listing.repo,listing.spec.id){listing.verified(bytes)}
+            inspect(listing.repo,listing.spec.id,true){listing.verified(bytes)}
         }
         return
     }
@@ -210,9 +210,9 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
                         Text(stringResource(R.string.mod_pinned),Modifier.weight(1f))
                         Switch(v.pinned,{on -> modify {lib.pin(id,on)}},enabled=!busy)
                     }
-                    if(v.origin!=null) Option(stringResource(R.string.mod_update),!busy && !v.pinned) { inspect(v.origin,id){
-                            val listing=runCatching { Marketplace(java.io.File(context.filesDir,"mod-market")).load(v.origin).listings.singleOrNull {it.spec.id==id} }.getOrNull()
-                            if(listing!=null) listing.download() else GitHubSource.download(v.origin)
+                    if(v.origin!=null) Option(stringResource(R.string.mod_update),!busy && !v.pinned) { inspect(v.origin,id,v.catalog){
+                            if(v.catalog) Marketplace(java.io.File(context.filesDir,"mod-market")).update(row).download()
+                            else GitHubSource.download(v.origin)
                         } }
                     if(v.previous!=null) Option(stringResource(R.string.mod_rollback),!busy) {modal="rollback"}
                     if(state.rows.size>1) {
@@ -239,7 +239,7 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
         title = stringResource(R.string.mod_review),
         confirmText = stringResource(R.string.mod_install),
         dismissText = stringResource(R.string.mod_cancel),
-        onConfirm = { pending=null; modify { lib.install(candidate.bytes,candidate.origin,candidate.updating) } },
+        onConfirm = { pending=null; modify { lib.install(candidate.bytes,candidate.origin,candidate.updating,candidate.catalog) } },
         onDismiss = { pending=null },
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -247,6 +247,11 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
             Text("${spec.name} · ${spec.version}",style=MaterialTheme.typography.titleMedium)
             Text(spec.id + " · " + (candidate.origin ?: stringResource(R.string.mod_local)),color=MaterialTheme.colorScheme.onSurfaceVariant)
             Text(Access.entries.filter { it.key in spec.permissions }.map { permissionName(it) }.joinToString())
+            val old=state.rows.firstOrNull { it.spec.id==spec.id }
+            if (old!=null) {
+                val added=spec.permissions-old.spec.permissions.toSet()
+                if (added.isNotEmpty()) Text(stringResource(R.string.mod_changes)+": "+Access.entries.filter {it.key in added}.map {permissionName(it)}.joinToString(),color=MaterialTheme.colorScheme.error)
+            }
             Text(stringResource(R.string.mod_notice))
             var expanded by remember(candidate) { mutableStateOf(false) }
             TextButton(onClick={expanded=!expanded}) { Text("SHA-256") }

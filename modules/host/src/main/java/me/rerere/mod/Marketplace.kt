@@ -67,6 +67,22 @@ internal class Marketplace(private val home:File, private val fetch:(String)->By
         val bytes=values.filterNot {it==DEFAULT}.joinToString("\n").toByteArray()
         val checked=parseSources(bytes);save(sources,bytes);return checked
     }
+    fun updateList(state:LibraryState,source:String,result:CatalogResult):List<Listing> {
+        if (result.cached) return emptyList()
+        val local=state.rows.associateBy { it.spec.id }
+        return result.listings.filter { item ->
+            val row=local[item.spec.id] ?: return@filter false
+            item.repo==source && row.version.origin==source && row.version.catalog && !row.version.pinned &&
+                item.compatible && !PluginManifest.meets(row.spec.version,item.spec.version)
+        }
+    }
+    fun update(row:PluginRow):Listing {
+        val repo=requireNotNull(row.version.origin)
+        require(row.version.catalog && !row.version.pinned && repo in sources())
+        val fresh=load(repo)
+        require(!fresh.cached) { "Cannot verify updates offline" }
+        return fresh.listings.single { it.spec.id==row.spec.id && it.repo==repo && it.compatible }
+    }
     fun load(value:String):CatalogResult {
         val repo=source(value);val f=File(home,"${repo.toByteArray().digest()}.json")
         return try {
