@@ -1,0 +1,518 @@
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesUIPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesUIPage.kt
+index 3bf756b..d1c9cda 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesUIPage.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesUIPage.kt
+@@ -6,6 +6,7 @@ import android.net.Uri
+ import androidx.activity.compose.rememberLauncherForActivityResult
+ import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.BoxWithConstraints
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.PaddingValues
+ import androidx.compose.foundation.layout.Row
+@@ -13,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.selection.selectableGroup
+ import androidx.compose.foundation.text.TextAutoSize
++import androidx.compose.material3.ButtonGroupDefaults
+ import androidx.compose.material3.Icon
+ import androidx.compose.material3.IconButton
+ import androidx.compose.material3.LargeFlexibleTopAppBar
+@@ -34,8 +37,14 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.input.nestedscroll.nestedScroll
+ import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.platform.testTag
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.AnnotatedString
++import androidx.compose.ui.text.TextStyle
+ import androidx.compose.ui.text.font.FontFamily
++import androidx.compose.ui.text.rememberTextMeasurer
++import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+@@ -75,7 +84,8 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
+     val context = LocalContext.current
+     val toaster = LocalToaster.current
+     val scope = rememberCoroutineScope()
+-    val chatFontFamily = rememberChatFontFamily(displaySetting)
++    val fontChoices = rememberDisplayFontChoices(displaySetting)
++    val chatFontFamily = fontChoices.getValue(displaySetting.chatFontFamily)
+
+     fun updateDisplaySetting(setting: DisplaySetting) {
+         displaySetting = setting
+@@ -254,33 +264,11 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
+                     formItem(
+                         headlineContent = { Text(stringResource(R.string.setting_display_page_chat_font_family_title)) },
+                     ) {
+-                        ConnectedChoiceButtons(
+-                            options = ChatFontFamily.entries,
+-                            selected = displaySetting.chatFontFamily,
+-                            onSelect = { family ->
+-                                if (family == ChatFontFamily.CUSTOM && displaySetting.chatCustomFontPath.isBlank()) {
+-                                    fontPickerLauncher.launch(CustomFontMimeTypesUI)
+-                                } else {
+-                                    updateDisplaySetting(displaySetting.copy(chatFontFamily = family))
+-                                }
+-                            },
+-                            minHeight = 64.dp,
+-                        ) { family, _ ->
+-                            // 每个按钮用对应的字体写一个样字
+-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+-                                Text(
+-                                    text = "Aa",
+-                                    fontFamily = family.toFontFamilyUI(chatFontFamily),
+-                                    style = MaterialTheme.typography.titleMedium,
+-                                )
+-                                Text(
+-                                    text = family.labelUI(),
+-                                    autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 11.sp),
+-                                    maxLines = 1,
+-                                    softWrap = false,
+-                                    overflow = TextOverflow.Ellipsis,
+-                                    style = MaterialTheme.typography.labelSmall,
+-                                )
++                        DisplayFontChoices(displaySetting.chatFontFamily, fontChoices) { family ->
++                            if (family == ChatFontFamily.CUSTOM && displaySetting.chatCustomFontPath.isBlank()) {
++                                fontPickerLauncher.launch(CustomFontMimeTypesUI)
++                            } else {
++                                updateDisplaySetting(displaySetting.copy(chatFontFamily = family))
+                             }
+                         }
+                     }
+@@ -312,13 +300,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
+                                     IconButton(
+                                         onClick = {
+                                             deleteCustomChatFontInternal(context, displaySetting.chatCustomFontPath)
+-                                            updateDisplaySetting(
+-                                                displaySetting.copy(
+-                                                    chatFontFamily = ChatFontFamily.DEFAULT,
+-                                                    chatCustomFontPath = "",
+-                                                    chatCustomFontName = "",
+-                                                )
+-                                            )
++                                            updateDisplaySetting(displaySetting.withoutCustomChatFont())
+                                         }
+                                     ) {
+                                         Icon(
+@@ -346,21 +328,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
+                             modifier = Modifier.fillMaxWidth(),
+                         )
+                         // 预览放在凹下去的底色里，和设置项本身区分开
+-                        Surface(
+-                            modifier = Modifier.fillMaxWidth(),
+-                            shape = MaterialTheme.shapes.large,
+-                            color = MaterialTheme.colorScheme.surfaceContainer,
+-                        ) {
+-                            MarkdownBlock(
+-                                content = stringResource(R.string.setting_display_page_font_size_preview),
+-                                modifier = Modifier.padding(12.dp),
+-                                style = LocalTextStyle.current.copy(
+-                                    fontSize = LocalTextStyle.current.fontSize * displaySetting.fontSizeRatio,
+-                                    lineHeight = LocalTextStyle.current.lineHeight * displaySetting.fontSizeRatio,
+-                                    fontFamily = chatFontFamily
+-                                )
+-                            )
+-                        }
++                        DisplayChatFontPreview(displaySetting, chatFontFamily)
+                     }
+                 }
+             }
+@@ -424,6 +392,113 @@ private fun ChatFontFamily.toFontFamilyUI(customFontFamily: FontFamily): FontFam
+     ChatFontFamily.CUSTOM -> customFontFamily
+ }
+
++/** Original chat-font preview; deliberately does not change surrounding settings typography. */
++@Composable
++internal fun DisplayChatFontPreview(displaySetting: DisplaySetting, chatFontFamily: FontFamily) {
++    Surface(
++        modifier = Modifier.fillMaxWidth(),
++        shape = MaterialTheme.shapes.large,
++        color = MaterialTheme.colorScheme.surfaceContainer,
++    ) {
++        MarkdownBlock(
++            content = stringResource(R.string.setting_display_page_font_size_preview),
++            modifier = Modifier.padding(12.dp),
++            style = displayChatFontPreviewStyle(LocalTextStyle.current, displaySetting, chatFontFamily)
++        )
++    }
++}
++
++internal fun displayChatFontPreviewStyle(
++    base: TextStyle,
++    displaySetting: DisplaySetting,
++    chatFontFamily: FontFamily,
++): TextStyle = base.copy(
++    fontSize = base.fontSize * displaySetting.fontSizeRatio,
++    lineHeight = base.lineHeight * displaySetting.fontSizeRatio,
++    fontFamily = chatFontFamily
++)
++
++/** The specimen for CUSTOM belongs to the imported file, not to the currently selected family. */
++@Composable
++internal fun rememberDisplayFontChoices(setting: DisplaySetting): Map<ChatFontFamily, FontFamily> {
++    val imported = rememberChatFontFamily(setting.copy(chatFontFamily = ChatFontFamily.CUSTOM))
++    return remember(imported) { ChatFontFamily.entries.associateWith { it.toFontFamilyUI(imported) } }
++}
++
++/** Retain the native connected choice style; add rows only when real glyphs do not fit. */
++@Composable
++internal fun DisplayFontChoices(
++    selected: ChatFontFamily,
++    fonts: Map<ChatFontFamily, FontFamily>,
++    onSelect: (ChatFontFamily) -> Unit,
++) {
++    val options = ChatFontFamily.entries
++    val labels = options.associateWith { it.labelUI() }
++    val measure = rememberTextMeasurer()
++    val density = LocalDensity.current
++    val labelStyle = MaterialTheme.typography.labelSmall
++    val sampleStyle = MaterialTheme.typography.titleMedium
++    val gap = ButtonGroupDefaults.ConnectedSpaceBetween
++    BoxWithConstraints(Modifier.fillMaxWidth()) {
++        // Match ConnectedChoiceButtons: the selected item has weight 1.3 and
++        // every item has 8dp padding on both sides. Measure actual localized
++        // glyphs (including system font scale and imported font specimens).
++        val widest = options.maxOf { family ->
++            val label = measure.measure(
++                AnnotatedString(labels.getValue(family)), style = labelStyle.copy(fontSize = 11.sp),
++                softWrap = false, maxLines = 1,
++            ).size.width
++            val sample = measure.measure(
++                AnnotatedString("Aa"), style = sampleStyle.copy(fontFamily = fonts.getValue(family)),
++                softWrap = false, maxLines = 1,
++            ).size.width
++            maxOf(label, sample)
++        }
++        val cellWidth = maxOf(48.dp, with(density) { widest.toDp() } + 16.dp)
++        val singleRow = maxWidth >= cellWidth * (options.size + 0.3f) + gap * (options.size - 1)
++        val columns = when {
++            singleRow -> options.size
++            maxWidth >= 48.dp * 2.3f + gap -> 2
++            else -> 1
++        }
++        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
++            options.chunked(columns).forEach { row ->
++                ConnectedChoiceButtons(
++                    options = row,
++                    selected = selected,
++                    onSelect = onSelect,
++                    minHeight = 64.dp,
++                ) { family, _ ->
++                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
++                        Text(
++                            text = "Aa",
++                            modifier = Modifier.testTag("display-font-sample-${family.name}"),
++                            fontFamily = fonts.getValue(family),
++                            style = sampleStyle,
++                        )
++                        Text(
++                            text = labels.getValue(family),
++                            modifier = Modifier.testTag("display-font-label-${family.name}"),
++                            autoSize = if (singleRow) TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 11.sp) else null,
++                            maxLines = if (singleRow) 1 else Int.MAX_VALUE,
++                            softWrap = !singleRow,
++                            overflow = if (singleRow) TextOverflow.Ellipsis else TextOverflow.Clip,
++                            textAlign = TextAlign.Center,
++                            style = labelStyle,
++                        )
++                    }
++                }
++            }
++        }
++    }
++}
++
++internal fun DisplaySetting.withoutCustomChatFont(): DisplaySetting = copy(
++    chatFontFamily = if (chatFontFamily == ChatFontFamily.CUSTOM) ChatFontFamily.DEFAULT else chatFontFamily,
++    chatCustomFontPath = "",
++    chatCustomFontName = "",
++)
++
+ private fun importCustomChatFontInternal(context: Context, uri: Uri): ImportedChatFontUI {
+     val displayName = FileUtils.getFileNameFromUri(context, uri)?.takeIf { it.isNotBlank() } ?: "custom_font"
+     val extension = displayName.substringAfterLast('.', "")
+diff --git a/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt b/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt
+new file mode 100644
+index 0000000..cfe8713
+--- /dev/null
++++ b/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt
+@@ -0,0 +1,274 @@
++package me.rerere.rikkahub.ui.pages.setting
++
++import android.graphics.Bitmap
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.material3.LocalTextStyle
++import androidx.compose.material3.MaterialExpressiveTheme
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.MotionScheme
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.material3.darkColorScheme
++import androidx.compose.material3.lightColorScheme
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.CompositionLocalProvider
++import androidx.compose.runtime.SideEffect
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.asAndroidBitmap
++import androidx.compose.ui.graphics.toPixelMap
++import androidx.compose.ui.platform.testTag
++import androidx.compose.ui.semantics.SemanticsActions
++import androidx.compose.ui.test.*
++import androidx.compose.ui.test.junit4.createComposeRule
++import androidx.compose.ui.text.TextLayoutResult
++import androidx.compose.ui.text.TextStyle
++import androidx.compose.ui.text.font.FontFamily
++import androidx.compose.ui.text.intl.LocaleList
++import androidx.compose.ui.unit.DpSize
++import androidx.compose.ui.unit.dp
++import androidx.test.ext.junit.runners.AndroidJUnit4
++import androidx.test.platform.app.InstrumentationRegistry
++import androidx.test.platform.io.PlatformTestStorageRegistry
++import java.io.ByteArrayOutputStream
++import java.io.File
++import java.nio.file.Files
++import java.security.MessageDigest
++import me.rerere.rikkahub.R
++import me.rerere.rikkahub.data.datastore.ChatFontFamily
++import me.rerere.rikkahub.data.datastore.DisplaySetting
++import me.rerere.rikkahub.data.datastore.Settings
++import me.rerere.rikkahub.ui.components.ui.CardGroup
++import me.rerere.rikkahub.ui.context.LocalSettings
++import me.rerere.rikkahub.ui.theme.LocalDarkMode
++import me.rerere.rikkahub.ui.theme.Typography
++import org.junit.Assert.*
++import org.junit.Rule
++import org.junit.Test
++import org.junit.runner.RunWith
++
++/** The actual settings font-choice component, under synthetic settings surfaces only. */
++@OptIn(ExperimentalTestApi::class)
++@RunWith(AndroidJUnit4::class)
++class DisplayFontUiTest {
++    @get:Rule val ui = createComposeRule()
++    private val app = InstrumentationRegistry.getInstrumentation().targetContext
++    private val setting = mutableStateOf(DisplaySetting())
++
++    private fun setPanel(width: Int, height: Int, scale: Float, locale: String, dark: Boolean) {
++        ui.setContent {
++            DeviceConfigurationOverride(
++                DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, height.dp)) then
++                    DeviceConfigurationOverride.FontScale(scale) then
++                    DeviceConfigurationOverride.Locales(LocaleList(locale))
++            ) {
++                MaterialExpressiveTheme(
++                    colorScheme = if (dark) darkColorScheme() else lightColorScheme(),
++                    typography = Typography,
++                    motionScheme = MotionScheme.expressive(),
++                ) {
++                    CompositionLocalProvider(LocalDarkMode provides dark) {
++                        Surface(
++                            modifier = Modifier.fillMaxWidth().testTag("display-font-fixture"),
++                            color = MaterialTheme.colorScheme.surfaceContainer,
++                        ) {
++                            FontFixture()
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    @Composable
++    private fun FontFixture() {
++        val display = setting.value
++        val fonts = rememberDisplayFontChoices(display)
++        // The same outer and CardGroup form padding as SettingPreferencesUIPage.
++        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
++            CardGroup {
++                formItem(headlineContent = {
++                    Text(androidx.compose.ui.res.stringResource(R.string.setting_display_page_chat_font_family_title))
++                }) {
++                    DisplayFontChoices(display.chatFontFamily, fonts) { family ->
++                        setting.value = setting.value.copy(chatFontFamily = family)
++                    }
++                }
++            }
++        }
++    }
++
++    private fun layout(tag: String): TextLayoutResult {
++        val node = ui.onNodeWithTag(tag, useUnmergedTree = true).assertIsDisplayed()
++        val results = mutableListOf<TextLayoutResult>()
++        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action -> assertTrue(action(results)) }
++        val result = results.single()
++        assertFalse("$tag overflows: ${result.layoutInput.text}", result.hasVisualOverflow)
++        assertTrue("$tag was ellipsized", (0 until result.lineCount).none(result::isLineEllipsized))
++        val bounds = node.fetchSemanticsNode().boundsInRoot
++        assertTrue("$tag clipped by its parent", bounds.width + 2f >= result.size.width && bounds.height + 2f >= result.size.height)
++        return result
++    }
++
++    private fun labels(expected: List<String>) {
++        for ((family, label) in ChatFontFamily.entries.zip(expected)) {
++            val result = layout("display-font-label-${family.name}")
++            assertEquals(label, result.layoutInput.text.text)
++            layout("display-font-sample-${family.name}")
++        }
++    }
++
++    private fun rowTop(family: ChatFontFamily): Float =
++        ui.onNodeWithTag("display-font-sample-${family.name}", useUnmergedTree = true)
++            .fetchSemanticsNode().boundsInRoot.top
++
++    private fun screenshot(name: String) {
++        val image = ui.onNodeWithTag("display-font-fixture").captureToImage().asAndroidBitmap()
++        assertTrue(image.width > 100 && image.height > 50)
++        val output = ByteArrayOutputStream()
++        assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, output))
++        assertTrue(output.size() > 1000)
++        // AGP collects these test outputs before removing instrumentation APKs.
++        val bytes = output.toByteArray()
++        PlatformTestStorageRegistry.getInstance().openOutputFile("$name.png").use { it.write(bytes) }
++        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
++        android.util.Log.i("DisplayProof", "$name.png ${image.width}x${image.height} ${bytes.size} bytes sha256=$digest")
++    }
++
++    @Test fun narrowChineseFontChoicesRemainReadable() {
++        setPanel(260, 560, 1.5f, "zh-CN", false)
++        labels(listOf("默认", "衬线体", "等宽字体", "自定义"))
++        // Smaller width must use multiple rows rather than shrinking to ellipses.
++        assertTrue(rowTop(ChatFontFamily.MONOSPACE) > rowTop(ChatFontFamily.DEFAULT))
++        ui.onNode(hasText("衬线体") and hasClickAction()).performClick()
++        ui.runOnIdle { assertEquals(ChatFontFamily.SERIF, setting.value.chatFontFamily) }
++        labels(listOf("默认", "衬线体", "等宽字体", "自定义"))
++        screenshot("display-narrow-zh-light")
++    }
++
++    @Test fun enlargedEnglishFontChoicesRemainReadable() {
++        setPanel(260, 560, 2f, "en-US", true)
++        labels(listOf("Default", "Serif", "Monospace", "Custom"))
++        ui.onNode(hasText("Monospace") and hasClickAction()).performClick()
++        ui.runOnIdle { assertEquals(ChatFontFamily.MONOSPACE, setting.value.chatFontFamily) }
++        labels(listOf("Default", "Serif", "Monospace", "Custom"))
++        screenshot("display-narrow-en-dark")
++    }
++
++    @Test fun wideLandscapeFontChoicesKeepNativeSingleRow() {
++        setPanel(620, 300, 1f, "en-US", true)
++        labels(listOf("Default", "Serif", "Monospace", "Custom"))
++        assertEquals(rowTop(ChatFontFamily.DEFAULT), rowTop(ChatFontFamily.MONOSPACE), 2f)
++        screenshot("display-wide-en-dark")
++    }
++
++    @Test fun chatFontPreviewRatioDoesNotResizeSettings() {
++        setting.value = DisplaySetting(chatFontFamily = ChatFontFamily.SERIF)
++        var ambient: TextStyle? = null
++        ui.setContent {
++            DeviceConfigurationOverride(
++                DeviceConfigurationOverride.ForcedSize(DpSize(620.dp, 800.dp)) then
++                    DeviceConfigurationOverride.FontScale(1.5f) then
++                    DeviceConfigurationOverride.Locales(LocaleList("en-US"))
++            ) {
++                MaterialExpressiveTheme(
++                    colorScheme = lightColorScheme(), typography = Typography,
++                    motionScheme = MotionScheme.expressive(),
++                ) {
++                    val display = setting.value
++                    val chosen = rememberDisplayFontChoices(display).getValue(display.chatFontFamily)
++                    CompositionLocalProvider(
++                        LocalSettings provides Settings(displaySetting = display),
++                        LocalDarkMode provides false,
++                    ) {
++                        Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer) {
++                            Column(Modifier.padding(horizontal = 16.dp)) {
++                                CardGroup {
++                                    formItem(headlineContent = {
++                                        Text(androidx.compose.ui.res.stringResource(R.string.setting_display_page_font_size_title),
++                                            modifier = Modifier.testTag("display-preview-setting-label"))
++                                    }) {
++                                        val base = LocalTextStyle.current
++                                        SideEffect { ambient = base }
++                                        DisplayChatFontPreview(display, chosen)
++                                    }
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        }
++        // BetterText v0.1.8 lays out actual text with Android StaticLayout
++        // and exposes Text semantics, not a Compose GetTextLayoutResult action.
++        // Test the exact production style and the rendered Markdown geometry.
++        val normalLabel = layout("display-preview-setting-label").layoutInput.style.fontSize.value
++        var previousHeight = 0f
++        for (ratio in listOf(0.5f, 1f, 2f)) {
++            ui.runOnIdle {
++                setting.value = setting.value.copy(fontSizeRatio = ratio)
++                val base = checkNotNull(ambient)
++                val style = displayChatFontPreviewStyle(base, setting.value, FontFamily.Serif)
++                assertTrue(base.fontSize.value > 0)
++                assertEquals("chat preview font ratio", base.fontSize.value * ratio, style.fontSize.value, 0.001f)
++                if (base.lineHeight.isSp) assertEquals(base.lineHeight.value * ratio, style.lineHeight.value, 0.001f)
++                else assertEquals(base.lineHeight, style.lineHeight)
++                assertEquals(FontFamily.Serif, style.fontFamily)
++            }
++            ui.waitForIdle()
++            val node = ui.onNodeWithText("At four in the morning", substring = true, useUnmergedTree = true)
++                .assertIsDisplayed()
++            val height = node.fetchSemanticsNode().boundsInRoot.height
++            assertTrue("actual Markdown paragraph must grow at ratio $ratio", height > previousHeight)
++            previousHeight = height
++            val pixels = node.captureToImage().toPixelMap()
++            var ink = 0
++            for (y in 0 until pixels.height step 2) for (x in 0 until pixels.width step 2) {
++                val color = pixels[x, y]
++                if (color.alpha > 0.8f && color.red < 0.5f && color.green < 0.5f && color.blue < 0.5f) ink++
++            }
++            assertTrue("actual Markdown specimen must be drawn at ratio $ratio", ink > 5)
++            assertEquals("settings label does not inherit chat ratio", normalLabel,
++                layout("display-preview-setting-label").layoutInput.style.fontSize.value, 0.001f)
++        }
++    }
++
++    @Test fun importedFontSampleTracksImportedFileNotCurrentChoice() {
++        val dir = Files.createTempDirectory(app.filesDir.toPath(), "display-font-fixture-").toFile()
++        try {
++            fun bundledFont(name: String, resource: Int): String {
++                val file = File(dir, name)
++                app.resources.openRawResource(resource).use { input -> file.outputStream().use { input.copyTo(it) } }
++                return file.relativeTo(app.filesDir).invariantSeparatorsPath
++            }
++            val first = bundledFont("mono.ttf", R.font.jetbrains_mono)
++            val second = bundledFont("sans.ttf", R.font.google_sans_flex)
++            setting.value = DisplaySetting(chatFontFamily = ChatFontFamily.SERIF,
++                chatCustomFontPath = first, chatCustomFontName = "Mono fixture")
++            setPanel(260, 560, 1.5f, "en-US", false)
++            val sample = { layout("display-font-sample-CUSTOM").layoutInput.style.fontFamily }
++            val face = sample()
++            assertNotNull(face)
++            assertNotEquals(FontFamily.Serif, face)
++            assertNotEquals(FontFamily.Default, face)
++            ui.onNode(hasText("Monospace") and hasClickAction()).performClick()
++            ui.runOnIdle { assertEquals(ChatFontFamily.MONOSPACE, setting.value.chatFontFamily) }
++            assertEquals("changing the current choice must not replace the custom specimen", face, sample())
++
++            ui.runOnIdle { setting.value = setting.value.copy(chatCustomFontPath = second, chatCustomFontName = "Sans fixture") }
++            assertNotEquals("a stored font replacement must refresh its specimen", face, sample())
++            ui.runOnIdle {
++                setting.value = setting.value.withoutCustomChatFont()
++                assertEquals(ChatFontFamily.MONOSPACE, setting.value.chatFontFamily)
++                assertEquals("", setting.value.chatCustomFontPath)
++                assertEquals("", setting.value.chatCustomFontName)
++                val active = DisplaySetting(chatFontFamily = ChatFontFamily.CUSTOM,
++                    chatCustomFontPath = first, chatCustomFontName = "Mono fixture").withoutCustomChatFont()
++                assertEquals(ChatFontFamily.DEFAULT, active.chatFontFamily)
++            }
++            assertEquals(FontFamily.Default, sample())
++        } finally { dir.deleteRecursively() }
++    }
++}

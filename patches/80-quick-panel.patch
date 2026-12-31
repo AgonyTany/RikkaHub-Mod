@@ -70,7 +70,7 @@ index 47b4f41..0499a95 100644
                  onDismissAll()
                  navController.navigate(Screen.Skills)
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt
-index 211ce18..ffda003 100644
+index 211ce18..4aa3f7e 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ui/ExtensionSelector.kt
 @@ -32,6 +32,13 @@ import me.rerere.rikkahub.ui.components.ai.ModeInjectionsContent
@@ -156,7 +156,7 @@ index 211ce18..ffda003 100644
              when (tab) {
                  ExtensionTab.QUICK_MESSAGES -> {
                      if (settings.quickMessages.isNotEmpty()) {
-@@ -160,6 +194,20 @@ fun ExtensionSelector(
+@@ -160,6 +194,19 @@ fun ExtensionSelector(
                      }
                  }
 
@@ -166,11 +166,10 @@ index 211ce18..ffda003 100644
 +                        val enabled = panel.items.filter { it.enabled }.map { it.id }.toSet()
 +                        PluginQuickList(panel.items, enabled, panel.toggle, onNavigateToPlugins)
 +                    } else {
-+                        ExtensionEmptyState(
++                        me.rerere.mod.PluginEmptyPanel(
 +                            message = stringResource(me.rerere.mod.R.string.mod_empty),
 +                            buttonText = stringResource(R.string.extension_content_manage),
 +                            onAction = onNavigateToPlugins,
-+                            icon = tab.icon,
 +                        )
 +                    }
 +                }

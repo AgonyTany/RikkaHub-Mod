@@ -149,7 +149,7 @@ jobs:
           if-no-files-found: error
           retention-days: 2
   device:
-    timeout-minutes: 25
+    timeout-minutes: 50
     needs: check
     if: needs.check.outputs.v != '' && needs.check.outputs.operation != 'publish'
     runs-on: ubuntu-latest
@@ -176,9 +176,25 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Run isolated worker on Android emulator
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare locked web assets for the real debug-app display tests
+        working-directory: src/web-ui
+        run: pnpm install --frozen-lockfile
+      - name: Run device regression and actual display fixtures on Android emulator
         working-directory: src
         run: chmod +x gradlew && bash ../tools/device-test.sh
+      - name: Upload validated synthetic display screenshots only
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-display-proof-${{ github.run_id }}
+          path: ${{ runner.temp }}/display-proof/*.png
+          if-no-files-found: error
+          retention-days: 2
   draft:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'AgonyTany/RikkaHub-Mod' && github.actor == 'AgonyTany' && github.triggering_actor == 'AgonyTany' && github.run_attempt == 1 && needs.check.outputs.operation == 'draft'
     needs: [check, build, device]

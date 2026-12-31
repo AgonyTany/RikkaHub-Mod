@@ -93,6 +93,18 @@ private fun Option(text:String,enabled:Boolean=true,destructive:Boolean=false,mo
     }
 }
 
+/** Keep all three original installation actions reachable at short heights. */
+@Composable
+internal fun PluginInstallChoices(onMarket:()->Unit,onLocal:()->Unit,onGithub:()->Unit) {
+    Column(Modifier.fillMaxWidth().testTag("plugin-install-choices").verticalScroll(rememberScrollState())) {
+        Text(stringResource(R.string.mod_install),Modifier.padding(horizontal=20.dp),style=MaterialTheme.typography.titleLarge)
+        Option(stringResource(R.string.market_title),modifier=Modifier.testTag("market-open"),action=onMarket)
+        Option(stringResource(R.string.mod_zip),modifier=Modifier.testTag("plugin-install-local"),action=onLocal)
+        Option(stringResource(R.string.mod_github),modifier=Modifier.testTag("plugin-install-github"),action=onGithub)
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
 @Composable
 internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
     val context=LocalContext.current
@@ -246,13 +258,11 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
         } }
     }
     if (modal=="install") ModalBottomSheet(onDismissRequest={modal=""}) {
-        Text(installLabel,Modifier.padding(horizontal=20.dp),style=MaterialTheme.typography.titleLarge)
-        Option(stringResource(R.string.market_title),modifier=Modifier.testTag("market-open")) { modal="";market=Marketplace.DEFAULT }
-        Option(stringResource(R.string.mod_zip)) {
-            modal="";picker.launch(arrayOf("application/zip","application/octet-stream","application/x-zip-compressed"))
-        }
-        Option(stringResource(R.string.mod_github)) { modal="github" }
-        Spacer(Modifier.height(12.dp))
+        PluginInstallChoices(
+            onMarket={modal="";market=Marketplace.DEFAULT},
+            onLocal={modal="";picker.launch(arrayOf("application/zip","application/octet-stream","application/x-zip-compressed"))},
+            onGithub={modal="github"},
+        )
     }
     val candidate=pending
     if (candidate != null) me.rerere.ui.components.RikkaConfirmDialog(

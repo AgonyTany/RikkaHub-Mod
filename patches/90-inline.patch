@@ -19,7 +19,7 @@ index 0c8bdf4..ee22a67 100644
      }
  }
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
-index a70deab..1f27846 100644
+index a70deab..3696619 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
 @@ -350,7 +350,7 @@ fun ChatInput(
@@ -66,33 +66,89 @@ index a70deab..1f27846 100644
                  placeholder = stringResource(R.string.chat_input_placeholder),
              ) {
                  isFullScreen = false
-@@ -749,7 +751,7 @@ private fun CompletionPopup(
+@@ -749,44 +751,49 @@ private fun CompletionPopup(
          ) {
              items(
                  items = completionList.items,
 -                key = { item -> "${item.label}:${item.insertText}" },
 +                key = { item -> "${item.label}:${item.mention?.key ?: item.insertText}" },
              ) { item ->
-                 Surface(
-                     onClick = { onItemClick(item) },
-@@ -761,6 +763,7 @@ private fun CompletionPopup(
-                         verticalAlignment = Alignment.CenterVertically,
-                         horizontalArrangement = Arrangement.spacedBy(10.dp),
+-                Surface(
+-                    onClick = { onItemClick(item) },
+-                    modifier = Modifier.fillMaxWidth(),
+-                    color = Color.Transparent,
+-                ) {
+-                    Row(
+-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+-                        verticalAlignment = Alignment.CenterVertically,
+-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
++                val mention = item.mention
++                if (mention != null) {
++                    me.rerere.mod.MentionCandidateRow(mention) { onItemClick(item) }
++                } else {
++                    Surface(
++                        onClick = { onItemClick(item) },
++                        modifier = Modifier.fillMaxWidth(),
++                        color = Color.Transparent,
                      ) {
-+                        item.mention?.let { me.rerere.mod.MentionIcon(it, Modifier.size(18.dp)) }
-                         item.icon?.let { icon ->
-                             Icon(
-                                 imageVector = icon,
-@@ -776,7 +779,7 @@ private fun CompletionPopup(
-                             Text(
-                                 text = item.label,
-                                 style = MaterialTheme.typography.bodyMedium,
+-                        item.icon?.let { icon ->
+-                            Icon(
+-                                imageVector = icon,
+-                                contentDescription = null,
+-                                modifier = Modifier.size(18.dp),
+-                                tint = MaterialTheme.colorScheme.primary,
+-                            )
+-                        }
+-                        Column(
+-                            modifier = Modifier.weight(1f),
+-                            verticalArrangement = Arrangement.spacedBy(2.dp),
++                        Row(
++                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
++                            verticalAlignment = Alignment.CenterVertically,
++                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                         ) {
+-                            Text(
+-                                text = item.label,
+-                                style = MaterialTheme.typography.bodyMedium,
 -                                maxLines = 2,
-+                                maxLines = if (item.mention == null) 2 else 1,
-                                 overflow = TextOverflow.Ellipsis,
-                             )
-                             item.detail?.let { detail ->
-@@ -800,6 +803,10 @@ private fun ChatInputState.applyCompletion(
+-                                overflow = TextOverflow.Ellipsis,
+-                            )
+-                            item.detail?.let { detail ->
++                            item.icon?.let { icon ->
++                                Icon(
++                                    imageVector = icon,
++                                    contentDescription = null,
++                                    modifier = Modifier.size(18.dp),
++                                    tint = MaterialTheme.colorScheme.primary,
++                                )
++                            }
++                            Column(
++                                modifier = Modifier.weight(1f),
++                                verticalArrangement = Arrangement.spacedBy(2.dp),
++                            ) {
+                                 Text(
+-                                    text = detail,
+-                                    style = MaterialTheme.typography.labelSmall,
+-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                                    maxLines = 1,
++                                    text = item.label,
++                                    style = MaterialTheme.typography.bodyMedium,
++                                    maxLines = 2,
+                                     overflow = TextOverflow.Ellipsis,
+                                 )
++                                item.detail?.let { detail ->
++                                    Text(
++                                        text = detail,
++                                        style = MaterialTheme.typography.labelSmall,
++                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                                        maxLines = 1,
++                                        overflow = TextOverflow.Ellipsis,
++                                    )
++                                }
+                             }
+                         }
+                     }
+@@ -800,6 +807,10 @@ private fun ChatInputState.applyCompletion(
      replacementRange: TextRange,
      item: ChatCompletionItem,
  ) {
@@ -103,7 +159,7 @@ index a70deab..1f27846 100644
      val textLength = textContent.text.length
      val start = replacementRange.min.coerceIn(0, textLength)
      val end = replacementRange.max.coerceIn(start, textLength)
-@@ -870,6 +877,7 @@ private fun QuickMessageButton(
+@@ -870,6 +881,7 @@ private fun QuickMessageButton(
  @Composable
  private fun FullScreenEditor(
      textState: TextFieldState,
@@ -111,7 +167,7 @@ index a70deab..1f27846 100644
      placeholder: String,
      onDone: () -> Unit
  ) {
-@@ -909,8 +917,9 @@ private fun FullScreenEditor(
+@@ -909,8 +921,9 @@ private fun FullScreenEditor(
                              Text(stringResource(R.string.chat_page_save))
                          }
                      }

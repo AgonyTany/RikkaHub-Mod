@@ -4,7 +4,7 @@
 
 ## 交付安全边界
 
-仓库为公开仓库。GitHub 官方说明登录且有仓库读权限的用户可下载 Actions artifacts，不能把正式签名 APK、未加密试装 APK、签名材料或接收方私钥放在公开 artifact。这里只允许上传单一 `trial.zip.age` 密文，内含试装 APK 和 `trial.json` 核验记录。无私钥、密码、明文 APK 或正式更新元数据。
+仓库为公开仓库。GitHub 官方说明登录且有仓库读权限的用户可下载 Actions artifacts，不能把正式签名 APK、未加密试装 APK、签名材料或接收方私钥放在公开 artifact。试装包本身只允许上传单一 `trial.zip.age` 密文，内含试装 APK 和 `trial.json` 核验记录。无私钥、密码、明文 APK 或正式更新元数据。独立 device 门可上传仅含合成显示设置测试区域的三张 PNG 作为视觉核验证据，不含用户数据；它不是试装包的制品。
 
 - 仅仓库所有者手动触发开发分支，固定完整 commit SHA 和基线版本，禁止 push、schedule、main、updates、tag 触发试装打包；检查实际 checkout、actor、triggering_actor，拒绝重新运行的 attempt。自动开发验证不得生成试装成品。代码及工作流需先审阅，GitHub Actions 不允许将从仅开发分支新增的 workflow_dispatch 文件视为可信的首发入口。
 - GitHub 构建作业必须等待 check、device 均成功，从同一次固定候选 checkout 完成源码组装、JVM、编译及 APK 身份核验后，才允许生成并上传密文。设备门失败、取消、跳过、缺失均在封装前拒绝；封装器还要求实际工作流传入的 `RIKKA_TRIAL_DEVICE_RESULT=success`。不能先上传再补救。不得用未知手工 APK 冒称候选来源；只有受控的构建/打包工作流才能建立来源与候选的可信关联。

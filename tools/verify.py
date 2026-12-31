@@ -60,6 +60,25 @@ def verify(target, version):
     require(sdk.is_dir() and {p.name for p in sdk.iterdir()} == set(fixtures), 'missing or extra SDK test fixture')
     require(all((sdk/name).read_bytes()==data for name,data in fixtures.items()), 'SDK test fixture differs from developer ZIP')
     require(not (target/'mod/host/src/main/assets/sdk').exists(), 'SDK fixtures must not be installed as app resources')
+    # Only adapt the native display settings and plugin-specific surfaces. Chat font ratio
+    # remains the original per-message/preview setting, never a global theme multiplier.
+    check(app/'ui/pages/setting/SettingPreferencesUIPage.kt', 'rememberDisplayFontChoices(displaySetting)',
+          'displaySetting.withoutCustomChatFont()', 'DisplayChatFontPreview(displaySetting, chatFontFamily)',
+          'base.fontSize * displaySetting.fontSizeRatio', 'base.lineHeight * displaySetting.fontSizeRatio')
+    require('fontSizeRatio' not in (app/'ui/theme/Theme.kt').read_text(),'chat font ratio must not scale the global theme')
+    check(app/'ui/components/message/ChatMessage.kt', 'LocalTextStyle.current.fontSize * settings.fontSizeRatio',
+          'LocalTextStyle.current.lineHeight * settings.fontSizeRatio')
+    check(app/'ui/components/message/ChatMessageReasoning.kt', 'bodySmall.fontSize * fontSizeRatio')
+    check(app/'ui/components/ai/ChatInput.kt', 'me.rerere.mod.MentionCandidateRow(mention)')
+    check(app/'ui/components/ui/ExtensionSelector.kt', 'me.rerere.mod.PluginEmptyPanel(')
+    check(target/'mod/host/src/main/java/me/rerere/mod/PluginPage.kt','PluginInstallChoices(')
+    display_test=target/'app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt'
+    check(display_test, 'narrowChineseFontChoicesRemainReadable', 'enlargedEnglishFontChoicesRemainReadable',
+          'wideLandscapeFontChoicesKeepNativeSingleRow','importedFontSampleTracksImportedFileNotCurrentChoice',
+          'chatFontPreviewRatioDoesNotResizeSettings')
+    extension_test=target/'mod/host/src/androidTest/java/me/rerere/mod/ExtensionFitTest.kt'
+    check(extension_test,'narrowLargeFontCandidatesRemainDistinctAndSelectable',
+          'shortInstallSheetAllowsAllChoicesWithLargeFont','shortEmptyPluginPanelKeepsManagementReachable')
     print('Source integration gates passed:',version)
 
 if __name__ == '__main__':
