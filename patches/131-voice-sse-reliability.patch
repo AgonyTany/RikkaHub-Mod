@@ -114,9 +114,10 @@ diff --git a/common/src/main/java/me/rerere/common/http/SSE.kt b/common/src/main
  }
 diff --git a/common/src/test/java/me/rerere/common/http/SseFlowReliabilityTest.kt b/common/src/test/java/me/rerere/common/http/SseFlowReliabilityTest.kt
 new file mode 100644
+index 0000000..8d9e576
 --- /dev/null
 +++ b/common/src/test/java/me/rerere/common/http/SseFlowReliabilityTest.kt
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,235 @@
 +package me.rerere.common.http
 +
 +import kotlinx.coroutines.CompletableDeferred
@@ -325,15 +326,24 @@ new file mode 100644
 +            }
 +            withTimeout(3_000) { open.await() }
 +            assertTrue(body.reachedFullBuffer.reached())
-+            withContext(Dispatchers.IO) { body.closed.await(250, TimeUnit.MILLISECONDS) }
++            val drainedWhilePaused = withContext(Dispatchers.IO) { body.closed.await(250, TimeUnit.MILLISECONDS) }
 +            release.complete(Unit)
 +            val thrown = withTimeout(3_000) { collector.await() }
-+            val data = seen.filterIsInstance<SseEvent.Event>()
-+            println("SSE read failure: preceding=${data.size}/120 terminal=${seen.lastOrNull()?.javaClass?.simpleName}")
-+            assertEquals((0 until 120).map { it.toString() }, data.map { it.data })
-+            assertTrue(seen.first() == SseEvent.Open)
++            val preceding = listOf(SseEvent.Open) + (0 until 120).map {
++                SseEvent.Event(it.toString(), "audio", it.toString())
++            }
++            println("SSE read failure: preceding=${seen.filterIsInstance<SseEvent.Event>().size}/120 terminal=${seen.lastOrNull()?.javaClass?.simpleName}")
++            assertFalse("Producer consumed the whole failing stream while the buffer was paused", drainedWhilePaused)
++            assertEquals(preceding.size + 1, seen.size)
++            assertEquals(preceding, seen.dropLast(1))
 +            assertSame(original, (seen.last() as SseEvent.Failure).throwable)
-+            assertSame(original, thrown)
++            // Coroutine stack-trace recovery (enabled by JVM assertions) can copy a
++            // thrown exception across the Flow boundary. The event itself must keep
++            // its exact object; the terminal exception must keep the original cause.
++            assertEquals(original.javaClass, thrown?.javaClass)
++            assertEquals(original.message, thrown?.message)
++            assertTrue("Terminal failure lost the original IOException",
++                generateSequence(thrown) { it.cause }.take(16).any { it === original })
 +            assertFalse(seen.any { it == SseEvent.Closed })
 +            assertTrue(body.closed.reached())
 +            client.waitForEnded()

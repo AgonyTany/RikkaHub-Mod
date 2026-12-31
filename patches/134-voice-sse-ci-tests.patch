@@ -15,10 +15,10 @@ index d5a74c6..ec4d718 100644
          compilerOptions.optIn.add("androidx.compose.material3.ExperimentalMaterial3ExpressiveApi")
 diff --git a/speech/src/test/java/me/rerere/tts/provider/providers/SpeechSseFixtureTest.kt b/speech/src/test/java/me/rerere/tts/provider/providers/SpeechSseFixtureTest.kt
 new file mode 100644
-index 0000000..5a41626
+index 0000000..7a36072
 --- /dev/null
 +++ b/speech/src/test/java/me/rerere/tts/provider/providers/SpeechSseFixtureTest.kt
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,147 @@
 +package me.rerere.tts.provider.providers
 +
 +import android.content.ContextWrapper
@@ -147,7 +147,12 @@ index 0000000..5a41626
 +                withTimeout(5_000) {flow("minimax",peer.base).collect {emissions++;throw sentinel} }
 +            }.exceptionOrNull()
 +            println("TTS MiniMax downstream failure same=${failure===sentinel} emissions=$emissions")
-+            assertSame(sentinel,failure)
++            // JVM assertion mode may recover the coroutine stack trace with a copy.
++            // Same type/message alone is insufficient; it must retain the exact cause.
++            assertEquals(sentinel.javaClass, failure?.javaClass)
++            assertEquals(sentinel.message, failure?.message)
++            assertTrue("Downstream failure lost the original IOException",
++                generateSequence(failure) { it.cause }.take(16).any { it === sentinel })
 +            assertEquals(1,emissions)
 +        }
 +    }
