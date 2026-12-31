@@ -97,4 +97,18 @@
     <string name="mod_safe_export">Export full crash report</string>
     <string name="mod_safe_done">Report exported. Review personal information before sharing.</string>
     <string name="mod_safe_failure">Could not export crash report</string>
+    <string name="market_title">Plugin market</string>
+    <string name="market_sources">Sources</string>
+    <string name="market_add">Add source</string>
+    <string name="market_remove">Remove source</string>
+    <string name="market_refresh">Refresh</string>
+    <string name="market_cached">Offline · showing saved catalog</string>
+    <string name="market_error">Unable to load catalog. Check network and repository.</string>
+    <string name="market_incompatible">Incompatible</string>
+    <string name="market_installed">Installed</string>
+    <string name="market_search">Search by name or author</string>
+    <string name="market_hint">Changing sources does not uninstall plugins.</string>
+    <string name="market_other">Different origin</string>
+    <string name="market_changes">Changes</string>
+    <string name="market_update">Update</string>
 </resources>

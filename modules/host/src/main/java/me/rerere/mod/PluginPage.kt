@@ -73,7 +73,7 @@ fun PluginPage(back:()->Unit) {
 }
 
 @Composable
-private fun PluginBack(back:()->Unit) {
+internal fun PluginBack(back:()->Unit) {
     FilledTonalIconButton(onClick=back,shapes=IconButtonDefaults.shapes(),
         colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=MaterialTheme.colorScheme.surfaceContainerHighest)) {
         Icon(HugeIcons.ArrowLeft01,contentDescription=stringResource(R.string.mod_back))
@@ -95,6 +95,7 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
     var selected by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<Category?>(null) }
+    var market by remember { mutableStateOf<String?>(null) }
     var modal by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<Candidate?>(null) }
@@ -133,6 +134,13 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
     }
     if (modal=="permissions") {
         PermissionPage(lib,row,{modal=""}) { next->modify { lib.runtime.permissions.replace(next) } }
+        return
+    }
+    if(market!=null) {
+        MarketPage(state,checkNotNull(market),{market=null}) { listing,bytes ->
+            market=null
+            inspect(listing.repo,listing.spec.id){listing.verified(bytes)}
+        }
         return
     }
     BackHandler(enabled=row!=null) { selected=null }
@@ -202,7 +210,10 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
                         Text(stringResource(R.string.mod_pinned),Modifier.weight(1f))
                         Switch(v.pinned,{on -> modify {lib.pin(id,on)}},enabled=!busy)
                     }
-                    if(v.origin!=null) Option(stringResource(R.string.mod_update),!busy && !v.pinned) { inspect(v.origin,id){GitHubSource.download(v.origin)} }
+                    if(v.origin!=null) Option(stringResource(R.string.mod_update),!busy && !v.pinned) { inspect(v.origin,id){
+                            val listing=runCatching { Marketplace(java.io.File(context.filesDir,"mod-market")).load(v.origin).listings.singleOrNull {it.spec.id==id} }.getOrNull()
+                            if(listing!=null) listing.download() else GitHubSource.download(v.origin)
+                        } }
                     if(v.previous!=null) Option(stringResource(R.string.mod_rollback),!busy) {modal="rollback"}
                     if(state.rows.size>1) {
                         Option(stringResource(R.string.mod_up),!busy && row!=state.rows.first()){modify{lib.move(id,-1)}}
@@ -215,6 +226,7 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
     }
     if (modal=="install") ModalBottomSheet(onDismissRequest={modal=""}) {
         Text(installLabel,Modifier.padding(horizontal=20.dp),style=MaterialTheme.typography.titleLarge)
+        Option(stringResource(R.string.market_title),modifier=Modifier.testTag("market-open")) { modal="";market=Marketplace.DEFAULT }
         Option(stringResource(R.string.mod_zip)) {
             modal="";picker.launch(arrayOf("application/zip","application/octet-stream","application/x-zip-compressed"))
         }

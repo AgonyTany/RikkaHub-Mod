@@ -73,12 +73,12 @@ internal object PluginPackage {
 
 /** Only the exact public GitHub release asset path can be used as a remote package source. */
 internal object GitHubSource {
-    private val client by lazy { OkHttpClient.Builder().followRedirects(false).callTimeout(40,java.util.concurrent.TimeUnit.SECONDS).build() }
+    private val client by lazy { OkHttpClient.Builder().followRedirects(false).callTimeout(10,java.util.concurrent.TimeUnit.SECONDS).build() }
     private fun fetch(url: String, max: Int): ByteArray {
         var target=url.toHttpUrl()
         repeat(4) {
             require(target.isHttps && target.port==443 && target.username.isEmpty() && target.password.isEmpty())
-            require(target.host in setOf("api.github.com","github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"))
+            require(target.host in setOf("api.github.com","github.com","release-assets.githubusercontent.com","objects.githubusercontent.com","cdn.jsdelivr.net"))
             client.newCall(Request.Builder().url(target).build()).execute().use { res ->
                 if (res.isRedirect) target = requireNotNull(target.resolve(requireNotNull(res.header("Location"))))
                 else {
@@ -93,6 +93,22 @@ internal object GitHubSource {
         val s=input.trim().removePrefix("https://github.com/").removeSuffix("/").removeSuffix(".git")
         require(s.matches(Regex("[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*(/releases/(latest|tag/[A-Za-z0-9_-][A-Za-z0-9_.-]*))?")))
         return s
+    }
+    fun mirrored(repo:String,tag:String):ByteArray {
+        require(tag.matches(Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}")))
+        return fetch("https://cdn.jsdelivr.net/gh/${Marketplace.source(repo)}@main/packages/$tag.zip",PluginPackage.MAX)
+    }
+    fun catalog(repo:String):ByteArray = try { apiCatalog(repo) } catch (_:java.io.IOException) {
+        fetch("https://cdn.jsdelivr.net/gh/${Marketplace.source(repo)}@main/index.json",1024*1024)
+    } catch (_:IllegalArgumentException) {
+        fetch("https://cdn.jsdelivr.net/gh/${Marketplace.source(repo)}@main/index.json",1024*1024)
+    }
+    private fun apiCatalog(repo:String):ByteArray {
+        val path=Marketplace.source(repo)
+        val url="https://api.github.com/repos/$path/contents/index.json?ref=main"
+        val metadata=Json.parseToJsonElement(fetch(url,1600*1024).decodeToString()).jsonObject
+        require(metadata.getValue("encoding").jsonPrimitive.content=="base64")
+        return java.util.Base64.getMimeDecoder().decode(metadata.getValue("content").jsonPrimitive.content)
     }
     fun download(input: String): ByteArray {
         val src=normalize(input)

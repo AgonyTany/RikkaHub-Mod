@@ -36,6 +36,12 @@ object PluginArchive {
     }
     fun export(files:File,out:ZipOutputStream) {
         val file=File(files,INDEX)
+        val sources=File(files,"mod-market/market-sources.txt")
+        if(sources.isFile && sources.canonicalFile==File(files.canonicalFile,"mod-market/market-sources.txt")) {
+            val data=sources.inputStream().use { it.bounded(8192) }
+            Marketplace.parseSources(data)
+            out.putNextEntry(ZipEntry("mod-market/market-sources.txt"));out.write(data);out.closeEntry()
+        }
         if (!file.exists()) return
         fun read(name:String,max:Int):ByteArray {
             val source=File(files,name)
@@ -53,12 +59,20 @@ object PluginArchive {
         }
     }
     fun stage(zip:ZipFile,stagingFiles:File):Int {
+        val sources="mod-market/market-sources.txt"
+        val matches=zip.entries().asSequence().filter { it.name==sources }.take(2).toList()
+        if(matches.isNotEmpty()) {
+            val data=zip.getInputStream(matches.single()).use { it.bounded(8192) }
+            Marketplace.parseSources(data)
+            val file=File(stagingFiles,sources)
+            check(file.parentFile!!.mkdirs() && file.createNewFile());file.writeBytes(data)
+        }
         val entries=mutableMapOf<String,ZipEntry>()
         for (entry in zip.entries()) {
             if(!entry.name.startsWith("plugins/") || entry.isDirectory) continue
             require(entries.size<257 && entries.put(entry.name,entry)==null)
         }
-        if(entries.isEmpty()) return 0
+        if(entries.isEmpty()) return matches.size
         val (root,expected)=index(zip.getInputStream(entries.getValue(INDEX)).use { it.bounded(LIMIT) })
         require(entries.keys==expected.keys+INDEX)
         require(!File(stagingFiles,"plugins").exists())
@@ -75,6 +89,6 @@ object PluginArchive {
         // Keep the previous per-plugin toggle choices but suspend automatic activation until review.
         val safe=JsonObject(root+ ("paused" to JsonPrimitive(true)))
         stageFile(INDEX,safe.toString().toByteArray())
-        return entries.size
+        return entries.size+matches.size
     }
 }

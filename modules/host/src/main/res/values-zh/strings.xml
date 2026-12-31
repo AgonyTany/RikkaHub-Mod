@@ -97,4 +97,18 @@
     <string name="mod_safe_export">导出完整崩溃报告</string>
     <string name="mod_safe_done">报告已导出，请在分享前检查隐私信息。</string>
     <string name="mod_safe_failure">导出崩溃报告失败</string>
+    <string name="market_title">插件市场</string>
+    <string name="market_sources">插件源</string>
+    <string name="market_add">添加插件源</string>
+    <string name="market_remove">移除插件源</string>
+    <string name="market_refresh">刷新</string>
+    <string name="market_cached">联网失败，显示上次保存的列表</string>
+    <string name="market_error">无法加载插件源，请检查网络或仓库地址</string>
+    <string name="market_incompatible">不兼容</string>
+    <string name="market_installed">已安装</string>
+    <string name="market_search">搜索名称或作者</string>
+    <string name="market_hint">更换插件源不会卸载已安装的插件。</string>
+    <string name="market_other">来自其他来源</string>
+    <string name="market_changes">更新内容</string>
+    <string name="market_update">更新</string>
 </resources>
