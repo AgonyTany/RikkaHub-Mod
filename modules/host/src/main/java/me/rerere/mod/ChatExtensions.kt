@@ -6,8 +6,14 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.ToolApprovalTarget
 import me.rerere.mod.plugins.HookPoint
 import me.rerere.mod.runtime.*
+
+/** Re-read only the existing bridge's current registration/policy receipt. */
+internal fun NativeCall.requireCurrentReceipt() {
+    check(valid()) { "Permission or plugin changed" }
+}
 
 /** Keep model metadata, reasoning, media and tool-call IDs out of third-party text hooks. */
 object ChatExtensions {
@@ -23,7 +29,7 @@ object ChatExtensions {
         val item = messages[index]
         var edited = false
         val parts = item.parts.map { part ->
-            if (part !is UIMessagePart.Text) return@map part
+            if (part !is UIMessagePart.Text || part.hasProviderBoundContent()) return@map part
             val value = plan.transform(point,part.text)
             if (value == part.text) part else part.copy(text=value).also { edited = true }
         }
@@ -34,7 +40,8 @@ object ChatExtensions {
     fun appendTools(plan: ExtensionPlan?, native: List<Tool>, completed: Set<String> = emptySet(), route:WorkspaceRoute? = null): List<Tool> {
         if (plan == null) return native
         val bridge = PluginHost.bridge(plan.scope, nativePorts(native,route))
-        val extra = plan.tools(native.mapTo(mutableSetOf()) { it.name }).filterNot { it.entry.id in completed }.map { item ->
+        val extra = plan.tools(native.mapTo(mutableSetOf()) { it.name }).filterNot { it.entry.id in completed }.mapNotNull { item ->
+            val version = plan.approvalVersion(item.entry) ?: return@mapNotNull null
             Tool(
                 name=item.wireName,
                 description=item.description,
@@ -42,6 +49,7 @@ object ChatExtensions {
                     put("input",buildJsonObject { put("type","string") })
                 },required=listOf("input")) },
                 needsApproval={ true },
+                approvalTarget=ToolApprovalTarget(version.identity.id,item.entry.spec.key,version.version,version.identity.digest),
                 execute={ args ->
                     val field = args.jsonObject["input"] as? JsonPrimitive
                     require(field != null && field.isString) { "Expected a text input" }
@@ -87,24 +95,30 @@ object ChatExtensions {
                 if(workspace && (port!=Port.FILE_READ || tool.needsApproval(params))) {
                     val details="${route!!.label} · $name\n$params"
                     check(PluginApprovals.confirm(call.caller,port.access,details)) { "Workspace request cancelled" }
-                    check(call.valid()) { "Permission or plugin changed" }
+                    call.requireCurrentReceipt()
                 } else check(!tool.needsApproval(params)) { "Use the original approval flow" }
                 if (workspace) {
                     check(route!!.current()) { "Workspace changed or unavailable" }
-                    check(call.valid()) { "Permission or plugin changed" }
                 }
+                // Every port shares this final current-state check, after any
+                // native approval and any workspace refresh. Do not retry work
+                // that was already handed to the original native implementation.
+                call.requireCurrentReceipt()
                 val parts = tool.execute(params)
                 require(parts.all { it is UIMessagePart.Text })
                 JsonPrimitive(parts.joinToString("\n") { (it as UIMessagePart.Text).text }).toString()
             }
         }.toMutableMap()
         if (route?.resources != null) ports[Port.SYNC] = NativeAdapter { call ->
+            call.requireCurrentReceipt()
             require(call.scope.workspace==route.id)
             val request=Json.parseToJsonElement(call.body).jsonObject
             val files=request.getValue("files").jsonArray.map { it.jsonPrimitive.content }
             val assets=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Libraries.assets(call.caller) }
             require(files.size in 1..16 && files.all { it in assets })
+            call.requireCurrentReceipt()
             check(PluginApprovals.confirm(call.caller,Access.FILE_WRITE,route.label+"\n"+files.joinToString("\n")))
+            call.requireCurrentReceipt()
             val paths=route.resources.sync(call.caller,assets,files) { route.current() && call.valid() }
             JsonPrimitive(paths).toString()
         }

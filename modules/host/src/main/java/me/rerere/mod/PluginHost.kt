@@ -26,8 +26,12 @@ object PluginHost {
     fun plan(scope: CallScope, selected: Set<String> = emptySet(), enabledOwners: Set<String> = emptySet()): ExtensionPlan? {
         val runtime = worker ?: return null
         val snapshot = registry.catalog()
-        val ids = snapshot.entries.filter { it.spec.kind == Kind.HOOK || it.id in selected || (it.spec.kind == Kind.CHAT_TOOL && it.owner in enabledOwners) }.map { it.id }.toSet()
+        val versions = snapshot.chatTools().mapNotNull { entry ->
+            runtime.approvalVersion(entry)?.let { entry to it }
+        }.toMap()
+        val ids = snapshot.entries.filter { it.spec.kind == Kind.HOOK || it.id in selected || (it.spec.kind == Kind.CHAT_TOOL && it.owner in enabledOwners) }
+            .filter { it.spec.kind != Kind.CHAT_TOOL || it in versions }.map { it.id }.toSet()
         if (ids.isEmpty()) return null
-        return ExtensionPlan(snapshot,scope,ids) { entry, json -> runtime.invoke(entry,json,approval=PluginApprovals) }
+        return ExtensionPlan(snapshot,scope,ids,versions) { entry, json -> runtime.invoke(entry,json,approval=PluginApprovals) }
     }
 }

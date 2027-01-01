@@ -9,17 +9,27 @@ import java.security.MessageDigest
 fun interface CallAdapter { suspend fun invoke(entry: Registration, json: String): Outcome }
 data class ToolDescriptor(val entry: Registration, val wireName: String, val description: String)
 
+/** Immutable identity and version from the registered runtime session, not a permission. */
+data class ApprovalVersion(val identity: Identity, val version: String)
+
 /** Immutable selection per turn. Current-session checks are repeated inside ScriptRuntime. */
 class ExtensionPlan(
     catalog: Catalog,
     val scope: CallScope,
     selected: Set<String>,
+    approvalVersions: Map<Registration,ApprovalVersion>,
     private val adapter: CallAdapter,
 ) {
+    constructor(catalog: Catalog, scope: CallScope, selected: Set<String>, adapter: CallAdapter) :
+        this(catalog,scope,selected,emptyMap(),adapter)
+
+    private val versions = approvalVersions.toMap()
     private val entries = catalog.entries.filter { it.id in selected }.distinctBy { it.id }
         .sortedWith(compareByDescending<Registration> { it.spec.priority }.thenBy { it.id })
     private val names = catalog.plugins.associate { it.manifest.id to it.manifest.name }
     fun entries(kind: Kind) = entries.filter { it.spec.kind == kind }
+    fun approvalVersion(entry: Registration): ApprovalVersion? =
+        versions[entry]?.takeIf { entry in entries && it.identity.id == entry.owner }
     fun slot(slot: UiSlot) = entries(Kind.UI).filter { it.spec.slot == slot }
     // Names depend only on this immutable turn snapshot, not on the native tool list.
     // The collision filter still runs on every call; never expose the cached list itself.

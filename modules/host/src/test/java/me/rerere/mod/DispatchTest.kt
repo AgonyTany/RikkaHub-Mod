@@ -17,7 +17,8 @@ class DispatchTest {
     private fun dispatch()=TurnDispatch.resolve(tags,UsageMode.MIXED,UsageMode.MANUAL,setOf("default"),setOf("other"))
     private fun plan(mode:Invocation,adapter:CallAdapter):ExtensionPlan {
         val entry=Registration("calc",Contribution("main",Kind.CHAT_TOOL,mode),1)
-        return ExtensionPlan(Catalog(emptyList(),listOf(entry)),scope,setOf(entry.id),adapter)
+        return ExtensionPlan(Catalog(emptyList(),listOf(entry)),scope,setOf(entry.id),
+            mapOf(entry to ApprovalVersion(Identity(entry.owner,"a".repeat(64)),"1.0.0")),adapter)
     }
     @Test fun modesAndDefaults() {
         val base=setOf("base");val chosen=setOf("chosen")

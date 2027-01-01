@@ -119,4 +119,5 @@
     <string name="market_update">更新</string>
     <string name="mod_quick_paused">插件系统已暂停，请在管理页面恢复</string>
     <string name="market_batch">更新此来源的全部插件</string>
+    <string name="mod_ref_unavailable">已选插件当前不可用。请启用插件、切换使用模式或移除引用。</string>
 </resources>

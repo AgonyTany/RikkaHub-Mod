@@ -1,6 +1,7 @@
 package me.rerere.mod
 
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.*
 import androidx.compose.material3.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
@@ -63,4 +64,42 @@ class InlineUiTest {
             ui.waitForIdle();assertEquals(0,green())
         } finally { png.delete();dir.delete() }
     }
+
+    @Test fun unavailableReferenceFeedbackPreservesEditing() {
+        val app=InstrumentationRegistry.getInstrumentation().targetContext
+        val warning=app.getString(R.string.mod_ref_unavailable)
+        val ref=Mention("plugin","picker-fixture","Picker fixture")
+        val refs=InlineRefs();val field=TextFieldState("#")
+        refs.insert(field,TextRange(0,1),ref)
+        val original=refs.message(field.text.toString())
+        var availability by mutableStateOf(PluginReferenceAvailability(true,listOf(ref),setOf(ref.id)))
+        ui.setContent {
+            CompositionLocalProvider(LocalPluginReferenceAvailability provides availability) {
+                MaterialTheme {
+                    InlineField(state=field,refs=refs,modifier=Modifier.fillMaxWidth().testTag("availability-input"),
+                        shape=MaterialTheme.shapes.large,colors=TextFieldDefaults.colors(),placeholder={},keyboardOptions=KeyboardOptions.Default)
+                }
+            }
+        }
+        val node=ui.onNodeWithTag("availability-input")
+        val message=ui.onNodeWithText(warning,useUnmergedTree=true)
+        message.assertDoesNotExist()
+        node.performClick()
+        ui.runOnIdle { availability=PluginReferenceAvailability(observed=true) }
+        message.assertIsDisplayed()
+        ui.runOnIdle { assertEquals(original,refs.message(field.text.toString())) }
+        ui.runOnIdle { availability=PluginReferenceAvailability(true,listOf(ref),setOf(ref.id)) }
+        message.assertDoesNotExist()
+        ui.runOnIdle { assertEquals(original,refs.message(field.text.toString())) }
+        ui.runOnIdle { availability=PluginReferenceAvailability(observed=true);field.edit { selection=TextRange(length) } }
+        message.assertIsDisplayed()
+        node.performKeyInput { pressKey(Key.Backspace) }
+        ui.waitForIdle()
+        message.assertDoesNotExist()
+        assertTrue(field.text.isEmpty())
+        ui.runOnIdle { field.undoState.undo() }
+        message.assertIsDisplayed()
+        ui.runOnIdle { assertEquals(original,refs.message(field.text.toString())) }
+    }
+
 }

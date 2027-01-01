@@ -119,4 +119,5 @@
     <string name="market_update">Update</string>
     <string name="mod_quick_paused">Plugins are paused. Resume from Manage.</string>
     <string name="market_batch">Update all from this source</string>
+    <string name="mod_ref_unavailable">A selected plugin is unavailable. Enable it, change plugin mode, or remove its reference.</string>
 </resources>

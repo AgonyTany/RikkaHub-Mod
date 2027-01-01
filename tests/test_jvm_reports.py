@@ -39,8 +39,8 @@ class JvmReportsTest(unittest.TestCase):
         return subprocess.run([sys.executable,str(GATE),str(root)],capture_output=True,text=True)
 
     def test_exact_original_and_new_regression_counts(self):
-        self.assertEqual({k:len(v) for k,v in REQUIRED.items()}, {'plugin-api': 2, 'plugin-core': 9, 'plugin-runtime': 21, 'host': 97, 'restore-journal': 383, 'common': 15, 'speech': 55, 'ai': 279, 'search': 115, 'oauth': 27, 'mediagen': 55, 'ui': 5, 'terminal': 144, 'document': 12})
-        self.assertEqual(sum(map(len,REQUIRED.values())), 1219)
+        self.assertEqual({k:len(v) for k,v in REQUIRED.items()}, {'plugin-api': 2, 'plugin-core': 9, 'plugin-runtime': 29, 'host': 114, 'restore-journal': 729, 'common': 15, 'speech': 55, 'ai': 368, 'search': 115, 'oauth': 27, 'mediagen': 55, 'ui': 7, 'terminal': 144, 'document': 12, 'workspace': 82})
+        self.assertEqual(sum(map(len,REQUIRED.values())), 1763)
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);self.fixture(root)
             result=self.checked(root)
@@ -138,7 +138,7 @@ class JvmReportsTest(unittest.TestCase):
 
     def test_all_selected_common_and_speech_and_restore_cases_are_required(self):
         for module,filename in [('common','TEST-fixture.xml'),('speech','TEST-fixture.xml'),
-                                ('restore-journal','TEST-PendingRestoreTest.xml'),('ai','TEST-fixture.xml'),('search','TEST-fixture.xml'),('oauth','TEST-fixture.xml'),('mediagen','TEST-fixture.xml'),('ui','TEST-fixture.xml'),('terminal','TEST-fixture.xml'),('document','TEST-fixture.xml')]:
+                                ('restore-journal','TEST-PendingRestoreTest.xml'),('ai','TEST-fixture.xml'),('search','TEST-fixture.xml'),('oauth','TEST-fixture.xml'),('mediagen','TEST-fixture.xml'),('ui','TEST-fixture.xml'),('terminal','TEST-fixture.xml'),('document','TEST-fixture.xml'),('workspace','TEST-fixture.xml')]:
             with self.subTest(module=module),tempfile.TemporaryDirectory() as directory:
                 root=Path(directory);self.fixture(root)
                 path=root/FOLDERS[module]/filename
@@ -324,6 +324,70 @@ class JvmReportsTest(unittest.TestCase):
                     'me.rerere.rikkahub.utils.VersionTest',
                     'me.rerere.rikkahub.web.WebJwtTest.accepts tokens issued by java-jwt before the migration',
                     'me.rerere.rikkahub.web.WebJwtTest.verifies a token it signed',
+                    'me.rerere.rikkahub.data.ai.ChatPluginModeTest',
+                    'me.rerere.rikkahub.data.ai.CompressionSummaryTest',
+                    'me.rerere.rikkahub.data.ai.ContinuationHintTest',
+                    'me.rerere.rikkahub.data.ai.MemoryConsolidationSchedulerTest',
+                    'me.rerere.rikkahub.data.ai.MemoryConsolidatorTest',
+                    'me.rerere.rikkahub.data.ai.ToolApprovalReviewerTest.many tool calls do not push out what the user said',
+                    'me.rerere.rikkahub.data.ai.ToolApprovalReviewerTest.only a verdict alone on the last line grants approval',
+                    'me.rerere.rikkahub.data.ai.ToolApprovalReviewerTest.reason is the reply without thinking and verdict',
+                    'me.rerere.rikkahub.data.ai.ToolApprovalReviewerTest.transcript leaves out tool outputs and checkpoints',
+                    'me.rerere.rikkahub.data.ai.TranslationStreamTest',
+                    'me.rerere.rikkahub.data.ai.UsageRecorderTest',
+                    'me.rerere.rikkahub.data.ai.mcp.McpBasicSettingsTest',
+                    'me.rerere.rikkahub.data.ai.mcp.McpConnectionKeyTest',
+                    'me.rerere.rikkahub.data.ai.mcp.McpIconTest',
+                    'me.rerere.rikkahub.data.ai.mcp.McpServerInfoTest',
+                    'me.rerere.rikkahub.data.ai.mcp.McpToolSelectionTest',
+                    'me.rerere.rikkahub.data.ai.tools.DocumentToolsOrdinarySelectionTest',
+                    'me.rerere.rikkahub.data.ai.tools.RemoteWorkspacePathMetadataTest',
+                    'me.rerere.rikkahub.data.ai.tools.SkillsToolsOrdinaryOriginTest',
+                    'me.rerere.rikkahub.data.ai.tools.WorkspaceTargetsTest',
+                    'me.rerere.rikkahub.data.ai.tools.local.JavascriptToolTest.bounds logs and output',
+                    'me.rerere.rikkahub.data.ai.tools.local.JavascriptToolTest.preserves completion values and logs',
+                    'me.rerere.rikkahub.data.ai.transformers.PromptInjectionTransformerTest',
+                    'me.rerere.rikkahub.data.datastore.PreferenceStoreV4MigrationTest',
+                    'me.rerere.rikkahub.data.model.ConversationCheckpointTest',
+                    'me.rerere.rikkahub.data.model.ConversationConfigTest',
+                    'me.rerere.rikkahub.data.model.ConversationMessagesTest',
+                    'me.rerere.rikkahub.data.model.ConversationToolCallsTest',
+                    'me.rerere.rikkahub.data.model.ReferenceRegexTest',
+                    'me.rerere.rikkahub.data.remote.RemoteFileStoreTest',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryOrdinaryImportTest',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.a title in the frontmatter takes precedence over the file name',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.an oversized file can shrink but not grow',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.append adds a line break when the file does not end with one',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.creating a file that already exists returns the current content',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.delete checks the version and removes the file',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.description and aliases come from the frontmatter',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.editing a missing file reports that it does not exist',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.files are grouped by directory with profile and preferences first',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.import keeps files that exceed the write limit',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.memory stores are isolated and can be copied',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.paths without a leading slash are normalized',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.replace is rejected when old_str matches nothing or several places',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.replacing a whole line with nothing removes the line',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.replacing part of a line keeps the rest of the line',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.the stated marker is hidden from the displayed body',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.titles are derived from the file name',
+                    'me.rerere.rikkahub.data.repository.MemoryRepositoryTest.writing with a stale version is rejected and a fresh version succeeds',
+                    'me.rerere.rikkahub.data.skills.SkillPathsOrdinaryResolutionTest',
+                    'me.rerere.rikkahub.data.skills.SkillPathsTest.parse returns empty frontmatter for malformed YAML',
+                    'me.rerere.rikkahub.data.skills.SkillPathsTest.parse supports CRLF frontmatter',
+                    'me.rerere.rikkahub.data.skills.SkillPathsTest.parse supports YAML syntax',
+                    'me.rerere.rikkahub.service.ConversationInboxTest',
+                    'me.rerere.rikkahub.service.ConversationSessionManagerTest',
+                    'me.rerere.rikkahub.service.ConversationSessionTest',
+                    'me.rerere.rikkahub.service.DurableInboxRevisionTest',
+                    'me.rerere.rikkahub.service.DurableInboxSessionTest',
+                    'me.rerere.rikkahub.service.DurableInboxTest',
+                    'me.rerere.rikkahub.service.QueuedAttachmentCleanupTest',
+                    'me.rerere.rikkahub.service.QueuedEditSaveTest',
+                    'me.rerere.rikkahub.ui.floating.FloatingChatUiStateTest',
+                    'me.rerere.rikkahub.ui.hooks.ChatInputStateTest',
+                    'me.rerere.rikkahub.ui.pages.chat.VoiceSessionControllerTest',
+                    'me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceErrorTest',
                 })
                 source=root/'mod/host/src/test/PackageTest.kt'
                 original=source.read_text()
@@ -350,6 +414,7 @@ class JvmReportsTest(unittest.TestCase):
             'ui': ':ui:testDebugUnitTest',
             'terminal': ':terminal:testDebugUnitTest',
             'document': ':document:testDebugUnitTest',
+            'workspace': ':workspace:testDebugUnitTest',
         }
         option='-Pandroid.onlyEnableUnitTestForTheTestedBuildType=false'
         with tempfile.TemporaryDirectory() as directory:
@@ -645,3 +710,69 @@ class ExampleParameterizedTest {
                     ET.SubElement(xml.getroot(),'testcase',classname=cls,name=method)
                     xml.write(path)
                     self.assertNotEqual(self.checked(root).returncode,0)
+
+    def test_b5_reviewed_native_and_standalone_positive_exact_cohorts(self):
+        added_owners = {
+            "me.rerere.ai.agent.AgentLoopTest": 27,
+            "me.rerere.ai.provider.providers.claude.ClaudeSyntheticProtocolInvariantTest": 2,
+            "me.rerere.ai.provider.providers.google.GoogleSyntheticProtocolInvariantTest": 3,
+            "me.rerere.ai.provider.providers.openai.ChatCompletionsSyntheticProtocolInvariantTest": 2,
+            "me.rerere.ai.provider.providers.openai.ResponseSyntheticProtocolInvariantTest": 2,
+            "me.rerere.ai.util.SseFailureTest": 6,
+            "me.rerere.rikkahub.data.ai.MemoryConsolidationSchedulerTest": 24,
+            "me.rerere.rikkahub.data.ai.MemoryConsolidatorTest": 13,
+            "me.rerere.rikkahub.data.ai.ToolApprovalReviewerTest": 4,
+            "me.rerere.rikkahub.data.ai.UsageRecorderTest": 4,
+            "me.rerere.rikkahub.data.ai.mcp.McpBasicSettingsTest": 3,
+            "me.rerere.rikkahub.data.ai.mcp.McpConnectionKeyTest": 3,
+            "me.rerere.rikkahub.data.ai.mcp.McpIconTest": 3,
+            "me.rerere.rikkahub.data.ai.mcp.McpServerInfoTest": 5,
+            "me.rerere.rikkahub.data.ai.tools.DocumentToolsOrdinarySelectionTest": 1,
+            "me.rerere.rikkahub.data.ai.tools.SkillsToolsOrdinaryOriginTest": 1,
+            "me.rerere.rikkahub.data.ai.tools.WorkspaceTargetsTest": 6,
+            "me.rerere.rikkahub.data.ai.tools.local.JavascriptToolTest": 2,
+            "me.rerere.rikkahub.data.ai.transformers.PromptInjectionTransformerTest": 36,
+            "me.rerere.rikkahub.data.datastore.PreferenceStoreV4MigrationTest": 4,
+            "me.rerere.rikkahub.data.model.ConversationConfigTest": 14,
+            "me.rerere.rikkahub.data.model.ConversationMessagesTest": 11,
+            "me.rerere.rikkahub.data.model.ConversationToolCallsTest": 6,
+            "me.rerere.rikkahub.data.remote.RemoteFileStoreTest": 12,
+            "me.rerere.rikkahub.data.repository.MemoryRepositoryOrdinaryImportTest": 1,
+            "me.rerere.rikkahub.data.repository.MemoryRepositoryTest": 17,
+            "me.rerere.rikkahub.data.skills.SkillPathsOrdinaryResolutionTest": 1,
+            "me.rerere.rikkahub.data.skills.SkillPathsTest": 3,
+            "me.rerere.rikkahub.ui.floating.FloatingChatUiStateTest": 4,
+            "me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceErrorTest": 2,
+            "me.rerere.ui.webview.WebViewContentCacheTest": 2,
+            "me.rerere.workspace.ExampleUnitTest": 9,
+            "me.rerere.workspace.LocalWorkspaceBackendTest": 5,
+            "me.rerere.workspace.RootfsInstallerTest": 2,
+            "me.rerere.workspace.RootfsPathResolutionTest": 7,
+            "me.rerere.workspace.SymlinkDeletionTest": 1,
+            "me.rerere.workspace.WorkspaceLayoutTest": 2,
+            "me.rerere.workspace.WorkspaceOrdinaryLocalOperationsTest": 3,
+            "me.rerere.workspace.sandbox.SandboxSessionsTest": 27,
+            "me.rerere.workspace.ssh.SshJumpHostTest": 5,
+            "me.rerere.workspace.ssh.SshOrdinaryDirectoryRoundTripTest": 1,
+            "me.rerere.workspace.ssh.SshWorkspaceBackendTest": 20
+        }
+        added = sorted(i for group in REQUIRED.values() for i in group if split_identity(i)[0] in added_owners)
+        self.assertEqual(added_owners,{owner:sum(split_identity(i)[0]==owner for i in added) for owner in added_owners})
+        self.assertEqual(306,len(added))
+        self.assertEqual('439baa49946fe7f31eda3ba3b3abce3997392e0912ca31b1c211ac48d4722017',hashlib.sha256(('\n'.join(added)+'\n').encode()).hexdigest())
+        owner_existing_owners = {
+            "me.rerere.ai.ui.MessageContextLimitTest": 14,
+            "me.rerere.rikkahub.data.ai.CompressionSummaryTest": 9,
+            "me.rerere.rikkahub.data.ai.ContinuationHintTest": 4,
+            "me.rerere.rikkahub.data.model.ConversationCheckpointTest": 2,
+            "me.rerere.rikkahub.service.ConversationInboxTest": 20,
+            "me.rerere.rikkahub.service.ConversationSessionManagerTest": 6,
+            "me.rerere.rikkahub.service.ConversationSessionTest": 26,
+            "me.rerere.rikkahub.service.QueuedAttachmentCleanupTest": 7,
+            "me.rerere.rikkahub.ui.hooks.ChatInputStateTest": 17,
+            "me.rerere.rikkahub.ui.pages.chat.VoiceSessionControllerTest": 14
+        }
+        owner_existing = sorted(i for group in REQUIRED.values() for i in group if split_identity(i)[0] in owner_existing_owners)
+        self.assertEqual(owner_existing_owners,{owner:sum(split_identity(i)[0]==owner for i in owner_existing) for owner in owner_existing_owners})
+        self.assertEqual(119,len(owner_existing))
+        self.assertEqual('0976063bac0d4ebc571029919b2864514508c86be5f7afe866d4d343b59a03dd',hashlib.sha256(('\n'.join(owner_existing)+'\n').encode()).hexdigest())

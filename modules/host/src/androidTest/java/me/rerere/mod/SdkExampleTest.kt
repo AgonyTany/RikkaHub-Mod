@@ -47,7 +47,8 @@ class SdkExampleTest {
 
     private fun plan(registry:PluginRegistry,runtime:ScriptRuntime,approval:Approval=Approval {_,_->false}):ExtensionPlan {
         val catalog=registry.catalog()
-        return ExtensionPlan(catalog,CallScope("sdk-test","local-test",null),catalog.chatTools().mapTo(mutableSetOf()) {it.id}) {entry,body->
+        val versions = catalog.chatTools().associateWith { checkNotNull(runtime.approvalVersion(it)) }
+        return ExtensionPlan(catalog,CallScope("sdk-test","local-test",null),catalog.chatTools().mapTo(mutableSetOf()) {it.id},versions) {entry,body->
             runtime.invoke(entry,body,approval=approval)
         }
     }

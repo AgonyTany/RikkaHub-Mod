@@ -1,5 +1,39 @@
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt b/app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt
+index 795d183..35999cc 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt
+@@ -26,6 +26,9 @@ data class ConversationConfig(
+     val mcpServers: Set<Uuid> = emptySet(),
+     val workspaceId: Uuid? = null,
+     val extraWorkspaceIds: Set<Uuid> = emptySet(),
++    val enabledPlugins: Set<String>? = null,
++    val pluginMode: String? = null,
++    val skillMode: String? = null,
+     val enabledSkills: Set<String> = emptySet(),
+ )
+
+@@ -37,6 +40,9 @@ private fun Assistant.toConversationConfig() = ConversationConfig(
+     mcpServers = mcpServers,
+     workspaceId = workspaceId,
+     extraWorkspaceIds = extraWorkspaceIds,
++    enabledPlugins = enabledPlugins,
++    pluginMode = pluginMode,
++    skillMode = skillMode,
+     enabledSkills = enabledSkills,
+ )
+
+@@ -47,6 +53,9 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
+     mcpServers = config.mcpServers,
+     workspaceId = config.workspaceId,
+     extraWorkspaceIds = config.extraWorkspaceIds,
++    enabledPlugins = config.enabledPlugins ?: enabledPlugins,
++    pluginMode = config.pluginMode ?: pluginMode,
++    skillMode = config.skillMode ?: skillMode,
+     enabledSkills = config.enabledSkills,
+ )
+
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
-index bbfe2bd..5200d42 100644
+index bbfe2bd5f0e99e36baa3464e4cbc6b55978fe81c..c4702cea67557be9c56a526b23c1a0efd4f8732a 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
 @@ -50,6 +50,15 @@ class ChatToolFactory(
@@ -35,53 +69,554 @@ index bbfe2bd..5200d42 100644
                      readMcpSkill = mcpManager::readSkill,
                  )
              )
-diff --git a/app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt b/app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt
-index 795d183..35999cc 100644
---- a/app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt
-+++ b/app/src/main/java/me/rerere/rikkahub/data/model/ConversationConfig.kt
-@@ -26,6 +26,9 @@ data class ConversationConfig(
-     val mcpServers: Set<Uuid> = emptySet(),
-     val workspaceId: Uuid? = null,
-     val extraWorkspaceIds: Set<Uuid> = emptySet(),
-+    val enabledPlugins: Set<String>? = null,
-+    val pluginMode: String? = null,
-+    val skillMode: String? = null,
-     val enabledSkills: Set<String> = emptySet(),
- )
-
-@@ -37,6 +40,9 @@ private fun Assistant.toConversationConfig() = ConversationConfig(
-     mcpServers = mcpServers,
-     workspaceId = workspaceId,
-     extraWorkspaceIds = extraWorkspaceIds,
-+    enabledPlugins = enabledPlugins,
-+    pluginMode = pluginMode,
-+    skillMode = skillMode,
-     enabledSkills = enabledSkills,
- )
-
-@@ -47,6 +53,9 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
-     mcpServers = config.mcpServers,
-     workspaceId = config.workspaceId,
-     extraWorkspaceIds = config.extraWorkspaceIds,
-+    enabledPlugins = config.enabledPlugins ?: enabledPlugins,
-+    pluginMode = config.pluginMode ?: pluginMode,
-+    skillMode = config.skillMode ?: skillMode,
-     enabledSkills = config.enabledSkills,
- )
-
+@@ -93,13 +103,14 @@ class ChatToolFactory(
+                 throw InvalidMcpServerNamesException(invalidNames)
+             }
+             mcpTools.forEach { (serverId, serverName, tool) ->
++                val selection = mcpManager.selectTool(serverId, tool)
+                 add(
+                     Tool(
+                         name = mcpToolName(serverName, tool.name),
+                         description = tool.description ?: "",
+                         parameters = { tool.inputSchema },
+-                        needsApproval = { tool.needsApproval },
+-                        execute = { mcpManager.callTool(serverId, tool.name, it.jsonObject) },
++                        needsApproval = { selection.needsApproval() },
++                        execute = { mcpManager.callTool(selection, it.jsonObject) },
+                     )
+                 )
+             }
 diff --git a/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt b/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
-index 189f05e..290aa9f 100644
+index 189f05e75e56e3b2b4b6e975a6bafe4a037738cb..f713863f3c87eb2a2220d057059a6f144c6edc6f 100644
 --- a/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
-@@ -753,7 +753,10 @@ class ChatService(
+@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
+ import kotlinx.coroutines.NonCancellable
+ import kotlinx.coroutines.completeWith
+ import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.MutableSharedFlow
+ import kotlinx.coroutines.flow.MutableStateFlow
+@@ -172,6 +173,8 @@ class ChatService(
+     }
+ 
+     private val conversationStore = object : ConversationStore {
++        override suspend fun read(id: Uuid): Conversation? = conversationRepo.getConversationById(id)
++
+         override suspend fun prepareWrite(): (Conversation) -> Conversation {
+             // 会话落库即视为开始，此时把助手的配置固定到会话上
+             val settings = settingsStore.awaitLoaded()
+@@ -193,6 +196,8 @@ class ChatService(
+         }
+     }
+ 
++    private val inboxJournals = InboxJournalStore(context.noBackupFilesDir.resolve(InboxJournalStore.DIRECTORY))
++
+     private val sessionManager = ConversationSessionManager(
+         scope = appScope,
+         store = conversationStore,
+@@ -201,6 +206,7 @@ class ChatService(
+         },
+         onGenerationFinished = ::onSessionGenerationFinished,
+         onSessionRemoved = memoryConsolidationScheduler::onConversationLeft,
++        createInbox = { id, initial -> ConversationInbox(inboxJournals.forConversation(id), initial.assistantId) },
+     )
+ 
+     private val _errors = MutableStateFlow<List<ChatError>>(emptyList())
+@@ -243,12 +249,43 @@ class ChatService(
+     fun cleanup() = runCatching { sessionManager.cleanup() }
+ 
+     init {
++        appScope.launch(Dispatchers.IO) {
++            // Only reconstruct accepted pending conversations. Recovery is paused;
++            // startup never triggers model requests or tools for uncertain turns.
++            try {
++                inboxJournals.pendingConversationIds().forEach { id ->
++                    sessionManager.withSession(id) { session ->
++                        try {
++                            if (!session.inbox.restoredFromDisk && !session.inbox.storageReadFailed) return@withSession
++                            session.initialize(load = { loadConversation(id) },
++                                create = { newConversation(id, session.inbox.recoveredAssistantId) })
++                            if (session.inbox.storageReadFailed || session.inbox.needsRecovery) {
++                                holdInbox(session)
++                            } else if (!session.deletingInbox && !session.existsInDatabase) {
++                                if (session.inbox.state.value.messages.isNotEmpty()) {
++                                    // A first accepted send can be interrupted before the
++                                    // conversation row exists. Give it a real list entry.
++                                    session.keepRecoveredQueueReachable()
++                                } else {
++                                    // Runtime notices cannot resurrect a deleted conversation.
++                                    session.inbox.discardNotices()
++                                }
++                            }
++                        } catch (e: CancellationException) { throw e }
++                        catch (_: Exception) { holdInbox(session) }
++                    }
++                }
++            } catch (e: CancellationException) { throw e }
++            catch (_: Exception) { Log.w(TAG, "Unable to enumerate pending message journals") }
++        }
+         appScope.launch {
+             backgroundShellManager.noticeEvents.collect { event ->
+                 when (event) {
+                     is BackgroundShellNoticeEvent.Posted -> postNotice(event.conversationId, event.key, event.notice)
+                     is BackgroundShellNoticeEvent.Withdrawn ->
+-                        sessionManager.get(event.conversationId)?.inbox?.withdraw(event.key)
++                        sessionManager.get(event.conversationId)?.let { session ->
++                            changeInbox(session) { session.inbox.withdraw(event.key) }
++                        }
+                 }
+             }
+         }
+@@ -256,7 +293,10 @@ class ChatService(
+ 
+     private fun onSessionGenerationFinished(session: ConversationSession, cause: Throwable?) {
+         // 取消只来自停止（已自行暂停）或删除，这里再暂停会盖掉停止后用户发送时恢复的队列
+-        if (cause != null && cause !is CancellationException) session.inbox.pause()
++        if (cause != null && cause !is CancellationException) pauseInbox(session)
++        // Session finalization precedes this callback. Anything without a
++        // durable history receipt is uncertain and returns to a paused queue.
++        changeInbox(session) { session.inbox.releaseUncommitted() }
+         if (session.state.value.isAwaitingToolApproval) {
+             session.inbox.failReplyWaiters(context.getString(R.string.chat_page_voice_tool_approval))
+         }
+@@ -340,6 +380,12 @@ class ChatService(
+      */
+     suspend fun initializeConversation(conversationId: Uuid, assistantId: Uuid? = null) {
+         withLoadedSession(conversationId, newConversationAssistantId = assistantId) { session ->
++            if (session.inbox.storageReadFailed || session.inbox.needsRecovery) holdInbox(session)
++            else if (session.inbox.restoredFromDisk && !session.deletingInbox && !session.existsInDatabase && session.inbox.state.value.messages.isNotEmpty()) {
++                try { session.keepRecoveredQueueReachable() }
++                catch (e: CancellationException) { throw e }
++                catch (_: Exception) { holdInbox(session) }
++            }
+             settingsStore.selectAssistant(session.state.value.assistantId)
+         }
+     }
+@@ -347,7 +393,7 @@ class ChatService(
+     private suspend fun ensureInitialized(session: ConversationSession) {
+         session.initialize(
+             load = { loadConversation(session.id) },
+-            create = { newConversation(session.id) },
++            create = { newConversation(session.id, session.inbox.recoveredAssistantId) },
+         )
+     }
+ 
+@@ -362,7 +408,7 @@ class ChatService(
+             load = { loadConversation(conversationId) },
+             create = {
+                 if (!createIfMissing) throw NotFoundException("Conversation not found")
+-                newConversation(conversationId, newConversationAssistantId)
++                newConversation(conversationId, session.inbox.recoveredAssistantId ?: newConversationAssistantId)
+             },
+         )
+         block(session)
+@@ -401,10 +447,13 @@ class ChatService(
+     // 只删上次落库时引用、这次落库不再引用的文件；只在内存里出现过的文件宁可漏删也不误删
+     private fun deleteUnreferencedFiles(previous: Conversation, current: Conversation) {
+         val session = sessionManager.get(current.id)
+-        val queuedFiles = (session?.inbox?.state?.value?.messages.orEmpty() +
++        val queuedFiles = (session?.inbox?.referencedMessages().orEmpty() +
+             listOfNotNull(session?.submittingMessage))
+             .flatMap { it.parts }.localFileUrls().map { it.toUri() }
+-        val retainedFiles = (current.files + queuedFiles).toSet()
++        // Include unopened conversations. A journal read failure proves no absence.
++        val durableQueued = try { inboxJournals.referencedFileUrls().map { it.toUri() } }
++            catch (_: Exception) { return }
++        val retainedFiles = (current.files + queuedFiles + durableQueued).toSet()
+         val deletedFiles = previous.files.filter { it !in retainedFiles }
+         if (deletedFiles.isNotEmpty()) {
+             filesManager.deleteChatFiles(deletedFiles)
+@@ -414,27 +463,61 @@ class ChatService(
+ 
+     // ---- 发送消息 ----
+ 
++    private fun holdInbox(session: ConversationSession) {
++        session.inbox.holdAfterStorageFailure()
++        addError(IllegalStateException(context.getString(R.string.chat_page_queue_storage_error)),
++            session.id, title = context.getString(R.string.error_title_send_message))
++    }
++
++    private fun changeInbox(session: ConversationSession, block: () -> Unit): Boolean {
++        return try { block(); true }
++        catch (e: CancellationException) { throw e }
++        catch (_: Exception) { holdInbox(session); false }
++    }
++
++    private fun pauseInbox(session: ConversationSession) {
++        changeInbox(session) { session.inbox.pause() }
++    }
++
+     fun getInboxFlow(conversationId: Uuid): StateFlow<InboxState> =
+         sessionManager.getInboxFlow(conversationId)
+ 
+     /** 删除收件箱里的一项：用户输入连同只被它引用的附件一起删，通知直接丢弃 */
+     fun removeInboxItem(conversationId: Uuid, itemId: Uuid) {
+-        (sessionManager.get(conversationId)?.inbox?.remove(itemId) as? QueuedMessage)
+-            ?.let(::cleanupQueuedAttachments)
+-        dispatchInbox(conversationId)
++        val session = sessionManager.get(conversationId) ?: return
++        if (changeInbox(session) {
++                (session.inbox.remove(itemId) as? QueuedMessage)?.let(::cleanupQueuedAttachments)
++            }) dispatchInbox(conversationId)
+     }
+ 
+-    fun beginEditQueuedMessage(conversationId: Uuid, messageId: Uuid): QueuedMessage? =
+-        sessionManager.get(conversationId)?.inbox?.beginEdit(messageId)
++    fun beginEditQueuedMessage(conversationId: Uuid, messageId: Uuid): QueuedMessage? {
++        val session = sessionManager.get(conversationId) ?: return null
++        return try { session.inbox.beginEdit(messageId) }
++        catch (_: Exception) { holdInbox(session); null }
++    }
+ 
+     fun finishEditQueuedMessage(
+         conversationId: Uuid,
+         messageId: Uuid,
+         parts: List<UIMessagePart>? = null
+-    ) {
+-        sessionManager.get(conversationId)?.inbox?.finishEdit(messageId, parts)
+-            ?.let(::cleanupQueuedAttachments)
+-        dispatchInbox(conversationId)
++    ): Boolean {
++        val session = sessionManager.get(conversationId) ?: return false
++        return when (val result = session.inbox.completeQueuedEdit(messageId, parts)) {
++            is QueueEditResult.Saved -> {
++                cleanupQueuedAttachments(result.previous)
++                dispatchInbox(conversationId)
++                true
++            }
++            QueueEditResult.Cancelled -> {
++                dispatchInbox(conversationId)
++                true
++            }
++            QueueEditResult.Rejected -> false
++            QueueEditResult.StorageFailed -> {
++                holdInbox(session)
++                false
++            }
++        }
+     }
+ 
+     private fun cleanupQueuedAttachments(previous: QueuedMessage) {
+@@ -451,9 +534,9 @@ class ChatService(
+                     previous = previous,
+                     conversations = currentSessions.map { it.state.value },
+                     pendingMessages = currentSessions.flatMap {
+-                        it.inbox.state.value.messages + listOfNotNull(it.submittingMessage)
++                        it.inbox.referencedMessages() + listOfNotNull(it.submittingMessage)
+                     },
+-                ) - persistedReferences
++                ) - persistedReferences - inboxJournals.referencedFileUrls()
+                 if (unusedFiles.isNotEmpty()) {
+                     filesManager.deleteChatFiles(unusedFiles.map { it.toUri() })
+                 }
+@@ -466,18 +549,30 @@ class ChatService(
+     }
+ 
+     fun resumeInbox(conversationId: Uuid) {
+-        sessionManager.get(conversationId)?.inbox?.resume()
+-        dispatchInbox(conversationId)
++        val session = sessionManager.get(conversationId) ?: return
++        appScope.launch {
++            try {
++                ensureInitialized(session)
++                session.retryInboxRecovery()
++                if (changeInbox(session) { session.inbox.resume() }) dispatchInbox(conversationId)
++            } catch (e: CancellationException) { throw e }
++            catch (_: Exception) { holdInbox(session) }
++        }
+     }
+ 
+-    fun sendMessage(conversationId: Uuid, content: List<UIMessagePart>, answer: Boolean = true) {
+-        if (content.isEmptyInputMessage()) return
++    /** True only when this input has been accepted into the durable queue. */
++    fun sendMessage(conversationId: Uuid, content: List<UIMessagePart>, answer: Boolean = true): Boolean {
++        if (content.isEmptyInputMessage()) return false
+         val session = sessionManager.getOrCreate(conversationId)
+-        synchronized(session) {
++        return synchronized(session) {
++            if (session.deletingInbox) return@synchronized false
+             // 没有排队的用户输入时，新消息就是用户要继续的意思；等待中的通知跟着这一轮发出
+-            if (session.inbox.state.value.messages.isEmpty()) session.inbox.resume()
+-            session.inbox.enqueue(content, answer)
+-            dispatchInbox(conversationId)
++            val accepted = changeInbox(session) {
++                if (session.inbox.state.value.messages.isEmpty()) session.inbox.resume()
++                session.inbox.enqueue(content, answer)
++            }
++            if (accepted) dispatchInbox(conversationId)
++            accepted
+         }
+     }
+ 
+@@ -486,8 +581,10 @@ class ChatService(
+         val session = sessionManager.getOrCreate(conversationId)
+         val reply = CompletableDeferred<String?>()
+         synchronized(session) {
++            check(!session.deletingInbox) { context.getString(R.string.chat_page_queue_storage_error) }
+             check(text.isNotBlank()) { context.getString(R.string.chat_page_voice_empty) }
+-            check(!session.inbox.state.value.paused || session.inbox.state.value.messages.isEmpty()) {
++            check(!session.inbox.state.value.paused || (session.inbox.state.value.messages.isEmpty() &&
++                session.inbox.state.value.waitingHistoryCount == 0)) {
+                 context.getString(R.string.chat_page_voice_resume_queue)
+             }
+             check(!session.state.value.isAwaitingToolApproval) {
+@@ -505,8 +602,11 @@ class ChatService(
+      * 正在生成时这一轮在下一步请求模型前取走；空闲时主动开一轮，不用等用户再发消息。
+      */
+     fun postNotice(conversationId: Uuid, key: String, notice: UIMessagePart.Notice) {
+-        sessionManager.getOrCreate(conversationId).inbox.post(key, notice)
+-        dispatchInbox(conversationId)
++        val session = sessionManager.getOrCreate(conversationId)
++        synchronized(session) {
++            if (session.deletingInbox) return
++            if (changeInbox(session) { session.inbox.post(key, notice) }) dispatchInbox(conversationId)
++        }
+     }
+ 
+     /** 会话空闲时从收件箱开始下一轮：先发用户输入，只剩通知时单独开一轮 */
+@@ -514,7 +614,9 @@ class ChatService(
+         val session = sessionManager.get(conversationId) ?: return null
+         synchronized(session) {
+             if (!session.canStartNextTurn) return null
+-            return when (val next = session.inbox.takeNext() ?: return null) {
++            val next = try { session.inbox.takeNext() }
++                catch (_: Exception) { holdInbox(session); null }
++            return when (next ?: return null) {
+                 is InboxTurn.Message -> {
+                     session.submittingMessage = next.message
+                     sendQueuedMessage(session, next.message)
+@@ -543,20 +645,24 @@ class ChatService(
+                 val previousIds = session.state.value.currentMessages.mapTo(HashSet()) { it.id }
+                 // 等待中的通知存成用户消息之前的节点：写进回复的话，重新生成时就丢了。
+                 // 不回复时留在收件箱，这一轮结束后单独开一轮
+-                val notices = if (queued.answer) session.inbox.takeNotices() else emptyList()
+-                session.update {
+-                    it.copy(
+-                        messageNodes = it.messageNodes +
+-                            listOfNotNull(notices.takeIf { n -> n.isNotEmpty() }?.toNoticeNode()) +
+-                            UIMessage(
+-                                role = MessageRole.USER,
+-                                parts = processedContent,
+-                            ).toMessageNode(),
+-                    )
++                currentCoroutineContext().ensureActive()
++                withContext(NonCancellable) {
++                    // The queue ID is also the user-history receipt. A retry
++                    // after a local write failure must not append a second node.
++                    if (session.state.value.getMessageNodeByMessageId(queued.id) == null) {
++                        val notices = if (queued.answer) session.inbox.takeNotices() else emptyList()
++                        session.update {
++                            it.copy(
++                                messageNodes = it.messageNodes +
++                                    listOfNotNull(notices.takeIf { n -> n.isNotEmpty() }?.toNoticeNode()) +
++                                    UIMessage(id = queued.id, role = MessageRole.USER, parts = processedContent).toMessageNode(),
++                            )
++                        }
++                    }
++                    session.flush()
++                    session.submittingMessage = null
+                 }
+-                session.flush()
+-                session.submittingMessage = null
+-
++                currentCoroutineContext().ensureActive()
+                 val result = if (queued.answer) runTurn(session) else null
+ 
+                 queued.reply?.completeWith(runCatching {
+@@ -600,16 +706,23 @@ class ChatService(
+                 )
+                 // 加载前不知道是否在等审批；审批后执行完工具，这一轮会自己取走通知
+                 if (session.state.value.isAwaitingToolApproval) return@launchGenerationJob
+-                val notices = session.inbox.takeNotices()
+-                if (notices.isEmpty()) return@launchGenerationJob
+-                // 存成 user 节点：重新生成和分支都和普通消息一样
+-                session.update { it.copy(messageNodes = it.messageNodes + notices.toNoticeNode()) }
+-                session.flush()
++                currentCoroutineContext().ensureActive()
++                val submitted = withContext(NonCancellable) {
++                    val notices = session.inbox.takeNotices()
++                    if (notices.isEmpty()) false else {
++                        // 存成 user 节点：重新生成和分支都和普通消息一样
++                        session.update { it.copy(messageNodes = it.messageNodes + notices.toNoticeNode()) }
++                        session.flush()
++                        true
++                    }
++                }
++                if (!submitted) return@launchGenerationJob
++                currentCoroutineContext().ensureActive()
+                 runTurn(session)
+                 _generationDoneFlow.emit(conversationId)
+             } catch (e: NotFoundException) {
+                 Log.w(TAG, "sendQueuedNotices: conversation $conversationId not found, dropping notices")
+-                session.inbox.takeNotices()
++                changeInbox(session) { session.inbox.discardNotices() }
+             } catch (e: Exception) {
+                 reportFailure(session, e, R.string.error_title_generation)
+             }
+@@ -624,7 +737,7 @@ class ChatService(
+     // 发送、重新生成和审批失败时报告错误并暂停队列，排队的消息等用户处理完再继续
+     private fun reportFailure(session: ConversationSession, error: Exception, @StringRes title: Int) {
+         if (error is CancellationException) throw error
+-        session.inbox.pause()
++        pauseInbox(session)
+         addError(error, session.id, title = context.getString(title))
+     }
+ 
+@@ -640,6 +753,9 @@ class ChatService(
+                     previousJob?.join()
+                     session.replyMessageId.value = null
+                     ensureInitialized(session)
++                    check(session.inbox.state.value.waitingHistoryCount == 0) {
++                        context.getString(R.string.chat_page_queue_storage_error)
++                    }
+                     val node = session.state.value.getMessageNodeByMessageId(messageId)
+                         ?: return@launchGenerationJob
+ 
+@@ -690,6 +806,9 @@ class ChatService(
+                 try {
+                     afterPreviousGeneration(previousJob) {
+                         ensureInitialized(session)
++                        check(session.inbox.state.value.waitingHistoryCount == 0) {
++                            context.getString(R.string.chat_page_queue_storage_error)
++                        }
+                         val newApprovalState = when {
+                             answer != null -> ToolApprovalState.Answered(answer)
+                             approved -> ToolApprovalState.Approved
+@@ -733,6 +852,9 @@ class ChatService(
+         // 生成开始前失败时通知只用来取消 Live Update，用不到发送者名称
+         var senderName = ""
+         try {
++            check(session.inbox.state.value.waitingHistoryCount == 0) {
++                context.getString(R.string.chat_page_queue_storage_error)
++            }
+             val settings = settingsStore.awaitLoaded()
+             // 清掉上一轮的建议；没法继续执行的工具调用发给模型会被拒绝，先去掉。
+             // 重新生成时只清理要发给模型的节点，被重新生成的节点保持原样，旧回复留作分支
+@@ -753,7 +875,11 @@ class ChatService(
              // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
              val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
-
+ 
 -            val turn = requestFactory.createContext(settings, conversation, target.history)
 +            val turn = requestFactory.createContext(settings, conversation, target.history,
 +                activeTurn = true,
 +                freshInput = regenerateNodeId == null && target.history.lastOrNull()?.role == MessageRole.USER,
++                resumeDirectResults = regenerateNodeId == null && target.continuedMessageId != null,
 +            )
              senderName = if (turn.assistant.useAssistantAvatar) {
                  turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
              } else {
+@@ -798,16 +924,21 @@ class ChatService(
+                             is AgentEvent.MessageUpdated -> {
+                                 // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功
+                                 session.processingStatus.value = null
+-                                session.update { it.upsertMessage(replyNodeId, event.message) }
+-                                session.replyMessageId.value = event.message.id
++                                val reply = turn.payload?.recordDirectResults(event.message) ?: event.message
++                                session.update { it.upsertMessage(replyNodeId, reply) }
++                                session.replyMessageId.value = reply.id
+                                 // 通知等边缘副作用由 ChatNotificationManager 消费；
+                                 // tryEmit 不挂起，事件丢失只影响单次通知更新，不能反压生成链
+                                 appEventBus.tryEmit(
+-                                    AppEvent.ChatGenerationUpdate(conversationId, event.message, senderName)
++                                    AppEvent.ChatGenerationUpdate(conversationId, reply, senderName)
+                                 )
+                                 // 平时等这一轮结束才落库，中途进程崩溃或被杀时整轮的操作都没了 (#2377)。
+                                 // 工具执行完是完整的一步，只在这里存，不会把生成到一半的内容写进库
+-                                if (event.message.endsWithExecutedTool() &&
++                                if (session.inbox.hasOutstandingClaim(event.message.inboxReceiptIds())) {
++                                    // A notice now has its stable receipt in history. Persist it
++                                    // before dropping the journal claim, independently of tool timing.
++                                    session.flush()
++                                } else if (event.message.endsWithExecutedTool() &&
+                                     lastCheckpoint.elapsedNow() >= TurnCheckpointInterval
+                                 ) {
+                                     lastCheckpoint = TimeSource.Monotonic.markNow()
+@@ -867,7 +998,7 @@ class ChatService(
+             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
+             throw e
+         } catch (e: InvalidMcpServerNamesException) {
+-            session.inbox.pause()
++            pauseInbox(session)
+             addError(
+                 error = IllegalStateException(
+                     context.getString(R.string.error_mcp_invalid_server_name, e.names.joinToString(", "))
+@@ -878,7 +1009,7 @@ class ChatService(
+         } catch (e: Exception) {
+             // 兜底取消 Live Update 通知（生成开始前失败时上面的 finally 不会执行）
+             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
+-            session.inbox.pause()
++            pauseInbox(session)
+             e.printStackTrace()
+             addError(e, conversationId, title = context.getString(R.string.error_title_generation))
+             Logging.log(TAG, "runTurn: $e")
+@@ -889,7 +1020,7 @@ class ChatService(
+             // 不接住就只会落到 AppScope 打日志，界面看不到任何错误 (#2365)。
+             // 抛出后那块大分配已随栈展开释放，可以继续运行
+             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
+-            session.inbox.pause()
++            pauseInbox(session)
+             Log.e(TAG, "runTurn: out of memory", e)
+             Logging.log(TAG, "runTurn: $e")
+             addError(
+@@ -1221,6 +1352,9 @@ class ChatService(
+         clearSuggestions: Boolean,
+         midTurn: Boolean = false,
+     ) {
++        check(session.inbox.state.value.waitingHistoryCount == 0) {
++            context.getString(R.string.chat_page_queue_storage_error)
++        }
+         // 上次压缩失败的错误不会自动消失，重新压缩时清掉：成功了不该还显示失败，再失败也不会越堆越多
+         _errors.update { list -> list.filterNot { !it.autoDismiss && it.conversationId == session.id } }
+         val conversation = session.state.value
+@@ -1500,11 +1634,19 @@ class ChatService(
+      */
+     suspend fun deleteConversation(conversationId: Uuid) {
+         val session = sessionManager.getOrCreate(conversationId)
+-        discardQueuedMessages(session)
+-        session.replace(newConversation(conversationId), existsInDatabase = false) { previous ->
+-            conversationRepo.getConversationById(conversationId)?.let { conversationRepo.deleteConversation(it) }
+-            // 数据库那份不知道只在内存里出现过的附件
+-            previous?.let { filesManager.deleteChatFiles(it.files) }
++        if (!session.beginInboxDeletion()) return
++        try {
++            // Prevent a completion callback or delayed notice from dispatching
++            // another item while the existing conversation is being deleted.
++            session.cancelJobs().forEach { it.join() }
++            discardQueuedMessages(session)
++            session.replace(newConversation(conversationId), existsInDatabase = false) { previous ->
++                conversationRepo.getConversationById(conversationId)?.let { conversationRepo.deleteConversation(it) }
++                // 数据库那份不知道只在内存里出现过的附件
++                previous?.let { filesManager.deleteChatFiles(it.files) }
++            }
++        } finally {
++            session.endInboxDeletion()
+         }
+         sessionManager.removeIfIdle(session)
+         draftStore.discard(conversationId)
+@@ -1522,11 +1664,10 @@ class ChatService(
+     }
+ 
+     private fun discardQueuedMessages(session: ConversationSession) {
+-        session.inbox.pause()
+-        session.inbox.state.value.messages.forEach { queued ->
+-            (session.inbox.remove(queued.id) as? QueuedMessage)?.let(::cleanupQueuedAttachments)
+-        }
+-        session.inbox.takeNotices()
++        // Deletion is explicit; clear all pending and claimed records before
++        // the repository removes the conversation. Failed storage must not
++        // silently delete its history while leaving a replayable queue.
++        session.inbox.clear().forEach(::cleanupQueuedAttachments)
+     }
+ 
+     // ---- 翻译消息 ----
+@@ -1652,7 +1793,7 @@ class ChatService(
+     suspend fun stopGeneration(conversationId: Uuid) {
+         val session = sessionManager.get(conversationId) ?: return
+         val jobs = synchronized(session) {
+-            session.inbox.pause()
++            pauseInbox(session)
+             session.cancelJobs()
+         }
+         if (jobs.isEmpty()) return

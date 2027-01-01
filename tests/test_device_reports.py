@@ -1,6 +1,7 @@
 """The device gate must certify each required original and new UI test, not just XML text."""
 import contextlib
 import importlib.util
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -27,10 +28,10 @@ class DeviceReportsTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return reports.verify(root)
     def test_all_original_and_new_device_tests_required(self):
-        self.assertEqual(124,sum(map(len,reports.REQUIRED.values())))
+        self.assertEqual(148,sum(map(len,reports.REQUIRED.values())))
         self.assertEqual(5,len(reports.REQUIRED['plugin-runtime']))
-        self.assertEqual(41,len(reports.REQUIRED['host']))
-        self.assertEqual(51,len(reports.REQUIRED['app']))
+        self.assertEqual(46,len(reports.REQUIRED['host']))
+        self.assertEqual(70,len(reports.REQUIRED['app']))
         self.assertEqual(27,len(reports.REQUIRED['speech']))
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);self.fixture(root)
@@ -166,6 +167,17 @@ class DeviceReportsTest(unittest.TestCase):
                 elif problem=='missing-module':path.unlink()
                 if problem!='missing-module':xml.write(path)
                 self.assertTrue(self.checked(root))
+
+
+    def test_b5_device_exact_native_owner_cohort(self):
+        owners = {
+            "me.rerere.rikkahub.ui.components.message.WorkspaceUriHandlerTest": 7,
+            "me.rerere.rikkahub.ui.components.richtext.MathBlockSelectionTest": 3
+        }
+        identities=sorted(i for group in reports.REQUIRED.values() for i in group if i.rsplit('.',1)[0] in owners)
+        self.assertEqual(owners,{owner:sum(i.rsplit('.',1)[0]==owner for i in identities) for owner in owners})
+        self.assertEqual(10,len(identities))
+        self.assertEqual('05f3cb65e3b482939323f7802c8edee1592b325bbe010a1403d9cc3a9b1b92e3',hashlib.sha256(('\n'.join(identities)+'\n').encode()).hexdigest())
 
 
 if __name__=='__main__':

@@ -22,6 +22,7 @@ REPORT_ROOTS.update({
     'ui':Path('ui/build/test-results/testDebugUnitTest'),
     'terminal':Path('terminal/build/test-results/testDebugUnitTest'),
     'document':Path('document/build/test-results/testDebugUnitTest'),
+    'workspace':Path('workspace/build/test-results/testDebugUnitTest'),
 })
 # Only these explicitly selected upstream classes are invoked by ordinary CI;
 # every mod JUnit class is included. Future additions within this scope must
@@ -40,6 +41,7 @@ TASKS={
     'ui': ':ui:testDebugUnitTest',
     'terminal': ':terminal:testDebugUnitTest',
     'document': ':document:testDebugUnitTest',
+    'workspace': ':workspace:testDebugUnitTest',
 }
 TEST_MARKER=re.compile(r'^\s*@(?:org\.junit\.)?Test\b',re.M)
 # Ordinary upstream migration tests mark legacy types with the exact literal deprecation annotation.
@@ -196,8 +198,8 @@ def reviewed_selection(root,raw,module):
     if any(not isinstance(i,str) or not i.startswith(owner+'.') for i in combined) or len(set(combined))!=len(combined):
         raise ValueError(f'Reviewed identities overlap or retarget: {raw}')
     # Gradle uses "*" as a wildcard. Only literal reviewed method names, including
-    # ordinary Kotlin backtick words/spaces/hyphens, are accepted.
-    if any(not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_ -]*',i[len(owner)+1:]) for i in selected):
+    # ordinary Kotlin backtick words/spaces/hyphens/commas, are accepted.
+    if any(not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_ ,-]*',i[len(owner)+1:]) for i in selected):
         raise ValueError(f'Invalid exact reviewed method filter: {raw}')
     if rec['language']=='java':
         if module!='terminal' or not Path(raw).is_relative_to('terminal/src/test/java/com/termux/terminal') or path.suffix!='.java':
@@ -206,7 +208,8 @@ def reviewed_selection(root,raw,module):
             raise ValueError('Missing reviewed Java base helper')
         actual,actual_disabled=java_test_declarations(path)
     elif rec['language']=='kotlin':
-        prefix={'restore-journal':'app/src/test/java','ai':'ai/src/test/java'}.get(module)
+        prefix={'restore-journal':'app/src/test/java','ai':'ai/src/test/java',
+                'ui':'ui/src/test/java','workspace':'workspace/src/test/java'}.get(module)
         if not prefix or not Path(raw).is_relative_to(prefix) or path.suffix!='.kt' or not held or disabled:
             raise ValueError(f'Unsupported mixed Kotlin source scope: {raw}')
         actual=source_test_ids(path)

@@ -1,7 +1,17 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/RikkaHubApp.kt b/app/src/main/java/me/rerere/rikkahub/RikkaHubApp.kt
+index 860c87ba97192fe61df590ff2accbf3a27b9f2b8..768ed22b1d9cce2fad6c912ec8fe5304e894ebeb 100644
 --- a/app/src/main/java/me/rerere/rikkahub/RikkaHubApp.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/RikkaHubApp.kt
-@@ -64,6 +64,8 @@
+@@ -40,6 +40,8 @@ import me.rerere.rikkahub.di.appModule
+ import me.rerere.rikkahub.di.dataSourceModule
+ import me.rerere.rikkahub.di.repositoryModule
+ import me.rerere.rikkahub.di.viewModelModule
++import me.rerere.rikkahub.service.ChatService
++import me.rerere.rikkahub.service.InboxJournalStore
+ import me.rerere.rikkahub.service.MediaCreationService
+ import me.rerere.rikkahub.service.WebServerService
+ import me.rerere.rikkahub.utils.CrashHandler
+@@ -65,6 +67,8 @@ const val MEMORY_DREAM_NOTIFICATION_CHANNEL_ID = "memory_dream"
  class RikkaHubApp : Application() {
      override fun onCreate() {
          super.onCreate()
@@ -10,3 +20,39 @@ diff --git a/app/src/main/java/me/rerere/rikkahub/RikkaHubApp.kt b/app/src/main/
          // Restore files and settings before eager Koin singletons or workers can access them.
          try {
              val restored = runBlocking(Dispatchers.IO) {
+@@ -106,6 +110,9 @@ class RikkaHubApp : Application() {
+         // sync upload files to DB
+         syncManagedFiles()
+ 
++        // Recover accepted pending conversations into a paused queue without
++        // starting any model work; only instantiate the service when needed.
++        recoverPendingInboxes()
+         // 清理回不去的新会话留下的输入草稿
+         pruneChatDrafts()
+ 
+@@ -205,11 +212,24 @@ class RikkaHubApp : Application() {
+         }
+     }
+ 
++    private fun recoverPendingInboxes() {
++        get<AppScope>().launch(Dispatchers.IO) {
++            runCatching {
++                if (InboxJournalStore(noBackupFilesDir.resolve(InboxJournalStore.DIRECTORY)).pendingConversationIds().isNotEmpty()) {
++                    get<ChatService>()
++                }
++            }.onFailure { Log.w(TAG, "Unable to prepare pending inbox recovery") }
++        }
++    }
++
+     private fun pruneChatDrafts() {
+         get<AppScope>().launch(Dispatchers.IO) {
+             runCatching {
+                 val conversationRepo = get<ConversationRepository>()
+-                get<ChatDraftStore>().pruneUnsaved { conversationRepo.existsConversationById(it) }
++                val pending = InboxJournalStore(noBackupFilesDir.resolve(InboxJournalStore.DIRECTORY))
++                    .pendingConversationIds().toSet()
++                // A first send may have a pending journal but no database row yet.
++                get<ChatDraftStore>().pruneUnsaved { it in pending || conversationRepo.existsConversationById(it) }
+             }.onFailure {
+                 Log.e(TAG, "pruneChatDrafts failed", it)
+             }

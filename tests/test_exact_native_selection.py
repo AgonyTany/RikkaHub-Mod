@@ -141,6 +141,33 @@ class ExactNativeSelectionTest(unittest.TestCase):
             self.assertEqual(gate.selected_commands(self.root),[
                 ['./gradlew',':ai:testReleaseUnitTest','-Pandroid.onlyEnableUnitTestForTheTestedBuildType=false','--tests',PICKED]])
 
+    def test_reviewed_ui_and_workspace_literal_comma_select_exact_methods(self):
+        ui='ui/src/test/java/example/UiOrdinaryTest.kt'
+        workspace='workspace/src/test/java/example/WorkspaceOrdinaryTest.kt'
+        ui_text='package example\nclass UiOrdinaryTest {\n    @Test fun `normal display`() {}\n    @Test fun `another ordinary case`() {}\n}\n'
+        workspace_text='package example\nclass WorkspaceOrdinaryTest {\n    @Test fun `normal file, with comma`() {}\n    @Test fun `another ordinary case`() {}\n}\n'
+        self.write(ui,ui_text)
+        self.write(workspace,workspace_text)
+        picked_ui='example.UiOrdinaryTest.normal display'
+        picked_workspace='example.WorkspaceOrdinaryTest.normal file, with comma'
+        review={'sources':{
+            ui:self.record(ui,'ui','example.UiOrdinaryTest','kotlin',[picked_ui],['example.UiOrdinaryTest.another ordinary case'],[]),
+            workspace:self.record(workspace,'workspace','example.WorkspaceOrdinaryTest','kotlin',[picked_workspace],['example.WorkspaceOrdinaryTest.another ordinary case'],[]),
+        },'java_helpers':{}}
+        with patch.multiple(gate,REVIEWED=review,REQUIRED={'ui':[picked_ui],'workspace':[picked_workspace]},
+                            SOURCE_FILES={'ui':[ui],'workspace':[workspace]},
+                            TASKS={'ui':':ui:testDebugUnitTest','workspace':':workspace:testDebugUnitTest'},
+                            REPORT_ROOTS={'ui':Path('ui/build/test-results/testDebugUnitTest'),'workspace':Path('workspace/build/test-results/testDebugUnitTest')},MODS=()):
+            with contextlib.redirect_stdout(io.StringIO()):
+                gate.verify_source_inventory(self.root)
+            self.assertEqual(gate.selected_commands(self.root),[
+                ['./gradlew',':ui:testDebugUnitTest','--tests',picked_ui],
+                ['./gradlew',':workspace:testDebugUnitTest','--tests',picked_workspace],
+            ])
+            self.write(workspace,workspace_text.replace('}\n','}\n',1).replace('\n}\n','\n    @Test fun ordinaryNewMethod() {}\n}\n'))
+            with self.assertRaises(ValueError):
+                gate.selected_commands(self.root)
+
     def test_reviewed_source_change_requires_review_not_same_name_retarget(self):
         self.write(KOTLIN,self.texts[KOTLIN].replace('{}','{ /* changed */ }',1))
         with self.fixture_gate(),self.assertRaises(ValueError):

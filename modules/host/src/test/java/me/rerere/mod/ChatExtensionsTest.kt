@@ -16,7 +16,8 @@ class ChatExtensionsTest {
     private val item = Registration("sample",Contribution("go", Kind.CHAT_TOOL,Invocation.LOAD),1)
     private val hook = Registration("sample",Contribution("before", Kind.HOOK,hook=HookPoint.USER_TEXT),1)
     private fun plan(vararg items: Registration, adapter: CallAdapter) = ExtensionPlan(
-        Catalog(emptyList(),items.toList()),scope,items.map { it.id }.toSet(),adapter
+        Catalog(emptyList(),items.toList()),scope,items.map { it.id }.toSet(),
+        items.associateWith { ApprovalVersion(Identity(it.owner,"a".repeat(64)),"1.0.0") },adapter
     )
     @Test fun noPluginsIsIdentity() = runBlocking {
         val native = emptyList<Tool>()
@@ -38,6 +39,10 @@ class ChatExtensionsTest {
         val tool=ChatExtensions.appendTools(p,emptyList()).single()
         val args=buildJsonObject { put("input","hello") }
         assertTrue(tool.needsApproval(args))
+        assertEquals("sample",tool.approvalTarget?.pluginId)
+        assertEquals("go",tool.approvalTarget?.contribution)
+        assertEquals("1.0.0",tool.approvalTarget?.version)
+        assertEquals("a".repeat(64),tool.approvalTarget?.digest)
         assertEquals("ok",(tool.execute(args).single() as UIMessagePart.Text).text)
         assertEquals(1,ChatExtensions.appendTools(p,listOf(tool)).size)
     }
@@ -47,5 +52,20 @@ class ChatExtensionsTest {
         val call=NativeCall(Identity("demo","1".repeat(64)),scope,"""{"name":"mcp__a__b","args":{}}""")
         val e=assertThrows(IllegalStateException::class.java) { runBlocking { port.call(call) } }
         assertEquals("Use the original approval flow",e.message)
+    }
+
+    @Test fun signedTextNeverReachesHookWhileOrdinaryTextStillTransforms() = runBlocking {
+        val assistantHook = Registration("sample", Contribution("after", Kind.HOOK, hook=HookPoint.ASSISTANT_TEXT), 1)
+        val calls = mutableListOf<String>()
+        val p = plan(assistantHook) { _, json -> calls.add(json); Outcome.Success("\"converted\"") }
+        val signed = UIMessagePart.Text("answer", buildJsonObject { put("thoughtSignature", "fixture") })
+        val ordinary = UIMessagePart.Text("display")
+        val reason = UIMessagePart.Reasoning("thought", metadata=buildJsonObject { put("signature", "fictional") })
+        val original = UIMessage(role=MessageRole.ASSISTANT, parts=listOf(signed,ordinary,reason))
+        val changed = ChatExtensions.transform(p,listOf(original),HookPoint.ASSISTANT_TEXT).single()
+        assertEquals(listOf("\"display\""),calls)
+        assertSame(signed,changed.parts[0])
+        assertEquals(UIMessagePart.Text("converted"),changed.parts[1])
+        assertSame(reason,changed.parts[2])
     }
 }

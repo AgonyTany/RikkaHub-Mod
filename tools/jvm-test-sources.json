@@ -63,7 +63,49 @@
     "app/src/test/java/me/rerere/rikkahub/utils/SurrogateUtilsTest.kt",
     "app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt",
     "app/src/test/java/me/rerere/rikkahub/utils/VersionTest.kt",
-    "app/src/test/java/me/rerere/rikkahub/web/WebJwtTest.kt"
+    "app/src/test/java/me/rerere/rikkahub/web/WebJwtTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/ChatPluginModeTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/CompressionSummaryTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/ContinuationHintTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/TranslationStreamTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/mcp/McpToolSelectionTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/tools/RemoteWorkspacePathMetadataTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/model/ConversationCheckpointTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/model/ReferenceRegexTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/service/ConversationInboxTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/service/ConversationSessionManagerTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/service/ConversationSessionTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/service/DurableInboxRevisionTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/service/DurableInboxSessionTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/service/DurableInboxTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/service/QueuedAttachmentCleanupTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/service/QueuedEditSaveTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/ui/hooks/ChatInputStateTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/ui/pages/chat/VoiceSessionControllerTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/MemoryConsolidationSchedulerTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/MemoryConsolidatorTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/ToolApprovalReviewerTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/UsageRecorderTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/mcp/McpBasicSettingsTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/mcp/McpConnectionKeyTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/mcp/McpIconTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/mcp/McpServerInfoTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/tools/WorkspaceTargetsTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/tools/local/JavascriptToolTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/transformers/PromptInjectionTransformerTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/datastore/PreferenceStoreV4MigrationTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/model/ConversationConfigTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/model/ConversationMessagesTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/model/ConversationToolCallsTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/remote/RemoteFileStoreTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/repository/MemoryRepositoryTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/skills/SkillPathsTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/ui/floating/FloatingChatUiStateTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/ui/pages/extensions/workspace/WorkspaceErrorTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/repository/MemoryRepositoryOrdinaryImportTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/skills/SkillPathsOrdinaryResolutionTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/tools/DocumentToolsOrdinarySelectionTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/ai/tools/SkillsToolsOrdinaryOriginTest.kt"
   ],
   "common": [
     "common/src/test/java/me/rerere/common/http/RequestCancellationTest.kt",
@@ -131,7 +173,19 @@
     "ai/src/test/java/me/rerere/ai/util/FileEncoderExifTransformTest.kt",
     "ai/src/test/java/me/rerere/ai/util/JsonRequestBodyTest.kt",
     "ai/src/test/java/me/rerere/ai/util/JsonTest.kt",
-    "ai/src/test/java/me/rerere/ai/util/RequestHeadersTest.kt"
+    "ai/src/test/java/me/rerere/ai/util/RequestHeadersTest.kt",
+    "ai/src/test/java/me/rerere/ai/agent/AgentTerminationTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/ProviderImageTerminationTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/ProviderStreamTerminationTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/chatgpt/AccountStreamTerminationTest.kt",
+    "ai/src/test/java/me/rerere/ai/ui/MessageContextLimitTest.kt",
+    "ai/src/test/java/me/rerere/ai/ui/ToolApprovalIdentityTest.kt",
+    "ai/src/test/java/me/rerere/ai/agent/AgentLoopTest.kt",
+    "ai/src/test/java/me/rerere/ai/util/SseFailureTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/claude/ClaudeSyntheticProtocolInvariantTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/google/GoogleSyntheticProtocolInvariantTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/openai/ChatCompletionsSyntheticProtocolInvariantTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/openai/ResponseSyntheticProtocolInvariantTest.kt"
   ],
   "search": [
     "search/src/test/java/me/rerere/search/AnySearchServiceTest.kt",
@@ -160,7 +214,8 @@
   ],
   "ui": [
     "ui/src/test/java/me/rerere/ui/crop/ImageCropStateTest.kt",
-    "ui/src/test/java/me/rerere/ui/richtext/DiffViewTest.kt"
+    "ui/src/test/java/me/rerere/ui/richtext/DiffViewTest.kt",
+    "ui/src/test/java/me/rerere/ui/webview/WebViewContentCacheTest.kt"
   ],
   "terminal": [
     "terminal/src/test/java/com/termux/terminal/ByteQueueTest.java",
@@ -185,5 +240,18 @@
   ],
   "document": [
     "document/src/test/java/me/rerere/document/pdf/PdfParserTest.kt"
+  ],
+  "workspace": [
+    "workspace/src/test/java/me/rerere/workspace/ExampleUnitTest.kt",
+    "workspace/src/test/java/me/rerere/workspace/LocalWorkspaceBackendTest.kt",
+    "workspace/src/test/java/me/rerere/workspace/RootfsInstallerTest.kt",
+    "workspace/src/test/java/me/rerere/workspace/RootfsPathResolutionTest.kt",
+    "workspace/src/test/java/me/rerere/workspace/SymlinkDeletionTest.kt",
+    "workspace/src/test/java/me/rerere/workspace/WorkspaceLayoutTest.kt",
+    "workspace/src/test/java/me/rerere/workspace/sandbox/SandboxSessionsTest.kt",
+    "workspace/src/test/java/me/rerere/workspace/ssh/SshJumpHostTest.kt",
+    "workspace/src/test/java/me/rerere/workspace/ssh/SshWorkspaceBackendTest.kt",
+    "workspace/src/test/java/me/rerere/workspace/WorkspaceOrdinaryLocalOperationsTest.kt",
+    "workspace/src/test/java/me/rerere/workspace/ssh/SshOrdinaryDirectoryRoundTripTest.kt"
   ]
 }

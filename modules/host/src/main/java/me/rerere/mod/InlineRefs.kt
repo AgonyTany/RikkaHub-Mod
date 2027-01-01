@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.style.TextDecoration
 import kotlinx.serialization.json.*
 import me.rerere.ai.ui.UIMessagePart
 import java.io.File
@@ -22,7 +23,6 @@ data class Mention(val type:String,val id:String,val name:String) {
     }
 }
 private val MARKERS='\uE000'..'\uF8FF'
-private const val FIELD="rikka_mod_refs_v1"
 data class Query(val start:Int,val type:String,val term:String)
 fun extensionQuery(text:String,cursor:Int):Query? {
     if(cursor !in 1..text.length) return null
@@ -76,29 +76,25 @@ class InlineRefs {
     }
     fun message(raw:String,metadata:JsonObject?=null):UIMessagePart.Text {
         val (text,refs)=export(raw)
-        val values=metadata.orEmpty().toMutableMap();values.remove(FIELD)
-        if(refs.isNotEmpty()) values[FIELD]=refs
-        return UIMessagePart.Text(text,if(values.isEmpty()) null else JsonObject(values))
+        return UIMessagePart.Text(text,referenceMetadata(metadata,refs))
+    }
+    fun editedMessage(raw:String,original:UIMessagePart.Text):UIMessagePart.Text {
+        val (text,refs)=export(raw)
+        // Manual editing follows upstream's new-Text rule for changed content.
+        // Exact unchanged text keeps its provider metadata; selections are always re-exported.
+        return UIMessagePart.Text(text,referenceMetadata(original.metadata.takeIf { text==original.text },refs))
     }
     fun restore(text:String,refs:JsonArray?):String {
         clear()
         if(refs.isNullOrEmpty()) return text
         val result=StringBuilder();var from=0
-        val seen=mutableSetOf<String>()
-        for(e in refs.take(128)) {
-            val parsed=runCatching {
-                val v=e.jsonObject
-                fun get(k:String)=v.getValue(k).jsonPrimitive.content
-                get("start").toInt() to Mention(get("type"),get("id"),get("name"))
-            }.getOrNull() ?: continue
-            val (start,ref)=parsed
-            if(start<from || start>text.length || !text.startsWith(ref.name,start) || !seen.add(ref.key)) continue
-            val token=token(ref,text) ?: continue
-            result.append(text,from,start).append(token);from=start+ref.name.length
+        for(ref in storedReferences(text,refs)) {
+            val token=token(ref.item,text) ?: continue
+            result.append(text,from,ref.start).append(token);from=ref.end
         }
         return result.append(text,from,text.length).toString()
     }
-    fun restore(part:UIMessagePart.Text):String = restore(part.text,part.metadata?.get(FIELD) as? JsonArray)
+    fun restore(part:UIMessagePart.Text):String = restore(part.text,part.metadata?.get(INLINE_REFERENCE_FIELD) as? JsonArray)
     val guard=InputTransformation {
         // A pasted marker is only text. Do not let the clipboard manufacture an active reference.
         for(i in changes.changeCount-1 downTo 0) {
@@ -119,7 +115,7 @@ class InlineRefs {
             }
         }
     }
-    fun display(color:Color,icons:Set<String> = emptySet()) = OutputTransformation {
+    fun display(color:Color,icons:Set<String> = emptySet(),unavailable:Set<String> = emptySet(),unavailableColor:Color=color) = OutputTransformation {
         if (known.isEmpty()) return@OutputTransformation
         val raw=asCharSequence().toString()
         for(i in length-1 downTo 0) {
@@ -133,20 +129,30 @@ class InlineRefs {
             if(item==null) {offset++;continue}
             if(item.key in icons) offset++
             val end=offset+item.name.length
-            if(end<=length) addStyle(SpanStyle(color=color),offset,end)
+            if(end<=length) {
+                val style=if(item.key in unavailable) SpanStyle(color=unavailableColor,textDecoration=TextDecoration.LineThrough)
+                    else SpanStyle(color=color)
+                addStyle(style,offset,end)
+            }
             offset=end+1
         }
     }
 }
 
-internal fun LibraryState.pluginMentions():List<Mention> =
-    if (paused) emptyList() else rows.filter { row ->
-        row.version.enabled && row.spec.contributions.any { it.kind==me.rerere.mod.plugins.Kind.CHAT_TOOL }
-    }.mapNotNull { row ->
+internal fun LibraryState.selectableToolOwners():Set<String> =
+    if (paused) emptySet() else rows.asSequence().filter { row ->
+        row.version.enabled && row.spec.id in activeToolOwners &&
+            row.spec.contributions.any { it.kind==me.rerere.mod.plugins.Kind.CHAT_TOOL }
+    }.map { it.spec.id }.toSet()
+
+internal fun LibraryState.pluginMentions():List<Mention> {
+    val owners=selectableToolOwners()
+    return rows.filter { it.spec.id in owners }.mapNotNull { row ->
         // Native ZIPs predating the SDK can contain an otherwise valid name with
         // an inline marker character. One unusable label must not break the picker.
         runCatching { Mention("plugin",row.spec.id,row.spec.name) }.getOrNull()
     }
+}
 
 suspend fun pluginCandidates(context:Context):List<Mention> = withContext(Dispatchers.IO) {
     val library=Libraries.get(context);library.load()

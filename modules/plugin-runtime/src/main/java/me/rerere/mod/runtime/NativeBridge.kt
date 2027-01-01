@@ -18,6 +18,23 @@ enum class Port(val access: Access) {
     BACKUP(Access.STORE), RENDER(Access.UI), SYNC(Access.FILE_WRITE)
 }
 
+
+/** Capability declaration for an ordinary native route; no adapter or action is invoked here. */
+internal fun requiredNativeAccess(port: Port, body: String): Set<Access> {
+    val required = mutableSetOf(Access.RUN,port.access)
+    if (port == Port.SYNC) required.addAll(setOf(Access.TOOLS,Access.FILE_READ))
+    if (port == Port.MCP || port == Port.SEARCH) required.add(Access.NETWORK)
+    if (port == Port.SEARCH) required.add(Access.TOOLS)
+    if (port in setOf(Port.FILE_READ,Port.FILE_WRITE,Port.TERMINAL,Port.HISTORY,Port.MEMORY)) required.add(Access.TOOLS)
+    if (port == Port.SKILL) {
+        val arguments = (Json.parseToJsonElement(body) as? JsonObject)?.get("args") as? JsonObject
+        if (arguments != null && NativeSkillMetadata.server(arguments) != null) {
+            required.add(Access.NETWORK)
+        }
+    }
+    return required
+}
+
 data class CallScope(val assistant: String, val conversation: String, val workspace: String?)
 data class NativeCall(val caller: Identity, val scope: CallScope, val body: String, val valid:()->Boolean = {false})
 fun interface NativeAdapter { suspend fun call(request: NativeCall): String }
@@ -44,11 +61,7 @@ class NativeBridge(
         if (calls.incrementAndGet() > 64 || !executing.add(key)) return failure(Fault.BUSY)
         return try {
             val rev = runtime.permissions.revision()
-            val required = mutableSetOf(Access.RUN,port.access)
-            if (port == Port.SYNC) required.addAll(setOf(Access.TOOLS,Access.FILE_READ))
-            if (port == Port.MCP || port == Port.SEARCH) required.add(Access.NETWORK)
-            if (port == Port.SEARCH) required.add(Access.TOOLS)
-            if (port in setOf(Port.FILE_READ,Port.FILE_WRITE,Port.TERMINAL,Port.HISTORY,Port.MEMORY)) required.add(Access.TOOLS)
+            val required = requiredNativeAccess(port, body)
             if (!runtime.allowed(entry,required,approval)) return failure(Fault.DENIED)
             if (runtime.identity(entry) != caller || runtime.permissions.revision() != rev) return failure(Fault.INACTIVE)
             val limit=if(port in setOf(Port.TERMINAL,Port.FILE_WRITE,Port.FILE_READ)) 75000L else 15000L

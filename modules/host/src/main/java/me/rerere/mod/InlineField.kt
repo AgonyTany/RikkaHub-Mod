@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
@@ -36,19 +37,27 @@ fun InlineField(
     }
     // One stable editor for the entire session; loading an optional icon must not drop IME focus.
     val tags by remember(state,refs) { derivedStateOf { refs.active(state.text) } }
+    val unavailable=LocalPluginReferenceAvailability.current.unavailable(tags)
     val images=mutableMapOf<String,ImageBitmap>()
-    tags.forEach { ref -> key(ref.key) {
+    tags.filterNot { it.key in unavailable }.forEach { ref -> key(ref.key) {
         rememberMentionBitmap(ref)?.let { images[ref.key]=it.asImageBitmap() }
     } }
     val tint=MaterialTheme.colorScheme.primary
-    val output=remember(refs,tint,images.keys.toSet()) { refs.display(tint,images.keys.toSet()) }
+    val warningTint=MaterialTheme.colorScheme.error
+    val iconKeys=images.keys.toSet()
+    val output=remember(refs,tint,iconKeys,unavailable,warningTint) {
+        refs.display(tint,iconKeys,unavailable,warningTint)
+    }
+    val warning:(@Composable ()->Unit)?=if(unavailable.isEmpty()) null else {
+        { Text(stringResource(R.string.mod_ref_unavailable),color=warningTint) }
+    }
     val source=remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val scroll=rememberScrollState()
     val latest=remember { mutableStateOf<(() -> TextLayoutResult?)?>(null) }
     val decoration=TextFieldDefaults.decorator(state=state,enabled=true,lineLimits=lineLimits,
         outputTransformation=output,interactionSource=source,placeholder=placeholder,
-        leadingIcon=leadingIcon,trailingIcon=trailingIcon,colors=colors,
+        leadingIcon=leadingIcon,trailingIcon=trailingIcon,supportingText=warning,colors=colors,
         container={TextFieldDefaults.Container(enabled=true,isError=false,interactionSource=source,colors=colors,shape=shape)})
     val style=LocalTextStyle.current
     val color=style.color.takeOrElse { if(focused) colors.focusedTextColor else colors.unfocusedTextColor }

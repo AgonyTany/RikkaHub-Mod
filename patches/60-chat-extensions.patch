@@ -1,9 +1,9 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
-index 114fbfa..0fe384c 100644
+index 114fbfa71fb623df96808288a295ec489e235d40..4b3654a92671d8dec070ef23d1ef554d3f35aac7 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 @@ -2,6 +2,16 @@ package me.rerere.rikkahub.data.ai
-
+ 
  import android.content.Context
  import android.util.Log
 +import me.rerere.mod.ChatExtensions
@@ -19,16 +19,39 @@ index 114fbfa..0fe384c 100644
  import kotlinx.coroutines.CoroutineScope
  import kotlinx.coroutines.Dispatchers
  import kotlinx.coroutines.async
-@@ -81,6 +91,8 @@ class ChatTurnContext(
+@@ -22,6 +32,7 @@ import me.rerere.ai.provider.Model
+ import me.rerere.ai.provider.ProviderManager
+ import me.rerere.ai.provider.ProviderSetting
+ import me.rerere.ai.provider.TextGenerationParams
++import me.rerere.ai.provider.stream.collectCompleteStream
+ import me.rerere.ai.ui.StreamChunk
+ import me.rerere.ai.ui.StreamChunkHandler
+ import me.rerere.ai.ui.UIMessage
+@@ -63,6 +74,14 @@ import java.io.IOException
+ import kotlin.time.Clock
+ import kotlin.uuid.Uuid
+ 
++// Use the same interpretation as the dispatcher and mode selector: an unknown
++// persisted mode means OFF, including automatic hooks independent of tool owners.
++internal fun planChatPlugins(
++    activeTurn: Boolean,
++    pluginMode: String,
++    createPlan: () -> ExtensionPlan?,
++): ExtensionPlan? = if (activeTurn && UsageMode.read(pluginMode) != UsageMode.OFF) createPlan() else null
++
+ private const val TAG = "ChatRequestFactory"
+ 
+ /**
+@@ -81,6 +100,8 @@ class ChatTurnContext(
      val workspaceCwd: String?,
      val memories: List<MemoryFile>,
      val tools: List<Tool>,
 +    val extensions: ExtensionPlan? = null,
 +    val payload: TurnPayload? = null,
  )
-
+ 
  /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
-@@ -91,7 +103,7 @@ class ChatRequestFactory(
+@@ -91,7 +112,7 @@ class ChatRequestFactory(
      private val chatToolFactory: ChatToolFactory,
      private val memoryRepository: MemoryRepository,
      templateTransformer: TemplateTransformer,
@@ -37,12 +60,13 @@ index 114fbfa..0fe384c 100644
      documentReader: DocumentReader,
  ) {
      private val inputTransformers: List<InputMessageTransformer> = listOf(
-@@ -120,12 +132,38 @@ class ChatRequestFactory(
+@@ -120,12 +141,47 @@ class ChatRequestFactory(
          settings: Settings,
          conversation: Conversation,
          history: List<UIMessage>,
 +        activeTurn: Boolean = false,
 +        freshInput: Boolean = false,
++        resumeDirectResults: Boolean = false,
      ): ChatTurnContext {
          // 模型、思考级别、搜索、工具等以会话上固定的配置为准
          val assistant = settings.getAssistantOf(conversation)
@@ -53,10 +77,12 @@ index 114fbfa..0fe384c 100644
 +        if (activeTurn) PluginHost.ready(context)
 +        val dispatch = TurnDispatch.resolve(tags, UsageMode.read(assistant.skillMode), UsageMode.read(assistant.pluginMode),
 +            assistant.enabledSkills, PluginHost.availableToolOwners())
-+        val extensions = if (activeTurn && assistant.pluginMode != "OFF") PluginHost.plan(
-+            CallScope(assistant.id.toString(), conversation.id.toString(), assistant.workspaceId?.toString()),
-+            enabledOwners = dispatch.plugins,
-+        ) else null
++        val extensions = planChatPlugins(activeTurn, assistant.pluginMode) {
++            PluginHost.plan(
++                CallScope(assistant.id.toString(), conversation.id.toString(), assistant.workspaceId?.toString()),
++                enabledOwners = dispatch.plugins,
++            )
++        }
 +        val route = if (extensions != null && dispatch.plugins.isNotEmpty() && assistant.workspaceId != null) {
 +            val ready = workspaceRepository.readyWorkspacesOf(assistant, conversation.workspaceCwd)
 +            ready.singleOrNull { it.id == assistant.workspaceId.toString() }?.takeIf { primary ->
@@ -72,11 +98,17 @@ index 114fbfa..0fe384c 100644
 +                }
 +            }
 +        } else null
-+        val payload = if (activeTurn) dispatch.prepare(extensions, freshInput, chatToolFactory::loadSelectedSkill) else null
++        val payload = if (activeTurn) dispatch.prepare(
++            extensions,
++            freshInput,
++            sourceUserMessageId = TurnPayload.inputMessageId(history),
++            previousReceipt = if (resumeDirectResults && !freshInput) TurnPayload.resumableReceipt(history) else null,
++            load = chatToolFactory::loadSelectedSkill,
++        ) else null
          return ChatTurnContext(
              settings = settings,
              assistant = assistant,
-@@ -135,14 +173,17 @@ class ChatRequestFactory(
+@@ -135,14 +191,17 @@ class ChatRequestFactory(
              conversationSystemPrompt = conversation.customSystemPrompt,
              workspaceCwd = conversation.workspaceCwd,
              memories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList(),
@@ -96,8 +128,8 @@ index 114fbfa..0fe384c 100644
 +            ), payload?.completed.orEmpty(), route),
          )
      }
-
-@@ -167,7 +208,7 @@ class ChatRequestFactory(
+ 
+@@ -167,7 +226,7 @@ class ChatRequestFactory(
                  UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
              ),
              providerSetting = turn.providerSetting,
@@ -106,7 +138,7 @@ index 114fbfa..0fe384c 100644
              tools = turn.tools,
              stream = turn.assistant.streamOutput,
              retry = turn.settings.retryPolicy(),
-@@ -175,7 +216,8 @@ class ChatRequestFactory(
+@@ -175,7 +234,8 @@ class ChatRequestFactory(
          val hooks = object : AgentHooks {
              override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                  Log.i(TAG, "prepareStep: ${turn.model.id}")
@@ -114,10 +146,10 @@ index 114fbfa..0fe384c 100644
 +                val request = buildStep(turn, ChatExtensions.transform(turn.extensions, messages, HookPoint.USER_TEXT), processingStatus)
 +                return turn.payload?.let { request.copy(messages = it.attach(request.messages)) } ?: request
              }
-
+ 
              override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
-@@ -185,7 +227,8 @@ class ChatRequestFactory(
-
+@@ -185,7 +245,8 @@ class ChatRequestFactory(
+ 
              override suspend fun finishStep(message: UIMessage, newPartsFrom: Int) =
                  message.transformNewParts(newPartsFrom) {
 -                    it.transforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
@@ -126,3 +158,24 @@ index 114fbfa..0fe384c 100644
                          .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                          .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                  }
+@@ -354,16 +415,16 @@ internal suspend fun Flow<StreamChunk>.collectCompressionReply(
+     val handler = StreamChunkHandler(model)
+     var reply = UIMessage(role = MessageRole.ASSISTANT, parts = emptyList(), modelId = model.id)
+     var receiving = false
+-    var finishReason: String? = null
+-    collect { chunk ->
++    collectCompleteStream(
++        requireFinishReason = true,
++        incompleteFailure = { IOException("The response ended before the summary was complete") },
++    ) { chunk ->
+         if (!receiving) {
+             receiving = true
+             onReceiving()
+         }
+-        if (chunk is StreamChunk.Finish) finishReason = chunk.finishReason
+         reply = handler.handle(listOf(reply), chunk).single()
+     }
+-    if (finishReason == null) throw IOException("The response ended before the summary was complete")
+     return reply
+ }
+ 

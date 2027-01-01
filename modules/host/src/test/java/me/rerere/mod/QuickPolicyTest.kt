@@ -23,7 +23,8 @@ class QuickPolicyTest {
         val enabled=setOf("chosen","helper")
         val dispatch=TurnDispatch.resolve(tags,UsageMode.MIXED,UsageMode.MIXED,emptySet(),enabled)
         val entries=enabled.map {Registration(it,Contribution("main",Kind.CHAT_TOOL,Invocation.LOAD),1)}
-        val plan=ExtensionPlan(Catalog(emptyList(),entries),CallScope("a","c",null),entries.map{it.id}.toSet()){_,_->error("No pre-approval execution")}
+        val versions=entries.associateWith{ApprovalVersion(Identity(it.owner,"a".repeat(64)),"1.0.0")}
+        val plan=ExtensionPlan(Catalog(emptyList(),entries),CallScope("a","c",null),entries.map{it.id}.toSet(),versions){_,_->error("No pre-approval execution")}
         val tools=ChatExtensions.appendTools(plan,emptyList());assertEquals(2,tools.size)
         val payload=dispatch.prepare(plan,true){error("no skill")}
         val history=listOf(UIMessage.user("do it"))

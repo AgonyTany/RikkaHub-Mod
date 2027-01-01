@@ -47,7 +47,12 @@
     "me.rerere.mod.TaskDispatchTest.directSelectedOnly",
     "me.rerere.mod.UpdateCardTest.dismissUpdateError",
     "me.rerere.mod.UpdateCardTest.retryUpdateErrorLeavesDismissAvailable",
-    "me.rerere.mod.WorkspaceUiTest.workspaceApprovalAndRevocation"
+    "me.rerere.mod.WorkspaceUiTest.workspaceApprovalAndRevocation",
+    "me.rerere.mod.InlineUiTest.unavailableReferenceFeedbackPreservesEditing",
+    "me.rerere.mod.PluginLibraryIntegrityTest.referenceAvailabilityFollowsLibraryLifecycle",
+    "me.rerere.mod.PluginRetentionTest.disabledPackagesReleaseScriptPayloadsButKeepInstallation",
+    "me.rerere.mod.PluginRetentionTest.unavailableStoredPackageDoesNotBreakOtherRunningRegistration",
+    "me.rerere.mod.PluginRetentionTest.updatedAndRolledBackPackagesStayColdUntilEnabled"
   ],
   "app": [
     "me.rerere.rikkahub.data.ai.mcp.McpDiscoveryLifecycleTest.discoverySuccessClosesAndCancellationStopsWithoutExtraCall",
@@ -100,7 +105,26 @@
     "me.rerere.rikkahub.ui.pages.setting.DisplayFontUiTest.enlargedEnglishFontChoicesRemainReadable",
     "me.rerere.rikkahub.ui.pages.setting.DisplayFontUiTest.importedFontSampleTracksImportedFileNotCurrentChoice",
     "me.rerere.rikkahub.ui.pages.setting.DisplayFontUiTest.narrowChineseFontChoicesRemainReadable",
-    "me.rerere.rikkahub.ui.pages.setting.DisplayFontUiTest.wideLandscapeFontChoicesKeepNativeSingleRow"
+    "me.rerere.rikkahub.ui.pages.setting.DisplayFontUiTest.wideLandscapeFontChoicesKeepNativeSingleRow",
+    "me.rerere.rikkahub.data.ai.ChatPluginModeDeviceTest.offAndUnknownSavedModeSkipActualInstalledHooks",
+    "me.rerere.rikkahub.data.ai.transformers.SignedRegexOutputTest.providerBoundPartsRemainExactAndOrdinaryAssistantRegexStillWorks",
+    "me.rerere.rikkahub.service.DurableInboxDeviceTest.actualRoomCommitOutcomeProtectsRevisionsAndAllowsSafeRecovery",
+    "me.rerere.rikkahub.service.DurableInboxDeviceTest.committedUserAndNoticeAreNotReplayedAfterDatabaseAndJournalReopen",
+    "me.rerere.rikkahub.service.DurableInboxDeviceTest.pendingAttachmentIsProtectedByRealFilesManagerUntilReceipt",
+    "me.rerere.rikkahub.service.DurableInboxDeviceTest.uncommittedFirstClaimRemainsPausedAndReachableWithoutModelWork",
+    "me.rerere.rikkahub.service.QueuedEditFeedbackUiTest.failedSaveKeepsEditorAndDraftUntilSuccessfulRetryOrExplicitCancel",
+    "me.rerere.rikkahub.ui.components.ai.MessageQueueReferenceUiTest.atomicDeleteAndPlainTypingSaveWithoutSelectionWhileCancelPreservesQueue",
+    "me.rerere.rikkahub.ui.components.ai.MessageQueueReferenceUiTest.existingReferenceIsVisibleAndPastedMarkerRemainsOrdinaryText",
+    "me.rerere.rikkahub.ui.components.message.WorkspaceUriHandlerTest.absolutePathIsNotWorkspaceLinkWithoutWorkspace",
+    "me.rerere.rikkahub.ui.components.message.WorkspaceUriHandlerTest.missingFileShowsReason",
+    "me.rerere.rikkahub.ui.components.message.WorkspaceUriHandlerTest.opensAbsolutePathWithSpaces",
+    "me.rerere.rikkahub.ui.components.message.WorkspaceUriHandlerTest.opensSandboxLink",
+    "me.rerere.rikkahub.ui.components.message.WorkspaceUriHandlerTest.otherLinksKeepDefaultHandler",
+    "me.rerere.rikkahub.ui.components.message.WorkspaceUriHandlerTest.sandboxLinkWithoutWorkspaceShowsReason",
+    "me.rerere.rikkahub.ui.components.message.WorkspaceUriHandlerTest.showsSandboxImage",
+    "me.rerere.rikkahub.ui.components.richtext.MathBlockSelectionTest.longPressCopiesFormulaSource",
+    "me.rerere.rikkahub.ui.components.richtext.MathBlockSelectionTest.selectAllIncludesFormula",
+    "me.rerere.rikkahub.ui.components.richtext.MathBlockSelectionTest.wideFormulaScrollsAndCopies"
   ],
   "speech": [
     "me.rerere.tts.provider.providers.OrdinarySpeechConsumedResponseTest.callerCancellationReachesOriginalCall[tts/deepseek]",

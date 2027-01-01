@@ -20,7 +20,8 @@ internal data class Installed(val hash:String, val previous:String?=null, val en
     }
 }
 internal data class PluginRow(val spec: PluginManifest, val version: Installed, val subject: Identity)
-internal data class LibraryState(val rows:List<PluginRow> = emptyList(),val paused:Boolean=false,val error:Boolean=false)
+internal data class LibraryState(val rows:List<PluginRow> = emptyList(),val paused:Boolean=false,val error:Boolean=false,
+    val activeToolOwners:Set<String> = emptySet())
 
 // Keep unrecognized records as evidence rather than treating them as installable rows.
 internal fun JsonElement.isQuarantinedRecord() =
@@ -90,9 +91,17 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
         }
         atomic(index,data.toString().toByteArray())
     }
-    private fun announce(error:Boolean=false) { mutable.value=LibraryState(rows.values.toList(),paused,error || quarantine.isNotEmpty() || !runtime.permissions.isHealthy()) }
+    private fun announce(error:Boolean=false) {
+        val owners=registry.catalog().chatTools().mapTo(linkedSetOf()) { it.owner }
+        mutable.value=LibraryState(rows.values.toList(),paused,error || quarantine.isNotEmpty() || !runtime.permissions.isHealthy(),owners)
+    }
     private fun attach(info:BundleInfo,v:Installed): PluginRow {
-        val identity=runtime.install(info.source,info.handlers,info.resources)
+        val hash=v.hash
+        val identity=runtime.installStored(ScriptSource(info.source,info.handlers,info.resources)) {
+            // Capture the immutable on-disk package reference, not the parsed BundleInfo.
+            val current=read(hash)
+            ScriptSource(current.source,current.handlers,current.resources)
+        }
         return PluginRow(info.spec,v,identity)
     }
     private fun activate() {
@@ -272,8 +281,10 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
 
 internal object Libraries {
     @Volatile private var library: PluginLibrary?=null
+    private val instance=MutableStateFlow<PluginLibrary?>(null)
+    val current=instance.asStateFlow()
     fun assets(actor:Identity) = checkNotNull(library).assets(actor)
     @Synchronized fun get(context:Context): PluginLibrary = library ?: PluginLibrary(
         File(context.applicationContext.filesDir,"plugins"),PluginHost.registry,PluginHost.scripts(context)
-    ).also { if(Recovery.blocked(context)) it.emergencyPause();library=it }
+    ).also { if(Recovery.blocked(context)) it.emergencyPause();library=it;instance.value=it }
 }

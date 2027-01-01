@@ -10,6 +10,9 @@ import java.util.concurrent.ConcurrentHashMap
 /** A caller may approve only one invocation. No prompt handler means deny. */
 fun interface Approval { suspend fun ask(subject: Identity, access: Access): Boolean }
 
+/** Transient verified-package input. A stored installation reloads it only when starting a session. */
+data class ScriptSource(val manifestJson:String,val scripts:Map<String,String>,val assets:Map<String,String> = emptyMap())
+
 class ScriptRuntime internal constructor(
     private val registry: PluginRegistry,
     val permissions: PermissionEngine,
@@ -27,10 +30,12 @@ class ScriptRuntime internal constructor(
     @Volatile private var onTrip: ((Registration,Identity,Fault)->Unit)? = null
     fun observeTrips(listener:(Registration,Identity,Fault)->Unit) { onTrip=listener }
 
+    private data class VerifiedSource(val spec:PluginManifest,val who:Identity,val scripts:Map<String,String>)
+
     /** Digest covers both the exact declaration and the code. Installed packages must also verify their origin. */
-    fun install(manifestJson: String, scripts: Map<String,String>, assets:Map<String,String> = emptyMap()): Identity {
-        val spec = PluginManifest.parse(manifestJson)
-        val entries = scripts.toSortedMap()
+    private fun verify(source:ScriptSource):VerifiedSource {
+        val spec = PluginManifest.parse(source.manifestJson)
+        val entries = source.scripts.toSortedMap()
         require(entries.isNotEmpty() && entries.keys == spec.contributions.map { it.key }.toSet())
         require(entries.values.all { it.isNotBlank() && it.length <= MAX_SOURCE })
         require(Access.RUN.key in spec.permissions && spec.permissions.all { key -> Access.entries.any { it.key == key } })
@@ -39,15 +44,38 @@ class ScriptRuntime internal constructor(
             val bytes = s.toByteArray()
             digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array()); digest.update(bytes)
         }
-        add(manifestJson);entries.forEach { (k,v) -> add(k);add(v) }
-        if(assets.isNotEmpty()) {
+        add(source.manifestJson);entries.forEach { (k,v) -> add(k);add(v) }
+        if(source.assets.isNotEmpty()) {
             add("/workspace-assets/v1")
-            assets.toSortedMap().forEach { (k,v) -> add(k);add(v) }
+            source.assets.toSortedMap().forEach { (k,v) -> add(k);add(v) }
         }
         val who = Identity(spec.id, digest.digest().joinToString("") { "%02x".format(it) })
+        return VerifiedSource(spec,who,entries)
+    }
+
+    /** In-memory definitions have no backing package and retain their validated source. */
+    fun install(manifestJson: String, scripts: Map<String,String>, assets:Map<String,String> = emptyMap()): Identity {
+        val verified=verify(ScriptSource(manifestJson,scripts,assets))
+        return register(verified.spec,verified.who) { verified.scripts }
+    }
+
+    /** Persisted definitions keep only metadata and a loader while inactive. Revalidate the exact
+     * installed identity before starting, including declaration, scripts and workspace resources. */
+    fun installStored(source:ScriptSource,reload:()->ScriptSource):Identity {
+        val verified=verify(source)
+        val expected=verified.who
+        return register(verified.spec,expected) {
+            val current=verify(reload())
+            check(current.who==expected) { "Installed plugin content changed" }
+            current.scripts
+        }
+    }
+
+    private fun register(spec:PluginManifest,who:Identity,load:()->Map<String,String>):Identity {
         registry.install(spec) {
             object : Plugin {
                 override fun start(context: PluginContext) {
+                    val entries=load()
                     val session = Session(spec, who, entries)
                     context.onDispose { live.remove(spec.id,session);session.scope.cancel() }
                     check(live.putIfAbsent(spec.id,session) == null)
@@ -59,6 +87,10 @@ class ScriptRuntime internal constructor(
     }
 
     internal fun identity(entry: Registration): Identity? = live[entry.owner]?.takeIf { registry.owns(entry,it) }?.who
+
+    /** Read the exact declaration identity of this registered contribution without executing it. */
+    fun approvalVersion(entry: Registration): ApprovalVersion? =
+        live[entry.owner]?.takeIf { registry.owns(entry,it) }?.let { ApprovalVersion(it.who,it.spec.version) }
 
     internal suspend fun allowed(entry: Registration, required: Set<Access>, approval: Approval): Boolean {
         val session = live[entry.owner] ?: return false

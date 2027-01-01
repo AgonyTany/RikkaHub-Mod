@@ -45,7 +45,8 @@ class InlineRefsTest {
             ).also {it.validate()}
             return PluginRow(spec,Installed("a".repeat(64),enabled=enabled),me.rerere.mod.runtime.Identity(id,"b".repeat(64)))
         }
-        val state=LibraryState(listOf(row("broken","Bad\uE000name"),row("valid","Good"),row("disabled","Off",false)))
+        val state=LibraryState(listOf(row("broken","Bad\uE000name"),row("valid","Good"),row("disabled","Off",false)),
+            activeToolOwners=setOf("broken","valid","disabled"))
         assertEquals(listOf(Mention("plugin","valid","Good")),state.pluginMentions())
         assertTrue(state.copy(paused=true).pluginMentions().isEmpty())
     }

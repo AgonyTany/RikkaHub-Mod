@@ -23,7 +23,7 @@ DEVICE_ROOTS={'plugin-runtime':'mod/plugin-runtime/build/outputs/androidTest-res
               'speech':'speech/build/outputs/androidTest-results/connected'}
 JVM_ROOTS={m:f'mod/{m}/build/test-results/testDebugUnitTest' for m in ('plugin-api','plugin-core','plugin-runtime','host')}
 JVM_ROOTS.update({'restore-journal':'app/build/test-results/testGithubDebugUnitTest',
-                  'ai':'ai/build/test-results/testReleaseUnitTest',**{m:f'{m}/build/test-results/testDebugUnitTest' for m in ('common','speech','search','oauth','mediagen','ui','terminal','document')}})
+                  'ai':'ai/build/test-results/testReleaseUnitTest',**{m:f'{m}/build/test-results/testDebugUnitTest' for m in ('common','speech','search','oauth','mediagen','ui','terminal','document','workspace')}})
 NAMES=('display-narrow-zh-light.png','display-narrow-en-dark.png','display-wide-en-dark.png')
 LABELS=('isolated-vm-text-count','64-tools-cold-plan-and-enumerate','64-tools-warm-collision-filter','256-market-catalog-parse','128-installed-256-market-updates')
 SECRET='fixture-private-prompt-and-secret-never-publish'
@@ -289,7 +289,7 @@ class CiEvidenceTest(unittest.TestCase):
         self.assertEqual({k for k,v in data['tests']['identities'].items() if v=='missing'},set(ui_ids))
 
     def test_missing_terminal_or_document_root_remains_incomplete_evidence(self):
-        for module in ('terminal','document'):
+        for module in ('terminal','document','workspace'):
             with self.subTest(module=module):
                 self.output=self.runner/f'evidence-{module}-missing'
                 self.reports('jvm')

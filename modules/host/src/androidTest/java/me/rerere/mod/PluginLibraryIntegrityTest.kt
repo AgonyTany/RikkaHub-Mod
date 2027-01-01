@@ -152,4 +152,31 @@ class PluginLibraryIntegrityTest {
             assertEquals("history",restartedRegistry.catalog().entries.single().owner)
         } finally {first.disableAll();missing.disableAll();restartedRegistry.disableAll();dir.deleteRecursively()}
     }
+
+    @Test fun referenceAvailabilityFollowsLibraryLifecycle() {
+        val app=InstrumentationRegistry.getInstrumentation().targetContext
+        val dir=Files.createTempDirectory(app.cacheDir.toPath(),"reference-availability").toFile()
+        val registry=PluginRegistry()
+        val selected=Mention("plugin","ref-fixture","ref-fixture")
+        try {
+            val lib=PluginLibrary(dir,registry,ScriptRuntime(app,registry))
+            fun expect(available:Boolean) {
+                val snapshot=lib.state.value
+                assertEquals(registry.catalog().chatTools().map { it.owner }.toSet(),snapshot.activeToolOwners)
+                val view=snapshot.referenceAvailability("MANUAL")
+                assertEquals(if(available) listOf(selected) else emptyList<Mention>(),view.candidates)
+                assertEquals(if(available) emptySet<String>() else setOf(selected.key),view.unavailable(listOf(selected)))
+            }
+            lib.install(bundle(selected.id));expect(false)
+            lib.toggle(selected.id,true);expect(true)
+            lib.pause(true);expect(false)
+            lib.pause(false);expect(true)
+            lib.toggle(selected.id,false);expect(false)
+            lib.toggle(selected.id,true);expect(true)
+            lib.remove(selected.id);expect(false)
+            lib.install(bundle(selected.id));expect(false)
+            lib.toggle(selected.id,true);expect(true)
+        } finally { registry.disableAll();dir.deleteRecursively() }
+    }
+
 }

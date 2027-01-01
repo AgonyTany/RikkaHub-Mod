@@ -236,55 +236,6 @@ diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatDrawer.kt b/
                  UpdateCard(updateState)
              }
 
-diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
---- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
-+++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
-@@ -223,7 +223,8 @@
-                         navController = navController,
-                         current = conversation,
-                         vm = vm,
--                        settings = setting
-+                        settings = setting,
-+                        drawerState = null,
-                     )
-                 }
-             ) {
-@@ -256,7 +257,8 @@
-                         navController = navController,
-                         current = conversation,
-                         vm = vm,
--                        settings = setting
-+                        settings = setting,
-+                        drawerState = drawerState,
-                     )
-                 }
-             ) {
-diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
---- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
-+++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
-@@ -58,7 +58,6 @@
- import me.rerere.rikkahub.ui.hooks.readBooleanPreference
- import me.rerere.rikkahub.ui.hooks.readStringPreference
- import me.rerere.rikkahub.ui.hooks.writeStringPreference
--import me.rerere.rikkahub.utils.UiState
- import me.rerere.rikkahub.utils.UpdateChecker
- import me.rerere.rikkahub.web.ApiException
- import java.util.Locale
-@@ -330,13 +329,8 @@
-         }
-     }
-
--    // Update checker
-+    // Keep update collection tied to the visible entry, not other VM's 5s state caches.
-     val updateState = updateChecker.visibleUpdateState(settingsStore.settingsFlow)
--        .stateIn(
--            viewModelScope,
--            SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
--            UiState.Loading,
--        )
-
-     /**
-      * 处理消息发送
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/DrawerUpdateState.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/DrawerUpdateState.kt
 new file mode 100644
 --- /dev/null
@@ -444,28 +395,6 @@ diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/value
    <string name="update_card_downloading">正在下載，請查看狀態列以瞭解進度</string>
    <string name="update_card_new_version_found">發現新版本 %s</string>
    <string name="update_card_unknown_error">未知錯誤</string>
-diff --git a/app/src/main/res/values-zh/strings.xml b/app/src/main/res/values-zh/strings.xml
---- a/app/src/main/res/values-zh/strings.xml
-+++ b/app/src/main/res/values-zh/strings.xml
-@@ -1099,6 +1099,7 @@
-   <string name="unpin_chat">取消置顶聊天</string>
-   <string name="update_card_check_failed">检查更新失败</string>
-   <string name="update_card_close">关闭</string>
-+  <string name="update_card_retry">重试</string>
-   <string name="update_card_downloading">正在下载，请在状态栏查看进度</string>
-   <string name="update_card_new_version_found">发现新版本 %s</string>
-   <string name="update_card_unknown_error">未知错误</string>
-diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
---- a/app/src/main/res/values/strings.xml
-+++ b/app/src/main/res/values/strings.xml
-@@ -1133,6 +1133,7 @@
-   <string name="unpin_chat">Unpin the Chat</string>
-   <string name="update_card_check_failed">Check update failed</string>
-   <string name="update_card_close">Close</string>
-+  <string name="update_card_retry">Retry</string>
-   <string name="update_card_downloading">Downloading, please check status bar for progress</string>
-   <string name="update_card_new_version_found">New version found %s</string>
-   <string name="update_card_unknown_error">Unknown error</string>
 diff --git a/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt b/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe0464256d267
@@ -835,3 +764,310 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +    }
 +
 +}
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
+index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..6f6a176c6529de5335845d3aea33d5a9a144f48f 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
+@@ -38,6 +38,7 @@ import androidx.compose.material3.adaptive.currentWindowDpSize
+ import androidx.compose.material3.rememberBottomSheetState
+ import androidx.compose.material3.rememberDrawerState
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.CompositionLocalProvider
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.derivedStateOf
+ import androidx.compose.runtime.getValue
+@@ -223,7 +224,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
+                         navController = navController,
+                         current = conversation,
+                         vm = vm,
+-                        settings = setting
++                        settings = setting,
++                        drawerState = null,
+                     )
+                 }
+             ) {
+@@ -256,7 +258,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
+                         navController = navController,
+                         current = conversation,
+                         vm = vm,
+-                        settings = setting
++                        settings = setting,
++                        drawerState = drawerState,
+                     )
+                 }
+             ) {
+@@ -332,7 +335,10 @@ private fun ChatPageContent(
+     val allowAudioVideoAttachments =
+         currentChatModel?.findProvider(setting.providers) is ProviderSetting.Google
+ 
+-    val completionProviders = remember(assistant.workspaceId, conversation.workspaceCwd, workspaceRepository) {
++    val extensionSkillManager: me.rerere.rikkahub.data.skills.SkillManager = koinInject()
++    val hostContext = LocalContext.current.applicationContext
++    val pluginReferences = me.rerere.mod.rememberPluginReferenceAvailability(assistant.pluginMode)
++    val completionProviders = remember(assistant.workspaceId, conversation.workspaceCwd, workspaceRepository, extensionSkillManager, hostContext, pluginReferences.candidates) {
+         assistant.workspaceId?.let { workspaceId ->
+             listOf(
+                 WorkspaceCompletionProvider(
+@@ -341,7 +347,7 @@ private fun ChatPageContent(
+                     currentCwd = conversation.workspaceCwd,
+                 )
+             )
+-        }.orEmpty()
++        }.orEmpty() + me.rerere.rikkahub.ui.components.ai.completion.ExtensionCompletionProvider(hostContext, extensionSkillManager, pluginReferences.candidates)
+     }
+ 
+     // 列表滚到标题栏下面时才显示胶囊背景，空页面或在顶部时按钮直接浮在背景上
+@@ -411,61 +417,64 @@ private fun ChatPageContent(
+                         onDismiss = { showBackgroundTasks = false },
+                     )
+                 }
+-                ChatInput(
+-                    onStartVoiceMode = onStartVoiceMode,
+-                    voiceState = voiceState,
+-                    onStopVoiceMode = vm.voiceSession::stop,
+-                    state = inputState,
+-                    messageQueue = messageQueue,
+-                    onRemoveQueuedMessage = vm::removeQueuedMessage,
+-                    onBeginEditQueuedMessage = vm::beginEditQueuedMessage,
+-                    onFinishEditQueuedMessage = vm::finishEditQueuedMessage,
+-                    onResumeMessageQueue = vm::resumeMessageQueue,
+-                    runningBackgroundTasks = backgroundTasks.count { it.status == BackgroundShellStatus.RUNNING },
+-                    onShowBackgroundTasks = { showBackgroundTasks = true },
+-                    loading = loadingJob != null,
+-                    settings = setting,
+-                    assistant = assistant,
+-                    chatModel = currentChatModel,
+-                    hazeState = hazeState,
+-                    completionProviders = completionProviders,
+-                    onCancelClick = {
+-                        vm.stopGeneration()
+-                    },
+-                    onSendClick = {
+-                        if (currentChatModel == null) {
+-                            toaster.show("请先选择模型", type = ToastType.Error)
+-                            return@ChatInput
+-                        }
+-                        if (inputState.isEditing()) {
+-                            vm.handleMessageEdit(
+-                                parts = inputState.getContents(),
+-                                messageId = inputState.editingMessage!!,
+-                            )
+-                        } else {
+-                            chatScrollAnchor.anchorNextUserMessage(conversation.messageNodes)
+-                            vm.handleMessageSend(inputState.getContents())
+-                        }
+-                        inputState.clearInput()
+-                    },
+-                    onLongSendClick = {
+-                        if (inputState.isEditing()) {
+-                            vm.handleMessageEdit(
+-                                parts = inputState.getContents(),
+-                                messageId = inputState.editingMessage!!,
+-                            )
+-                        } else {
+-                            chatScrollAnchor.anchorNextUserMessage(conversation.messageNodes)
+-                            vm.handleMessageSend(content = inputState.getContents(), answer = false)
+-                        }
+-                        inputState.clearInput()
+-                    },
+-                    onUpdateChatModel = vm::setChatModel,
+-                    onUpdateAssistant = vm::updateAssistant,
+-                    onMoreClick = {
+-                        showFilesSheet = true
+-                    },
+-                )
++                CompositionLocalProvider(me.rerere.mod.LocalPluginReferenceAvailability provides pluginReferences) {
++                    ChatInput(
++                        onStartVoiceMode = onStartVoiceMode,
++                        voiceState = voiceState,
++                        onStopVoiceMode = vm.voiceSession::stop,
++                        state = inputState,
++                        messageQueue = messageQueue,
++                        onRemoveQueuedMessage = vm::removeQueuedMessage,
++                        onBeginEditQueuedMessage = vm::beginEditQueuedMessage,
++                        onFinishEditQueuedMessage = vm::finishEditQueuedMessage,
++                        onResumeMessageQueue = vm::resumeMessageQueue,
++                        runningBackgroundTasks = backgroundTasks.count { it.status == BackgroundShellStatus.RUNNING },
++                        onShowBackgroundTasks = { showBackgroundTasks = true },
++                        loading = loadingJob != null,
++                        settings = setting,
++                        assistant = assistant,
++                        currentPluginMode = { vm.assistant.value.pluginMode },
++                        chatModel = currentChatModel,
++                        hazeState = hazeState,
++                        completionProviders = completionProviders,
++                        onCancelClick = {
++                            vm.stopGeneration()
++                        },
++                        onSendClick = {
++                            if (currentChatModel == null) {
++                                toaster.show("请先选择模型", type = ToastType.Error)
++                                return@ChatInput
++                            }
++                            if (inputState.isEditing()) {
++                                vm.handleMessageEdit(
++                                    parts = inputState.getContents(),
++                                    messageId = inputState.editingMessage!!,
++                                )
++                            } else {
++                                chatScrollAnchor.anchorNextUserMessage(conversation.messageNodes)
++                                if (!vm.handleMessageSend(inputState.getContents())) return@ChatInput
++                            }
++                            inputState.clearInput()
++                        },
++                        onLongSendClick = {
++                            if (inputState.isEditing()) {
++                                vm.handleMessageEdit(
++                                    parts = inputState.getContents(),
++                                    messageId = inputState.editingMessage!!,
++                                )
++                            } else {
++                                chatScrollAnchor.anchorNextUserMessage(conversation.messageNodes)
++                                if (!vm.handleMessageSend(content = inputState.getContents(), answer = false)) return@ChatInput
++                            }
++                            inputState.clearInput()
++                        },
++                        onUpdateChatModel = vm::setChatModel,
++                        onUpdateAssistant = vm::updateAssistant,
++                        onMoreClick = {
++                            showFilesSheet = true
++                        },
++                    )
++                }
+             },
+             containerColor = Color.Transparent,
+         ) { innerPadding ->
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
+index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..27c40e36452dc32c011c381298bfaaaa0f6debb8 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
+@@ -58,7 +58,6 @@ import me.rerere.rikkahub.ui.hooks.ChatInputState
+ import me.rerere.rikkahub.ui.hooks.readBooleanPreference
+ import me.rerere.rikkahub.ui.hooks.readStringPreference
+ import me.rerere.rikkahub.ui.hooks.writeStringPreference
+-import me.rerere.rikkahub.utils.UiState
+ import me.rerere.rikkahub.utils.UpdateChecker
+ import me.rerere.rikkahub.web.ApiException
+ import java.util.Locale
+@@ -75,7 +74,7 @@ class ChatVM(
+     private val settingsStore: SettingsStore,
+     private val chatService: ChatService,
+     val updateChecker: UpdateChecker,
+-    private val analytics: FirebaseAnalytics,
++    private val analytics: FirebaseAnalytics?,
+     private val filesManager: FilesManager,
+     private val favoriteRepository: FavoriteRepository,
+     private val backgroundShellManager: BackgroundShellManager,
+@@ -260,7 +259,7 @@ class ChatVM(
+ 
+     fun beginEditQueuedMessage(id: Uuid) = chatService.beginEditQueuedMessage(_conversationId, id)
+ 
+-    fun finishEditQueuedMessage(id: Uuid, parts: List<UIMessagePart>?) =
++    fun finishEditQueuedMessage(id: Uuid, parts: List<UIMessagePart>?): Boolean =
+         chatService.finishEditQueuedMessage(_conversationId, id, parts)
+ 
+     fun resumeMessageQueue() = chatService.resumeInbox(_conversationId)
+@@ -330,13 +329,8 @@ class ChatVM(
+         }
+     }
+ 
+-    // Update checker
++    // Keep update collection tied to the visible entry, not other VM's 5s state caches.
+     val updateState = updateChecker.visibleUpdateState(settingsStore.settingsFlow)
+-        .stateIn(
+-            viewModelScope,
+-            SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
+-            UiState.Loading,
+-        )
+ 
+     /**
+      * 处理消息发送
+@@ -344,16 +338,16 @@ class ChatVM(
+      * @param content 消息内容
+      * @param answer 是否触发消息生成，如果为false，则仅添加消息到消息列表中
+      */
+-    fun handleMessageSend(content: List<UIMessagePart>,answer: Boolean = true) {
+-        if (content.isEmptyInputMessage()) return
+-        analytics.logEvent("ai_send_message", null)
++    fun handleMessageSend(content: List<UIMessagePart>,answer: Boolean = true): Boolean {
++        if (content.isEmptyInputMessage()) return false
++        analytics?.logEvent("ai_send_message", null)
+ 
+-        chatService.sendMessage(_conversationId, content, answer)
++        return chatService.sendMessage(_conversationId, content, answer)
+     }
+ 
+     fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid) {
+         if (parts.isEmptyInputMessage()) return
+-        analytics.logEvent("ai_edit_message", null)
++        analytics?.logEvent("ai_edit_message", null)
+ 
+         viewModelScope.launch {
+             chatService.editMessage(_conversationId, messageId, parts)
+@@ -391,7 +385,7 @@ class ChatVM(
+     }
+ 
+     fun regenerateAtMessage(message: UIMessage) {
+-        analytics.logEvent("ai_regenerate_at_message", null)
++        analytics?.logEvent("ai_regenerate_at_message", null)
+         chatService.regenerateAtMessage(_conversationId, message.id)
+     }
+ 
+@@ -400,7 +394,7 @@ class ChatVM(
+         approved: Boolean,
+         reason: String = ""
+     ) {
+-        analytics.logEvent("ai_tool_approval", null)
++        analytics?.logEvent("ai_tool_approval", null)
+         chatService.handleToolApproval(_conversationId, toolCallId, approved, reason)
+     }
+ 
+@@ -408,7 +402,7 @@ class ChatVM(
+         toolCallId: String,
+         answer: String,
+     ) {
+-        analytics.logEvent("ai_tool_answer", null)
++        analytics?.logEvent("ai_tool_answer", null)
+         chatService.handleToolApproval(_conversationId, toolCallId, approved = true, answer = answer)
+     }
+ 
+diff --git a/app/src/main/res/values-zh/strings.xml b/app/src/main/res/values-zh/strings.xml
+index f3aaaab92da2f27f797ceba879233209622cf032..913dab58689505f6b5ea09052e0b39c09db1da78 100644
+--- a/app/src/main/res/values-zh/strings.xml
++++ b/app/src/main/res/values-zh/strings.xml
+@@ -1099,6 +1099,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+   <string name="unpin_chat">取消置顶聊天</string>
+   <string name="update_card_check_failed">检查更新失败</string>
+   <string name="update_card_close">关闭</string>
++  <string name="update_card_retry">重试</string>
+   <string name="update_card_downloading">正在下载，请在状态栏查看进度</string>
+   <string name="update_card_new_version_found">发现新版本 %s</string>
+   <string name="update_card_unknown_error">未知错误</string>
+@@ -2072,4 +2073,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+   <string name="chat_message_link_opening">正在打开文件…</string>
+   <string name="chat_message_link_open_failed">无法打开链接：%1$s</string>
+   <string name="chat_message_link_no_workspace">当前会话没有绑定工作区，无法打开该文件</string>
++    <string name="chat_page_queue_storage_error">待发送队列保存失败，原有内容已保留，请重试。</string>
++    <string name="chat_page_queue_check_history">需核实 %1$d 条待发送记录</string>
++    <string name="chat_page_queue_edit_save_failed">无法保存此次修改。当前草稿已保留，请重试或取消。</string>
+ </resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 124dce08eac3aefbc23cb5cb0aea1e740258c20b..d76217cc9b1bb427f3330d45ab62c1ac7558e45d 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1133,6 +1133,7 @@
+   <string name="unpin_chat">Unpin the Chat</string>
+   <string name="update_card_check_failed">Check update failed</string>
+   <string name="update_card_close">Close</string>
++  <string name="update_card_retry">Retry</string>
+   <string name="update_card_downloading">Downloading, please check status bar for progress</string>
+   <string name="update_card_new_version_found">New version found %s</string>
+   <string name="update_card_unknown_error">Unknown error</string>
+@@ -2070,4 +2071,7 @@
+   <string name="chat_message_link_opening">Opening file…</string>
+   <string name="chat_message_link_open_failed">Couldn’t open link: %1$s</string>
+   <string name="chat_message_link_no_workspace">This conversation has no workspace, so the file cannot be opened</string>
++    <string name="chat_page_queue_storage_error">Could not save the pending message queue. Existing content is retained; please retry.</string>
++    <string name="chat_page_queue_check_history">Check %1$d pending history receipt(s)</string>
++    <string name="chat_page_queue_edit_save_failed">Could not save this edit. Your draft is still here; retry or cancel.</string>
+ </resources>

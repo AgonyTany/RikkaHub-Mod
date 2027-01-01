@@ -1,25 +1,3 @@
-diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt b/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt
-index 090e2b3..ee40e2b 100644
---- a/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt
-+++ b/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt
-@@ -251,12 +251,12 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
-                 .get()
-                 .build()
- 
--            val response = client.newCall(request).execute()
--            if (!response.isSuccessful) {
--                error("Failed to get models: ${response.code} ${response.body?.string()}")
-+            val bodyStr = client.newCall(request).awaitConsumed { response ->
-+                if (!response.isSuccessful) {
-+                    error("Failed to get models: ${response.code} ${response.body?.string()}")
-+                }
-+                response.body?.string() ?: ""
-             }
--
--            val bodyStr = response.body?.string() ?: ""
-             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
-             val data = bodyJson["data"]?.jsonArray ?: return@withContext emptyList()
- 
 diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/google/vertex/ServiceAccountTokenProvider.kt b/ai/src/main/java/me/rerere/ai/provider/providers/google/vertex/ServiceAccountTokenProvider.kt
 index c4dd554..c48504d 100644
 --- a/ai/src/main/java/me/rerere/ai/provider/providers/google/vertex/ServiceAccountTokenProvider.kt
