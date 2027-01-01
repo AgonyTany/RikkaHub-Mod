@@ -2116,10 +2116,10 @@ index 0000000000000000000000000000000000000000..67d36c9a8f395e7e8054f07ee02e4082
 +}
 diff --git a/app/src/androidTest/java/me/rerere/rikkahub/ui/components/ai/MessageQueueReferenceUiTest.kt b/app/src/androidTest/java/me/rerere/rikkahub/ui/components/ai/MessageQueueReferenceUiTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c8d4d105f7c8ae9d919422804dafb953153a77e
+index 0000000000000000000000000000000000000000..7bf02cd65f4a49d95b8ee97eb7010f3f0dd18f17
 --- /dev/null
 +++ b/app/src/androidTest/java/me/rerere/rikkahub/ui/components/ai/MessageQueueReferenceUiTest.kt
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,125 @@
 +package me.rerere.rikkahub.ui.components.ai
 +
 +import android.content.Context
@@ -2128,9 +2128,11 @@ index 0000000000000000000000000000000000000000..2c8d4d105f7c8ae9d919422804dafb95
 +import androidx.compose.runtime.getValue
 +import androidx.compose.ui.input.key.Key
 +import androidx.compose.ui.semantics.SemanticsActions
++import androidx.compose.ui.semantics.SemanticsProperties
 +import androidx.compose.ui.test.*
 +import androidx.compose.ui.test.junit4.createComposeRule
 +import androidx.compose.ui.text.TextLayoutResult
++import androidx.compose.ui.text.TextRange
 +import androidx.test.core.app.ApplicationProvider
 +import kotlinx.serialization.json.*
 +import me.rerere.ai.ui.UIMessagePart
@@ -2206,19 +2208,33 @@ index 0000000000000000000000000000000000000000..2c8d4d105f7c8ae9d919422804dafb95
 +        }
 +    }
 +
++    private fun deleteReferenceThenTypePlain() {
++        val node=editor()
++        node.performClick()
++        node.assertIsFocused()
++        val shown=visibleText()
++        assertTrue(shown.contains("Study"))
++        node.performKeyInput { pressKey(Key.MoveEnd) }
++        ui.waitForIdle()
++        // End is a real hardware key operation; the visible end must be the
++        // end of the atomic reference, not the beginning of its hidden marker.
++        assertEquals(TextRange(shown.length),editor().fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
++        node.performKeyInput { pressKey(Key.Backspace) }
++        ui.waitForIdle()
++        assertEquals("",visibleText())
++        node.performTextInput("plain \$Study")
++        ui.waitForIdle()
++        assertEquals("plain \$Study",visibleText())
++    }
++
 +    @Test fun atomicDeleteAndPlainTypingSaveWithoutSelectionWhileCancelPreservesQueue() {
-+        setup();edit()
-+        editor().performClick()
-+        editor().performKeyInput { pressKey(Key.MoveEnd);pressKey(Key.Backspace) }
-+        editor().performTextInput("plain \$Study")
++        setup();edit();deleteReferenceThenTypePlain()
 +        cancel();ui.waitForIdle()
 +        ui.runOnIdle {
 +            assertEquals(listOf(reference),queue.state.value.messages.single().parts)
 +            assertEquals(1,finishes.size);assertNull(finishes.single().second)
 +        }
-+        edit();editor().performClick()
-+        editor().performKeyInput { pressKey(Key.MoveEnd);pressKey(Key.Backspace) }
-+        editor().performTextInput("plain \$Study")
++        edit();deleteReferenceThenTypePlain()
 +        save();ui.waitForIdle()
 +        ui.runOnIdle {
 +            val stored=queue.state.value.messages.single()

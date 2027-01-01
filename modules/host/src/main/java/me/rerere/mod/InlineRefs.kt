@@ -104,14 +104,21 @@ class InlineRefs {
         }
     }
     internal fun active(raw:CharSequence) = raw.mapNotNull { known[it] }.distinctBy { it.key }
+    // A decorative trailing thin space inside the transformed replacement can
+    // make Compose's visible line-end land *inside* the tag. Moving backwards
+    // to that offset snaps the caret to the tag's start. Only separate the tag
+    // from a following non-whitespace character; retain one atomic replacement.
+    private fun needsReferenceSeparator(raw:CharSequence,index:Int):Boolean =
+        raw.getOrNull(index+1)?.let { !it.isWhitespace() } == true
+
     internal fun iconOffsets(raw:CharSequence,keys:Set<String>):Map<Int,String> {
         var offset=0
         return buildMap {
-            for(c in raw) {
+            for((index,c) in raw.withIndex()) {
                 val ref=known[c]
                 if(ref==null) {offset++; continue}
                 if(ref.key in keys) { put(offset,ref.key);offset++ }
-                offset+=ref.name.length+1
+                offset+=ref.name.length+if(needsReferenceSeparator(raw,index)) 1 else 0
             }
         }
     }
@@ -120,11 +127,12 @@ class InlineRefs {
         val raw=asCharSequence().toString()
         for(i in length-1 downTo 0) {
             val item=known[asCharSequence()[i]] ?: continue
-            val label=(if(item.key in icons) "\u3000" else "")+item.name+"\u2009"
+            val label=(if(item.key in icons) "\u3000" else "")+item.name+
+                (if(needsReferenceSeparator(raw,i)) "\u2009" else "")
             replace(i,i+1,label)
         }
         var offset=0
-        for (c in raw) {
+        for ((index,c) in raw.withIndex()) {
             val item=known[c]
             if(item==null) {offset++;continue}
             if(item.key in icons) offset++
@@ -134,7 +142,7 @@ class InlineRefs {
                     else SpanStyle(color=color)
                 addStyle(style,offset,end)
             }
-            offset=end+1
+            offset=end+if(needsReferenceSeparator(raw,index)) 1 else 0
         }
     }
 }

@@ -4,7 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import me.rerere.mod.plugins.PluginRegistry
@@ -16,9 +16,12 @@ import org.junit.Assert.*
 import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
+import kotlin.coroutines.EmptyCoroutineContext
 
 class MarketUiTest {
-    private val ui=createComposeRule()
+    // Use the actual queued v2 composition scheduler. Keep the prior input-mode
+    // and test-environment timeout contract by using the explicit effect context.
+    private val ui=createComposeRule(effectContext=EmptyCoroutineContext)
     // Keep fixture files until the Compose test rule has disposed its content,
     // even if an assertion fails.
     private val fixtureFiles=TemporaryFolder(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
