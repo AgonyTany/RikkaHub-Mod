@@ -87,7 +87,7 @@ index bbfe2bd5f0e99e36baa3464e4cbc6b55978fe81c..c4702cea67557be9c56a526b23c1a0ef
                  )
              }
 diff --git a/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt b/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
-index 189f05e75e56e3b2b4b6e975a6bafe4a037738cb..f713863f3c87eb2a2220d057059a6f144c6edc6f 100644
+index 189f05e75e56e3b2b4b6e975a6bafe4a037738cb..a79f96cc606fe327f2e6c84ba2260727c7b8c13e 100644
 --- a/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
 @@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
@@ -381,9 +381,9 @@ index 189f05e75e56e3b2b4b6e975a6bafe4a037738cb..f713863f3c87eb2a2220d057059a6f14
          synchronized(session) {
              if (!session.canStartNextTurn) return null
 -            return when (val next = session.inbox.takeNext() ?: return null) {
-+            val next = try { session.inbox.takeNext() }
-+                catch (_: Exception) { holdInbox(session); null }
-+            return when (next ?: return null) {
++            val next = (try { session.inbox.takeNext() }
++                catch (_: Exception) { holdInbox(session); null }) ?: return null
++            return when (next) {
                  is InboxTurn.Message -> {
                      session.submittingMessage = next.message
                      sendQueuedMessage(session, next.message)
