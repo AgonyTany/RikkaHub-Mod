@@ -468,11 +468,13 @@ diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strin
    <string name="update_card_unknown_error">Unknown error</string>
 diff --git a/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt b/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt
 new file mode 100644
+index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe0464256d267
 --- /dev/null
 +++ b/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt
-@@ -0,0 +1,350 @@
+@@ -0,0 +1,363 @@
 +package me.rerere.rikkahub.utils
 +
++import kotlinx.coroutines.CompletableDeferred
 +import kotlinx.coroutines.CoroutineScope
 +import kotlinx.coroutines.Dispatchers
 +import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -595,10 +597,15 @@ new file mode 100644
 +    private class Visible(scope: CoroutineScope, updates: kotlinx.coroutines.flow.Flow<UiState<UpdateInfo>>) {
 +        constructor(scope: CoroutineScope, rig: Rig) : this(scope, rig.checker.visibleUpdateState(rig.settings))
 +        val state = MutableStateFlow<UiState<UpdateInfo>>(UiState.Loading)
++        private val firstEmission = CompletableDeferred<Unit>()
 +        private val job: Job = scope.launch {
-+            updates.collect { state.value = it }
++            updates.collect {
++                state.value = it
++                firstEmission.complete(Unit)
++            }
 +        }
 +
++        suspend fun awaitFirstEmission() = withTimeout(3_000) { firstEmission.await() }
 +        suspend fun close() = job.cancelAndJoin()
 +        suspend fun failure(): Throwable = (withTimeout(3_000) { state.first { it is UiState.Error } } as UiState.Error).error
 +        suspend fun success(): UpdateInfo = (withTimeout(3_000) { state.first { it is UiState.Success } } as UiState.Success).data
@@ -701,14 +708,21 @@ new file mode 100644
 +            rig.mode.set(Mode.BLOCK_BODY)
 +            val first = Visible(rig.scope, rig)
 +            val second = Visible(rig.scope, rig)
-+            assertTrue(rig.readingBody.reached())
++            assertTrue("The original HTTP response body was never entered", rig.readingBody.reached())
++            // The initial Loading value is not a collection receipt: each launch is
++            // asynchronous, and the body-read latch proves only one view subscribed.
++            // Confirm both eligible views actually collected from the shared state before
++            // leaving one of them; otherwise closing the real last subscriber is legal.
++            first.awaitFirstEmission()
++            second.awaitFirstEmission()
 +            assertEquals(listOf(UpdateSources.api), rig.requests.toList())
 +            // One collector leaving does not cancel the shared request while the other is eligible.
 +            first.close()
-+            assertFalse(rig.bodyCancelled.await(100, TimeUnit.MILLISECONDS))
++            assertFalse("Closing one of two confirmed collectors cancelled the shared call",
++                rig.bodyCancelled.await(100, TimeUnit.MILLISECONDS))
 +            rig.disable()
 +            assertTrue("Disabling last eligible view did not cancel actual response read", rig.bodyCancelled.reached())
-+            assertTrue(rig.bodyClosed.reached())
++            assertTrue("Cancelled response body was not closed", rig.bodyClosed.reached())
 +            assertEquals(listOf(UpdateSources.api), rig.requests.toList())
 +            rig.mode.set(Mode.ONLINE)
 +            rig.enable()
