@@ -579,7 +579,7 @@ new file mode 100644
 +    }
 +}
 diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt b/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt
-index 3bceb8b55284ad69e4fe20815880bc9974cf83cb..49672f662172d6c8c14a8b7994846ee7ccdb64b6 100644
+index 3bceb8b55284ad69e4fe20815880bc9974cf83cb..58b10ba5e2e7198e083b70e8cfaf758718ea189c 100644
 --- a/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt
 +++ b/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt
 @@ -47,6 +47,7 @@ import me.rerere.ai.provider.providers.PartGroup
@@ -637,7 +637,33 @@ index 3bceb8b55284ad69e4fe20815880bc9974cf83cb..49672f662172d6c8c14a8b7994846ee7
          val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
  
          // 从 JsonObject 中提取必要的信息
-@@ -401,8 +402,12 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
+@@ -377,2 +378,10 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
+         val listener = object : EventSourceListener() {
++            private val producerJob = checkNotNull(coroutineContext[kotlinx.coroutines.Job])
++            private val terminationLock = Any()
++            private var cleanupStarted = false
++
++            // Linearize cleanup ownership against failure delivery. Never hold
++            // this lock across transport cancellation or diagnostic output.
++            fun beginCleanup() = synchronized(terminationLock) { cleanupStarted = true }
++
+             override fun onEvent(
+@@ -394,15 +403,23 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
+             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+-                t?.printStackTrace()
+-                Log.e(TAG, "onFailure: ${t?.javaClass?.name} ${t?.message} / $response")
+-
+                 val exception = sseFailure(t, response)
++                // A callback caused by our own cancel can arrive before the
++                // collector closes its channel. It must not replace cancellation.
++                synchronized(terminationLock) {
++                    if (!cleanupStarted && producerJob.isActive) close(exception)
++                }
++                // Deliver the original failure before any diagnostic output.
++                t?.printStackTrace()
++                System.err.println("[$TAG] onFailure: ${t?.javaClass?.name} ${t?.message} / $response")
+                 logResponseContent(TAG) { "onFailure: $exception" }
+-                close(exception)
              }
  
              override fun onClosed(eventSource: EventSource) {
@@ -652,6 +678,15 @@ index 3bceb8b55284ad69e4fe20815880bc9974cf83cb..49672f662172d6c8c14a8b7994846ee7
              }
          }
  
+@@ -411,4 +428,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
+         awaitClose {
+-            Log.d(TAG, "Closing eventSource")
++            // Claim cleanup before cancel can produce another failure callback.
++            listener.beginCleanup()
++            // Cancellation is required even when diagnostics are unavailable.
+             eventSource.cancel()
++            logResponseContent(TAG) { "Closing eventSource" }
+         }
 diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt b/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt
 index 5b9c6c79a3d55839d930622798f182183c4c944c..53d83fd8afc96230431087670e29d0a23c13d4a4 100644
 --- a/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt

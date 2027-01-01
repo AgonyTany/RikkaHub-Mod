@@ -1270,6 +1270,7 @@
     "me.rerere.ai.provider.ProviderStreamTerminationTest.explicitDoneWithoutReasonRemainsLegalAndIdempotent",
     "me.rerere.ai.provider.ProviderStreamTerminationTest.googleUnspecifiedReasonIsNotACompletionSignal",
     "me.rerere.ai.provider.ProviderStreamTerminationTest.legitimateTerminalAndEofHasExactlyOneFinishWithOriginalReason",
+    "me.rerere.ai.provider.ProviderStreamTerminationTest.localCancellationOwnsTerminatingTransportCallbackBeforeCollectorCleanup",
     "me.rerere.ai.provider.ProviderStreamTerminationTest.prematureEofDoesNotFabricateFinishAcrossFiveProtocols",
     "me.rerere.ai.provider.ProviderStreamTerminationTest.responsesIncompleteAndInteractionsRequiresActionAreRealTerminalsNotNetworkFailures",
     "me.rerere.ai.provider.providers.chatgpt.AccountStreamTerminationTest.accountNonstreamBridgeStillRetriesPlainPartialTextWithOriginalPolicy",

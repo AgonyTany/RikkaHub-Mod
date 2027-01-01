@@ -69,7 +69,7 @@ python3 tools/toolchain.py resolved --device
 
 设备脚本包含 148 项 Android 源清单、实际 Android 测试报告、五项性能及三张合成截图校验。应用和语音模块使用动态生成的精确 JUnit4 Suite，避免 AGP 逗号选择器漏类。保留临时日志和截图；模拟器通过不等于实体设备已验。
 
-**未签名构建及完整 JVM 报告门：** 执行与当前 CI 相同的命令。test_reports.py 的 --run-selected 参数从实际源清单生成十一次精确 Gradle 选定调用（含 AI 专用 Release 参数、terminal、document 与 workspace 的 Debug 任务；Java 与审核过的混合类使用精确方法筛选，不运行持有或禁用的方法），随后校验全部 1763 项 JVM 精确报告身份。unsigned.apk 仅为本地未签名产物，请使用空的隔离工作区。
+**未签名构建及完整 JVM 报告门：** 执行与当前 CI 相同的命令。test_reports.py 的 --run-selected 参数从实际源清单生成十一次精确 Gradle 选定调用（含 AI 专用 Release 参数、terminal、document 与 workspace 的 Debug 任务；Java 与审核过的混合类使用精确方法筛选，不运行持有或禁用的方法），随后校验全部 1764 项 JVM 精确报告身份。unsigned.apk 仅为本地未签名产物，请使用空的隔离工作区。
 
 ```bash
 set -euo pipefail

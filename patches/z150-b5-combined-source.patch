@@ -778,10 +778,10 @@ index 0000000000000000000000000000000000000000..150a4b86d1a6f87cd507d4689997c2ca
 +}
 diff --git a/ai/src/test/java/me/rerere/ai/provider/ProviderStreamTerminationTest.kt b/ai/src/test/java/me/rerere/ai/provider/ProviderStreamTerminationTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..199cf681056b907e9023c22ecd528cdc34cb29c6
+index 0000000000000000000000000000000000000000..f5f8a5b6aa63b5bb7f572564bc688b31ba1b0f0c
 --- /dev/null
 +++ b/ai/src/test/java/me/rerere/ai/provider/ProviderStreamTerminationTest.kt
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,255 @@
 +package me.rerere.ai.provider
 +
 +import kotlinx.coroutines.*
@@ -975,6 +975,65 @@ index 0000000000000000000000000000000000000000..199cf681056b907e9023c22ecd528cdc
 +                assertFalse(wire.name,chunks.any{it is StreamChunk.Finish})
 +                println("SSE_CANCEL ${wire.name} callCancelled=true bodyClosed=true finish=0")
 +            } finally { cleanup(client,body) }
++        }
++    }
++
++    @Test fun localCancellationOwnsTerminatingTransportCallbackBeforeCollectorCleanup() = runBlocking {
++        val wire = claude
++        val body = Body(wire.delta, stall = true)
++        val collectorEntered = CountDownLatch(1)
++        val collectorRelease = CountDownLatch(1)
++        val callbackFinishedBeforeReturn = CountDownLatch(1)
++        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
++        val chunks = java.util.concurrent.CopyOnWriteArrayList<StreamChunk>()
++        val client = OkHttpClient.Builder()
++            .dns(Dns { error("External DNS forbidden") })
++            .eventListener(object : EventListener() {
++                override fun canceled(call: Call) {
++                    body.cancelled.countDown()
++                    if (armed.get()) {
++                        // Finish the real SSE failure callback and response.use before
++                        // eventSource.cancel() returns to the producer cleanup.
++                        check(body.closed.await(2, TimeUnit.SECONDS)) { "Callback/body still open" }
++                        callbackFinishedBeforeReturn.countDown()
++                    }
++                }
++            })
++            .addInterceptor { chain ->
++                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
++                    .code(200).message("fixture").body(body).build()
++            }.build()
++        val dispatcher = java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher()
++        val job = launch(dispatcher) {
++            wire.stream(client).collect { chunk ->
++                chunks.add(chunk)
++                if (chunk is StreamChunk.TextDelta) {
++                    collectorEntered.countDown()
++                    // Hold the collector's channel cleanup until producer cancellation
++                    // and its transport failure callback have both completed.
++                    check(collectorRelease.await(6, TimeUnit.SECONDS)) { "Collector not released" }
++                }
++            }
++        }
++        try {
++            assertTrue(collectorEntered.await(3, TimeUnit.SECONDS))
++            assertTrue(body.blocked.await(3, TimeUnit.SECONDS))
++            armed.set(true)
++            job.cancel()
++            assertTrue(body.cancelled.await(3, TimeUnit.SECONDS))
++            assertTrue(callbackFinishedBeforeReturn.await(3, TimeUnit.SECONDS))
++            assertTrue(body.closed.await(1, TimeUnit.SECONDS))
++            collectorRelease.countDown()
++            job.join()
++            assertTrue(job.isCancelled)
++            assertFalse(chunks.any { it is StreamChunk.Finish })
++        } finally {
++            armed.set(false)
++            collectorRelease.countDown()
++            body.cancelled.countDown()
++            withContext(NonCancellable) { job.cancelAndJoin() }
++            cleanup(client, body)
++            dispatcher.close()
 +        }
 +    }
 +}
