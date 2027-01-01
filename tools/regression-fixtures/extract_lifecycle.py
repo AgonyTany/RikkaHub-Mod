@@ -34,11 +34,32 @@ s=(r/'ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt'
 part=lines(s,'            val response = client.newCall(request).execute()' if '            val response = client.newCall(request).execute()' in s else '            val bodyStr = client.newCall(request).awaitConsumed','            val bodyJson =').replace('client.newCall(request)','call')
 src+='    suspend fun claude(call:Call):String {\n'+part+'            return bodyStr\n    }\n'
 s=(r/'app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt').read_text()
-for name,start,end,typ in [('jwks','private suspend fun fetchChatGPTJwks','// 登录由','JsonObject'),('userinfo','private suspend fun fetchGrokEmail','private suspend fun updateAccount','String?')]:
- b=lines(s,start,end)
- m=re.search(r'(?m)^        (?:return )?client\.newCall\(request\)\.(?:await\(\)\.use|awaitConsumed) \{.*?^        \}',b,re.S|re.M)
- if m is None: raise ValueError(f'Missing account consumer: {name}')
- block=m[0].strip().removeprefix('return ').replace('client.newCall(request)','call')
+def account_method(text,owner,ending,continuations=()):
+    # Select the current method itself, not a comment or the next member's name.
+    # These two owners have a one-line signature and class-level terminator.
+    # Unexpected declaration/body formatting must fail rather than read a sibling.
+    signature='    private suspend fun '+owner+'('
+    rows=text.splitlines()
+    matches=[i for i,row in enumerate(rows) if row.startswith(signature)]
+    if len(matches)!=1:
+        raise ValueError(f'Expected unique account method: {owner}')
+    start=matches[0]
+    for i in range(start+1,len(rows)):
+        row=rows[i]
+        if row==ending:
+            return '\n'.join(rows[start:i+1])
+        if row.strip() and not row.startswith('        ') and row not in continuations:
+            break
+    raise ValueError(f'Expected own account body terminator: {owner}')
+
+for name,owner,ending,continuations,typ in [
+    ('jwks','fetchChatGPTJwks','    }',(),'JsonObject'),
+    ('userinfo','fetchGrokEmail','    }.getOrNull()',('    }.onFailure {',),'String?'),
+]:
+ b=account_method(s,owner,ending,continuations)
+ matches=re.findall(r'(?m)^        (?:return )?client\.newCall\(request\)\.(?:await\(\)\.use|awaitConsumed) \{.*?^        \}',b,re.S|re.M)
+ if len(matches)!=1: raise ValueError(f'Expected unique account consumer: {name}')
+ block=matches[0].strip().removeprefix('return ').replace('client.newCall(request)','call')
  src+=f'    suspend fun {name}(call:Call):{typ} =\n        '+block+'\n'
 src+='}\n'
 (out/'ConsumerSlices.kt').write_text(src)
