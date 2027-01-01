@@ -97,10 +97,17 @@ jobs:
             python3 tools/release_assets.py stamp-source --directory src --version "$VERSION" --code "$CODE" --upstream-sha "$UPSTREAM_SHA" --candidate "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"
             tar --exclude=.git -C src -czf source.tar.gz .
           fi
+      - name: Fetch and verify the exact Temurin archive
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error "$(python3 tools/toolchain.py java-url)" --output "$RUNNER_TEMP/rikka-temurin.tar.gz"
+          python3 tools/toolchain.py java-archive "$RUNNER_TEMP/rikka-temurin.tar.gz"
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
-          distribution: temurin
-          java-version: '21.0.13+2'
+          distribution: jdkfile
+          java-version: '21.0.13+100000002.0.LTS'
+          architecture: x64
+          jdkFile: ${{ runner.temp }}/rikka-temurin.tar.gz
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
           version: '11.29.2'
@@ -204,10 +211,17 @@ jobs:
           python3 tools/verify.py src "$VERSION"
           python3 tools/device-backup-rules.py src
           python3 tools/toolchain.py source src
+      - name: Fetch and verify the exact Temurin archive
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error "$(python3 tools/toolchain.py java-url)" --output "$RUNNER_TEMP/rikka-temurin.tar.gz"
+          python3 tools/toolchain.py java-archive "$RUNNER_TEMP/rikka-temurin.tar.gz"
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
-          distribution: temurin
-          java-version: '21.0.13+2'
+          distribution: jdkfile
+          java-version: '21.0.13+100000002.0.LTS'
+          architecture: x64
+          jdkFile: ${{ runner.temp }}/rikka-temurin.tar.gz
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
           version: '11.29.2'

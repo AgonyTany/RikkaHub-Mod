@@ -14,12 +14,73 @@ class ToolchainTest(unittest.TestCase):
     def setUp(self):
         self.lock=toolchain.read_lock(ROOT/'tools/toolchain-lock.json')
 
+    def test_exact_published_temurin_release_is_not_the_old_cache_label(self):
+        package=self.lock['java_package']
+        self.assertEqual('jdk-21.0.13.1+2',package['release_tag'])
+        self.assertEqual('21.0.13+100000002.0.LTS',package['setup_version'])
+        self.assertEqual('21.0.13.1+2-LTS',self.lock['runtime']['java'])
+        self.assertEqual('bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e',package['archive_sha256'])
+        manual=(ROOT/'README.md').read_text()
+        cache_path='Java_jdkfile_jdk/'+package['setup_version'].replace('+','-')+'/'+package['architecture']
+        for command in ('export RUNNER_TOOL_CACHE="$(mktemp -d)"',
+                        'python3 tools/toolchain.py java-archive "$jdk_archive"',
+                        'export JAVA_HOME="$RUNNER_TOOL_CACHE/'+cache_path+'"',
+                        'tar -xzf "$jdk_archive" --strip-components=1 -C "$JAVA_HOME"'):
+            self.assertIn(command,manual)
+        self.assertLess(manual.index('python3 tools/toolchain.py java-archive "$jdk_archive"'),
+                        manual.index('tar -xzf "$jdk_archive"'))
+        actual={'python':self.lock['runtime']['python'],'java':'21.0.13.1+2-LTS',
+                'java_vendor':'Eclipse Adoptium','node':'v'+self.lock['runtime']['node'],'pnpm':self.lock['runtime']['pnpm']}
+        toolchain.verify_versions(actual,self.lock)
+        for version in ('21.0.13+2-LTS','21.0.13.1+3-LTS','21.0.13.2+2-LTS','21.0.13.1+2'):
+            with self.subTest(version=version),self.assertRaisesRegex(ValueError,'java version mismatch'):
+                toolchain.verify_versions(dict(actual,java=version),self.lock)
+        with self.assertRaisesRegex(ValueError,'java vendor mismatch'):
+            toolchain.verify_versions(dict(actual,java_vendor='Unrelated OpenJDK'),self.lock)
+
+    def test_ordinary_jdk_archive_is_verified_before_local_install_and_cache_is_fresh(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);archive=root/'temurin.tar.gz';archive.write_bytes(b'ordinary synthetic archive bytes')
+            lock=copy.deepcopy(self.lock);lock['java_package']['archive_sha256']=hashlib.sha256(archive.read_bytes()).hexdigest()
+            cache=root/'tool-cache';cache.mkdir()
+            toolchain.verify_java_archive(archive,cache,lock)
+            archive.write_bytes(b'different bytes')
+            with self.assertRaisesRegex(ValueError,'JDK archive checksum mismatch'):
+                toolchain.verify_java_archive(archive,cache,lock)
+            archive.write_bytes(b'ordinary synthetic archive bytes')
+            existing=cache/'Java_jdkfile_jdk'/'some-version';existing.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError,'pre-existing local-file JDK cache'):
+                toolchain.verify_java_archive(archive,cache,lock)
+
+    def test_runtime_java_home_matches_exact_local_archive_install(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache=Path(d)
+            expected=cache/'Java_jdkfile_jdk'/'21.0.13-100000002.0.LTS'/'x64'
+            expected.mkdir(parents=True)
+            toolchain.verify_java_home(str(expected),str(expected),cache,self.lock)
+            with self.assertRaisesRegex(ValueError,'Java home'):
+                toolchain.verify_java_home(str(cache/'old-hosted-cache'),str(expected),cache,self.lock)
+
+    def test_verified_archive_must_precede_both_ordinary_setup_actions(self):
+        original=(ROOT/'.github/workflows/release.yml').read_text()
+        toolchain.verify_workflow(original,self.lock)
+        for old,new in (
+            ('python3 tools/toolchain.py java-archive "$RUNNER_TEMP/rikka-temurin.tar.gz"','true'),
+            ('$(python3 tools/toolchain.py java-url)','https://example.invalid/ordinary'),
+            ('distribution: jdkfile','distribution: temurin'),
+            ("java-version: '21.0.13+100000002.0.LTS'","java-version: '21.0.13+2'"),
+            ('jdkFile: ${{ runner.temp }}/rikka-temurin.tar.gz','jdkFile: ordinary-other.tar.gz'),
+        ):
+            self.assertIn(old,original)
+            with self.subTest(old=old),self.assertRaisesRegex(ValueError,'toolchain'):
+                toolchain.verify_workflow(original.replace(old,new,1),self.lock)
+
     def test_pinned_ordinary_workflow_and_reject_real_version_drift(self):
         original=(ROOT/'.github/workflows/release.yml').read_text()
         toolchain.verify_workflow(original,self.lock)
         cases=[('ubuntu-26.04','ubuntu-latest'),
                ('actions/checkout@'+self.lock['actions']['actions/checkout'],'actions/checkout@v4'),
-               ("java-version: '21.0.13+2'","java-version: '21'"),
+               ("java-version: '21.0.13+100000002.0.LTS'","java-version: '21'"),
                ("node-version: '22.24.0'","node-version: 22"),
                ("version: '11.29.2'","version: 11"),
                ('pnpm install --frozen-lockfile','pnpm install'),
@@ -60,13 +121,13 @@ class ToolchainTest(unittest.TestCase):
         harmless=named_setup.replace('  draft:\n',run_text+'  draft:\n',1)
         # Existing formal release jobs remain outside this separate ordinary toolchain scope.
         toolchain.verify_workflow(harmless,self.lock)
-        changed=harmless.replace("java-version: '21.0.13+2'","java-version: '21'",1)
+        changed=harmless.replace("java-version: '21.0.13+100000002.0.LTS'","java-version: '21'",1)
         self.assertRaisesRegex(ValueError,'build java-version drifted',toolchain.verify_workflow,changed,self.lock)
 
     def test_setup_requires_its_own_with_mapping_not_env_or_another_step(self):
         original=(ROOT/'.github/workflows/release.yml').read_text()
         java='actions/setup-java@'+self.lock['actions']['actions/setup-java']
-        target='      - uses: '+java+"\n        with:\n          distribution: temurin\n          java-version: '21.0.13+2'\n"
+        target='      - uses: '+java+"\n        with:\n          distribution: jdkfile\n          java-version: '21.0.13+100000002.0.LTS'\n          architecture: x64\n          jdkFile: ${{ runner.temp }}/rikka-temurin.tar.gz\n"
         self.assertIn(target,original)
         named=target.replace('      - uses: ', '      - name: Set up Java\n        uses: ',1)
         for step in (target,named):
@@ -147,7 +208,7 @@ class ToolchainTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'toolchain'):toolchain.verify_source(root,lock)
 
     def test_runtime_exact_versions_and_sdk_revision_checks(self):
-        expected=self.lock['runtime'];valid={'python':expected['python'],'java':expected['java']+'-LTS','node':'v'+expected['node'],'pnpm':expected['pnpm']}
+        expected=self.lock['runtime'];valid={'python':expected['python'],'java':expected['java'],'java_vendor':self.lock['java_package']['vendor'],'node':'v'+expected['node'],'pnpm':expected['pnpm']}
         toolchain.verify_versions(valid,self.lock)
         for label,replacement in [('python','3.14.5'),('java','21.0.13+3-LTS'),('node','v22.25.0'),('pnpm','11.29.3')]:
             with self.subTest(label=label),self.assertRaisesRegex(ValueError,'toolchain'):

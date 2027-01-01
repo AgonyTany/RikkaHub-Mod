@@ -16,7 +16,21 @@ APK 签名证书 SHA-256：`67:AB:7A:2F:65:91:75:7F:D7:00:D5:D4:ED:F1:16:12:F6:5
 
 `dev/plugins` 的自动 CI 仅运行无签名验证，不上传明文安装包或调用发布机密。当前开发候选基于固定上游 3.5.1，修订6（3.5.1.6 / 20506），**不是已发布版本**。`main` 为正式渠道；本阶段不修改现有正式分支、标签或更新镜像。版本配置集中在 `baseline.json`。
 
-以下仅为本地普通验证（不签名、不创建或公开 Release、不上传 APK）。使用隔离的 Linux 测试环境；当前普通 CI 锁定 ubuntu-26.04、JDK 21.0.13+2、Node 22.24.0、pnpm 11.29.2、Python 3.14.4、Android SDK build-tools 37.0.0，其余 SDK 版本和校验值见 tools/toolchain-lock.json。安装确切版本，设置 ANDROID_HOME，并阅读 [固定工具链](docs/toolchain.md)。在本仓库根目录开始，在独立干净目录检出 baseline.json 固定的上游 commit，分别命名为 src-upstream（构建）及 src-device（设备回归），不得在已有日常工作树直接套补丁或重用已组装目录。各步骤使用独立临时日志目录；失败保存该目录证据，不得复用旧日志冒称本次结果。
+以下仅为本地普通验证（不签名、不创建或公开 Release、不上传 APK）。使用隔离的 Linux 测试环境；当前普通 CI 锁定 ubuntu-26.04、JDK 21.0.13.1+2-LTS、Node 22.24.0、pnpm 11.29.2、Python 3.14.4、Android SDK build-tools 37.0.0，其余 SDK 版本和校验值见 tools/toolchain-lock.json。安装确切版本，设置 ANDROID_HOME，并阅读 [固定工具链](docs/toolchain.md)。在本仓库根目录开始，在独立干净目录检出 baseline.json 固定的上游 commit，分别命名为 src-upstream（构建）及 src-device（设备回归），不得在已有日常工作树直接套补丁或重用已组装目录。各步骤使用独立临时日志目录；失败保存该目录证据，不得复用旧日志冒称本次结果。
+
+**准备确切 JDK（隔离 Linux x64 环境）：** 在运行以下所有验证步骤的同一个 Bash 会话中执行一次。使用锁中的官方归档、校验 SHA-256 后再解包，采用独立的临时工具缓存目录；不替换系统 Java，也不依赖宿主机的旧版本缓存。其他工具及 ANDROID_HOME 按上文准备。
+
+```bash
+set -euo pipefail
+export RUNNER_TOOL_CACHE="$(mktemp -d)"
+jdk_archive="$(mktemp --suffix=.tar.gz)"
+curl --fail --location --silent --show-error "$(python3 tools/toolchain.py java-url)" --output "$jdk_archive"
+python3 tools/toolchain.py java-archive "$jdk_archive"
+export JAVA_HOME="$RUNNER_TOOL_CACHE/Java_jdkfile_jdk/21.0.13-100000002.0.LTS/x64"
+mkdir -p "$JAVA_HOME"
+tar -xzf "$jdk_archive" --strip-components=1 -C "$JAVA_HOME"
+export PATH="$JAVA_HOME/bin:$PATH"
+```
 
 **源码及普通测试门：**
 

@@ -12,9 +12,18 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import quote
 
 ROOT=Path(__file__).resolve().parents[1]
 LOCK=Path(__file__).with_name('toolchain-lock.json')
+JAVA_ARCHIVE_NAME='rikka-temurin.tar.gz'
+JAVA_ARCHIVE_STEP='''name: Fetch and verify the exact Temurin archive
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error "$(python3 tools/toolchain.py java-url)" --output "$RUNNER_TEMP/rikka-temurin.tar.gz"
+          python3 tools/toolchain.py java-archive "$RUNNER_TEMP/rikka-temurin.tar.gz"
+'''
+JAVA_CACHE_FOLDER='Java_jdkfile_jdk'
 SQLITE_REPOSITORY='''        exclusiveContent {
             forRepository {
                 maven {
@@ -44,7 +53,17 @@ def read_lock(path=LOCK):
     lock=json.loads(path.read_text())
     require(lock['schema']==1,'unsupported lock schema')
     require(all(re.fullmatch(r'[0-9a-f]{40}',v) for v in lock['actions'].values()),'action SHA not immutable')
-    hashes=list(lock['source_sha256'].values())+[lock['gradle']['distribution_sha256']]+[lock['sqlite'][k] for k in ('aar_sha256','pom_sha256','module_sha256')]
+    java=lock['java_package']
+    require(set(java)=={'release_tag','setup_version','vendor','architecture','archive_url','archive_sha256'},'invalid Java package lock')
+    require(re.fullmatch(r'jdk-\d+\.\d+\.\d+(?:\.\d+)?\+\d+',java['release_tag']),'invalid published Java release tag')
+    version=java['release_tag'].removeprefix('jdk-')
+    require(lock['runtime']['java']==version+'-LTS','Java runtime/tag mismatch')
+    require(re.fullmatch(r'\d+\.\d+\.\d+\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*',java['setup_version']),'invalid exact setup-java SemVer')
+    require(java['vendor']=='Eclipse Adoptium' and java['architecture']=='x64','unexpected Java vendor or architecture')
+    archive='OpenJDK'+version.split('.')[0]+'U-jdk_x64_linux_hotspot_'+version.replace('+','_')+'.tar.gz'
+    expected='https://github.com/adoptium/temurin21-binaries/releases/download/'+quote(java['release_tag'],safe='')+'/'+archive
+    require(java['archive_url']==expected,'Java archive URL does not match the locked Temurin release')
+    hashes=list(lock['source_sha256'].values())+[lock['gradle']['distribution_sha256'],java['archive_sha256']]+[lock['sqlite'][k] for k in ('aar_sha256','pom_sha256','module_sha256')]
     require(all(re.fullmatch(r'[0-9a-f]{64}',v) for v in hashes),'invalid SHA256')
     return lock
 
@@ -119,7 +138,8 @@ def verify_workflow(workflow,lock):
         # the dash; subsequent mapping keys use the step indentation. A
         # nested run block or with input is not a step-level uses field.
         action_steps=[]
-        for step in re.findall(r'(?ms)^      - (.*?)(?=^      - |\Z)',job):
+        steps=re.findall(r'(?ms)^      - (.*?)(?=^      - |\Z)',job)
+        for step in steps:
             uses=re.findall(r'(?m)^(?:        )?uses: ([^\n]+)$',step)
             require(len(uses)<=1,f'{name} repeated uses field')
             if uses:
@@ -131,7 +151,16 @@ def verify_workflow(workflow,lock):
             require(separator and lock['actions'].get(repo)==sha,f'{name} unpinned or changed action: {repo}')
         if name in ('build','device'):
             # Each setup input must be on the pinned action's own step, not an unrelated line.
-            for action,settings in [('actions/setup-java',{'distribution':'temurin','java-version':runtime['java']}),
+            package=lock['java_package']
+            java_ref='actions/setup-java@'+lock['actions']['actions/setup-java']
+            java_steps=[body for ref,body in action_steps if ref==java_ref]
+            require(len(java_steps)==1,f'{name} missing or repeated actions/setup-java')
+            java_index=steps.index(java_steps[0])
+            require(java_index>0 and steps[java_index-1]==JAVA_ARCHIVE_STEP
+                    and steps.count(JAVA_ARCHIVE_STEP)==1,
+                    f'{name} locked Java archive verification missing or reordered')
+            for action,settings in [('actions/setup-java',{'distribution':'jdkfile','java-version':package['setup_version'],
+                                               'architecture':package['architecture'],'jdkFile':'${{ runner.temp }}/'+JAVA_ARCHIVE_NAME}),
                                     ('actions/setup-node',{'node-version':runtime['node']}),
                                     ('pnpm/action-setup',{'version':runtime['pnpm']})]:
                 ref=action+'@'+lock['actions'][action]
@@ -171,7 +200,34 @@ def verify_versions(actual,lock):
     for key in ('python','pnpm'):
         require(actual.get(key)==expected[key],f'{key} version mismatch: {actual.get(key)}')
     require(actual.get('node')=='v'+expected['node'],f'node version mismatch: {actual.get("node")}')
-    require(actual.get('java') in (expected['java'],expected['java']+'-LTS'),f'java version mismatch: {actual.get("java")}')
+    require(actual.get('java')==expected['java'],f'java version mismatch: {actual.get("java")}')
+    require(actual.get('java_vendor')==lock['java_package']['vendor'],f'java vendor mismatch: {actual.get("java_vendor")}')
+
+
+def verify_java_archive(path,cache,lock):
+    package=lock['java_package']
+    require(path.is_file() and not path.is_symlink(),'locked JDK archive missing or invalid')
+    require(sha256(path)==package['archive_sha256'],'JDK archive checksum mismatch')
+    # The pinned jdkfile installer checks its toolcache before unpacking the provided
+    # archive. Require its separate local-file cache to be empty (do not delete it).
+    local=cache/JAVA_CACHE_FOLDER
+    require(not local.is_symlink() and (not local.exists() or (local.is_dir() and not any(local.iterdir()))),
+            'pre-existing local-file JDK cache prevents verified archive installation')
+    print('TOOLCHAIN verified JDK archive',package['archive_sha256'])
+
+
+def verify_java_home(actual,environment,cache,lock):
+    package=lock['java_package']
+    expected=cache/JAVA_CACHE_FOLDER/package['setup_version'].replace('+','-')/package['architecture']
+    require(bool(actual) and bool(environment) and expected.is_dir()
+            and Path(actual).resolve()==Path(environment).resolve()==expected.resolve(),
+            'Java home does not match the verified local-file JDK installation')
+
+
+def runner_tool_cache():
+    value=os.environ.get('RUNNER_TOOL_CACHE')
+    require(bool(value) and Path(value).is_absolute() and Path(value).is_dir(),'RUNNER_TOOL_CACHE is not available')
+    return Path(value)
 
 
 def verify_sdk(sdk,lock):
@@ -202,9 +258,12 @@ def _command(*args):
 
 def actual_versions():
     java=_command('java','-XshowSettings:properties','-version')
-    match=re.findall(r'(?m)^\s*java\.runtime\.version\s*=\s*([^\r\n]+)$',java)
-    require(len(match)==1,'cannot read real Java runtime version')
-    return {'python':'.'.join(map(str,sys.version_info[:3])),'java':match[0].strip(),
+    def prop(name):
+        match=re.findall(r'(?m)^\s*'+re.escape(name)+r'\s*=\s*([^\r\n]+)$',java)
+        require(len(match)==1,f'cannot read real Java property {name}')
+        return match[0].strip()
+    return {'python':'.'.join(map(str,sys.version_info[:3])),'java':prop('java.runtime.version'),
+            'java_vendor':prop('java.vendor'),'java_home':prop('java.home'),
             'node':_command('node','--version'),'pnpm':_command('pnpm','--version')}
 
 
@@ -219,13 +278,20 @@ def main():
     subs=parser.add_subparsers(dest='command',required=True)
     subs.add_parser('workflow');source=subs.add_parser('source');source.add_argument('directory',type=Path)
     subs.add_parser('runtime');resolved=subs.add_parser('resolved');resolved.add_argument('--device',action='store_true')
+    subs.add_parser('java-url');archive=subs.add_parser('java-archive');archive.add_argument('path',type=Path)
     args=parser.parse_args();lock=read_lock()
-    if args.command=='workflow':
+    if args.command=='java-url':
+        print(lock['java_package']['archive_url']);return
+    elif args.command=='java-archive':
+        verify_java_archive(args.path,runner_tool_cache(),lock)
+    elif args.command=='workflow':
         verify_workflow((ROOT/'.github/workflows/release.yml').read_text(),lock)
     elif args.command=='source':
         verify_source(args.directory,lock)
     elif args.command=='runtime':
-        versions=actual_versions();verify_versions(versions,lock);verify_sdk(sdk_root(),lock)
+        versions=actual_versions();verify_versions(versions,lock)
+        verify_java_home(versions['java_home'],os.environ.get('JAVA_HOME'),runner_tool_cache(),lock)
+        verify_sdk(sdk_root(),lock)
         print('TOOLCHAIN observed runtime',json.dumps(versions,sort_keys=True))
         print('TOOLCHAIN observed SDK',json.dumps(lock['sdk'],sort_keys=True))
     else:
