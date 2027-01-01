@@ -1,8 +1,8 @@
 diff --git a/app/src/main/res/xml/backup_rules.xml b/app/src/main/res/xml/backup_rules.xml
-index 90a8d86..8686f88 100644
+index 90a8d86..3c9f5a8 100644
 --- a/app/src/main/res/xml/backup_rules.xml
 +++ b/app/src/main/res/xml/backup_rules.xml
-@@ -1,12 +1,11 @@
+@@ -1,12 +1,6 @@
 -<?xml version="1.0" encoding="utf-8"?><!--
 -   Sample backup rules file; uncomment and customize as necessary.
 -   See https://developer.android.com/guide/topics/data/autobackup
@@ -15,14 +15,9 @@ index 90a8d86..8686f88 100644
 -  <include
 -    domain="file"
 -    path="upload/" />
-+    <!-- Keep the original pre-31 upload-only scope. Plugin grants and device crash state
-+         are local; plugin ZIPs can be moved using the app's explicit paused backup. -->
++    <!-- Preserve the original pre-31 upload-only scope: all other files and domains,
++         including device-local plugin grants and crash state, are already excluded. -->
 +    <include domain="file" path="upload/" />
-+    <exclude domain="file" path="plugins/" />
-+    <exclude domain="file" path="plugin-permissions-v1.json" />
-+    <exclude domain="file" path="plugin-permissions-v1.json.bak" />
-+    <exclude domain="file" path="plugin-permissions-v1.json.new" />
-+    <exclude domain="sharedpref" path="crash_handler.xml" />
  </full-backup-content>
 diff --git a/app/src/main/res/xml/data_extraction_rules.xml b/app/src/main/res/xml/data_extraction_rules.xml
 index bd41191..59eed57 100644

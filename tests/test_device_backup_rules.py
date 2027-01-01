@@ -28,7 +28,41 @@ class DeviceBackupRulesTest(unittest.TestCase):
 
     def test_same_protected_paths_in_cloud_and_device_modes(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);self.candidate(root);verify(root)
+            root=Path(tmp);p=self.candidate(root);verify(root)
+            modern=ET.parse(p).getroot()
+            private={("file","plugins/"),("file","plugin-permissions-v1.json"),
+                     ("file","plugin-permissions-v1.json.bak"),("file","plugin-permissions-v1.json.new"),
+                     ("sharedpref","crash_handler.xml")}
+            for mode in ("cloud-backup","device-transfer"):
+                rules=modern.find(mode)
+                self.assertEqual(len(rules),len(private))
+                self.assertEqual({(n.get("domain"),n.get("path")) for n in rules if n.tag=="exclude"},private)
+
+    def test_legacy_upload_allowlist_contains_no_redundant_outside_excludes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.candidate(root)
+            legacy=ET.parse(root/"app/src/main/res/xml/backup_rules.xml").getroot()
+            # Android treats an explicit include as an allowlist; no other
+            # domains or file paths are eligible, so outside excludes are invalid.
+            self.assertEqual([(child.tag,child.attrib) for child in legacy],
+                             [("include",{"domain":"file","path":"upload/"})])
+            verify(root)
+
+    def test_legacy_gate_requires_the_exact_ordinary_upload_allowlist(self):
+        # These are only synthetic XML metadata changes, not backup executions.
+        changes={
+            "missing_include":lambda node:node.remove(node.find("include")),
+            "additional_ordinary_folder":lambda node:ET.SubElement(node,"include",domain="file",path="notes/"),
+            "duplicate_include":lambda node:ET.SubElement(node,"include",domain="file",path="upload/"),
+            "changed_flags":lambda node:node.find("include").set("requireFlags","clientSideEncryption"),
+            "outside_exclude":lambda node:ET.SubElement(node,"exclude",domain="file",path="notes/"),
+        }
+        for label,change in changes.items():
+            with self.subTest(label=label),tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.candidate(root)
+                p=root/"app/src/main/res/xml/backup_rules.xml";tree=ET.parse(p)
+                change(tree.getroot());tree.write(p)
+                with self.assertRaises(ValueError):verify(root)
 
     def test_missing_transfer_or_changed_normal_backup_scope_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

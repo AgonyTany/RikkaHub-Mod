@@ -29,8 +29,16 @@ def verify(root):
     def rules(node, kind):
         return {(child.get("domain"),child.get("path")) for child in node.findall(kind)}
 
-    if rules(legacy,"include") != {("file","upload/")} or not PRIVATE <= rules(legacy,"exclude"):
-        raise ValueError("Legacy upload-only scope or device-local exclusions changed")
+    # Android's explicit include list replaces the default scope. The single
+    # upload/ directory excludes all device-local plugin and crash state already;
+    # exclusions outside this allowlist are fatal FullBackupContent lint errors.
+    # Keep exactly the original include (not a wider path or altered flags).
+    if (legacy.attrib or len(legacy) != 1 or legacy[0].tag != "include"
+            or legacy[0].attrib != {"domain":"file", "path":"upload/"}
+            or len(legacy[0])):
+        raise ValueError("Legacy backup must retain the exact upload-only allowlist")
+    if any(domain == "file" and path.startswith("upload/") for domain,path in PRIVATE):
+        raise ValueError("Device-local state must remain outside the legacy upload-only scope")
     for name in ("cloud-backup","device-transfer"):
         children=modern.findall(name)
         if len(children) != 1 or rules(children[0],"include") or not PRIVATE <= rules(children[0],"exclude"):
