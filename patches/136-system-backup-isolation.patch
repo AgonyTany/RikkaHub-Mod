@@ -1,0 +1,69 @@
+diff --git a/app/src/main/res/xml/backup_rules.xml b/app/src/main/res/xml/backup_rules.xml
+index 90a8d86..8686f88 100644
+--- a/app/src/main/res/xml/backup_rules.xml
++++ b/app/src/main/res/xml/backup_rules.xml
+@@ -1,12 +1,11 @@
+-<?xml version="1.0" encoding="utf-8"?><!--
+-   Sample backup rules file; uncomment and customize as necessary.
+-   See https://developer.android.com/guide/topics/data/autobackup
+-   for details.
+-   Note: This file is ignored for devices older than API 31
+-   See https://developer.android.com/about/versions/12/backup-restore
+--->
++<?xml version="1.0" encoding="utf-8"?>
+ <full-backup-content>
+-  <include
+-    domain="file"
+-    path="upload/" />
++    <!-- Keep the original pre-31 upload-only scope. Plugin grants and device crash state
++         are local; plugin ZIPs can be moved using the app's explicit paused backup. -->
++    <include domain="file" path="upload/" />
++    <exclude domain="file" path="plugins/" />
++    <exclude domain="file" path="plugin-permissions-v1.json" />
++    <exclude domain="file" path="plugin-permissions-v1.json.bak" />
++    <exclude domain="file" path="plugin-permissions-v1.json.new" />
++    <exclude domain="sharedpref" path="crash_handler.xml" />
+ </full-backup-content>
+diff --git a/app/src/main/res/xml/data_extraction_rules.xml b/app/src/main/res/xml/data_extraction_rules.xml
+index bd41191..59eed57 100644
+--- a/app/src/main/res/xml/data_extraction_rules.xml
++++ b/app/src/main/res/xml/data_extraction_rules.xml
+@@ -1,19 +1,19 @@
+-<?xml version="1.0" encoding="utf-8"?><!--
+-   Sample data extraction rules file; uncomment and customize as necessary.
+-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
+-   for details.
+--->
++<?xml version="1.0" encoding="utf-8"?>
+ <data-extraction-rules>
+-  <cloud-backup>
+-    <!-- TODO: Use <include> and <exclude> to control what is backed up.
+-    <include .../>
+-    <exclude .../>
+-    -->
+-  </cloud-backup>
+-  <!--
+-  <device-transfer>
+-      <include .../>
+-      <exclude .../>
+-  </device-transfer>
+-  -->
+-</data-extraction-rules>
+\ No newline at end of file
++    <!-- Preserve normal app backup defaults; device-local plugin state and the
++         crash report preference must not be transferred as active state. -->
++    <cloud-backup>
++        <exclude domain="file" path="plugins/" />
++        <exclude domain="file" path="plugin-permissions-v1.json" />
++        <exclude domain="file" path="plugin-permissions-v1.json.bak" />
++        <exclude domain="file" path="plugin-permissions-v1.json.new" />
++        <exclude domain="sharedpref" path="crash_handler.xml" />
++    </cloud-backup>
++    <device-transfer>
++        <exclude domain="file" path="plugins/" />
++        <exclude domain="file" path="plugin-permissions-v1.json" />
++        <exclude domain="file" path="plugin-permissions-v1.json.bak" />
++        <exclude domain="file" path="plugin-permissions-v1.json.new" />
++        <exclude domain="sharedpref" path="crash_handler.xml" />
++    </device-transfer>
++</data-extraction-rules>

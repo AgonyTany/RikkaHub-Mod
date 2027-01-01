@@ -12,13 +12,23 @@ index 6b4183c..7ce5284 100644
 +        is ProviderSetting.ChatGPT -> credential != null && loginMethod == ChatGPTLoginMethod.CODEX
      }
 diff --git a/ai/src/main/java/me/rerere/ai/provider/ProviderSetting.kt b/ai/src/main/java/me/rerere/ai/provider/ProviderSetting.kt
-index de78823..4b9bcfe 100644
+index de78823986ab736706f68bc92fc5c5113f498ef4..c7225dcb702f2073ca5342df604c67d4c176634f 100644
 --- a/ai/src/main/java/me/rerere/ai/provider/ProviderSetting.kt
 +++ b/ai/src/main/java/me/rerere/ai/provider/ProviderSetting.kt
-@@ -41,6 +41,13 @@ data class ChatGPTRegistration(
+@@ -17,6 +17,9 @@ data class OAuthCredential(
+     val accountId: String? = null,
+     // 仅用于界面展示
+     val email: String? = null,
++    // Non-secret identity of this sign-in. Rotation keeps it; a new login gets a
++    // fresh value. Older saved credentials have no generation and remain readable.
++    val sessionGeneration: Uuid? = null,
+ ) {
+     override fun toString(): String =
+         "OAuthCredential(accessToken=${accessToken.masked()}, refreshToken=${refreshToken?.masked()}, " +
+@@ -41,6 +44,13 @@ data class ChatGPTRegistration(
      val planUsageGranted: Boolean = true,
  )
-
+ 
 +/** RikkaHub Mod: ChatGPT 订阅的登录方式。旧版 Codex CLI 登录走 chatgpt.com 的 Codex 后端 */
 +@Serializable
 +enum class ChatGPTLoginMethod {
@@ -29,14 +39,14 @@ index de78823..4b9bcfe 100644
  @Serializable
  enum class ClaudePromptCacheTtl(val apiValue: String?) {
      @SerialName("5m")
-@@ -273,6 +280,7 @@ sealed class ProviderSetting {
+@@ -273,6 +283,7 @@ sealed class ProviderSetting {
          @Transient override val shortDescription: @Composable (() -> Unit) = {},
          override val credential: OAuthCredential? = null,
          val registration: ChatGPTRegistration? = null,
 +        val loginMethod: ChatGPTLoginMethod = ChatGPTLoginMethod.OFFICIAL,
      ) : Account() {
          override fun withCredential(credential: OAuthCredential?): Account = copy(credential = credential)
-
+ 
 diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/chatgpt/ChatGPTProvider.kt b/ai/src/main/java/me/rerere/ai/provider/providers/chatgpt/ChatGPTProvider.kt
 index 4289e9b..e5ccf5b 100644
 --- a/ai/src/main/java/me/rerere/ai/provider/providers/chatgpt/ChatGPTProvider.kt
@@ -407,10 +417,24 @@ index 0000000..cf732e9
 +    private const val PROFILE_CLAIM = "https://api.openai.com/profile"
 +}
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt
-index e4619b1..4d06b39 100644
+index e4619b1ec27842702af1cead53fc6a3bc361858d..eb6058352ca350ff23251aba07869766080a39ad 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt
-@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
+@@ -3,10 +3,13 @@ package me.rerere.rikkahub.data.ai.account
+ import android.content.Context
+ import android.util.Log
+ import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineStart
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.Job
+ import kotlinx.coroutines.NonCancellable
+ import kotlinx.coroutines.async
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+@@ -19,10 +22,11 @@ import kotlinx.coroutines.withContext
  import kotlinx.serialization.json.JsonObject
  import kotlinx.serialization.json.jsonObject
  import me.rerere.ai.provider.AccountCredentialProvider
@@ -418,61 +442,295 @@ index e4619b1..4d06b39 100644
  import me.rerere.ai.provider.ChatGPTRegistration
  import me.rerere.ai.provider.OAuthCredential
  import me.rerere.ai.provider.ProviderSetting
-@@ -95,7 +96,11 @@ class ProviderAccountManager(
-                         val login = loginChatGPT(registration, context.applicationContext)
-                         updateAccount(providerId) {
-                             (it as ProviderSetting.ChatGPT)
+-import me.rerere.common.http.await
++import me.rerere.common.http.awaitConsumed
+ import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
+ import me.rerere.oauth.OAuthCallback
+ import me.rerere.oauth.OAuthHttpClient
+@@ -76,9 +80,16 @@ class ProviderAccountManager(
+     )
+     private val loginJobs = ConcurrentHashMap<Uuid, Job>()
+     private val refreshLocks = ConcurrentHashMap<Uuid, Mutex>()
+-
+-    // 刷新期间退出登录时没有写回的新 refresh token，由 logout 取走撤销。只在持有对应的 refreshLocks 时读写
+-    private val discardedRefreshTokens = ConcurrentHashMap<Uuid, String>()
++    private val loginAttempts = mutableMapOf<Uuid, Any>()
++
++    // One explicit official sign-out owns its exact original session. A discarded
++    // refresh from any different account, login method or generation cannot be
++    // consumed by a later sign-out on the same provider slot.
++    private data class OfficialSession(val providerId:Uuid,val clientId:String,val credential:OAuthCredential)
++    private class PendingRevocation(val session:OfficialSession) {
++        var rotatedToken:String?=null // read/write under this provider's refresh lock
++    }
++    private val pendingRevocations = ConcurrentHashMap<OfficialSession,PendingRevocation>()
+ 
+     private val _loginStatus = MutableStateFlow<Map<Uuid, AccountLoginStatus>>(emptyMap())
+     val loginStatus: StateFlow<Map<Uuid, AccountLoginStatus>> = _loginStatus.asStateFlow()
+@@ -86,70 +97,174 @@ class ProviderAccountManager(
+     /** [registration] 只对 ChatGPT 有效：要登录回去的账号，为 null 时会注册一个新的客户端 */
+     fun startLogin(providerId: Uuid, context: Context, registration: ChatGPTRegistration? = null) {
+         val provider = findAccount(providerId) ?: return
+-        loginJobs.remove(providerId)?.cancel()
+-        setStatus(providerId, AccountLoginStatus.Authorizing)
+-        val job = appScope.launch {
+-            try {
+-                when (provider) {
+-                    is ProviderSetting.ChatGPT -> {
+-                        val login = loginChatGPT(registration, context.applicationContext)
+-                        updateAccount(providerId) {
+-                            (it as ProviderSetting.ChatGPT)
 -                                .copy(credential = login.credential, registration = login.registration)
-+                                .copy(
-+                                    credential = login.credential,
-+                                    registration = login.registration,
-+                                    loginMethod = ChatGPTLoginMethod.OFFICIAL,
-+                                )
-                         }
-                         if (login.credential == null) {
-                             error(context.getString(R.string.setting_provider_page_chatgpt_plan_not_granted))
-@@ -127,6 +132,32 @@ class ProviderAccountManager(
-         setStatus(providerId, null)
-     }
-
-+    /** RikkaHub Mod: 旧版 Codex CLI 登录，走 chatgpt.com 的 Codex 后端 */
-+    fun startCodexLogin(providerId: Uuid, context: Context) {
-+        val provider = findAccount(providerId) as? ProviderSetting.ChatGPT ?: return
-+        loginJobs.remove(providerId)?.cancel()
-+        setStatus(providerId, AccountLoginStatus.Authorizing)
-+        val job = appScope.launch {
-+            try {
-+                val codexCredential = loginCodex(context.applicationContext)
-+                updateAccount(providerId) {
-+                    (it as ProviderSetting.ChatGPT).copy(
-+                        credential = codexCredential,
-+                        loginMethod = ChatGPTLoginMethod.CODEX,
-+                    )
+-                        }
+-                        if (login.credential == null) {
+-                            error(context.getString(R.string.setting_provider_page_chatgpt_plan_not_granted))
+-                        }
+-                    }
+-
+-                    is ProviderSetting.Grok -> {
+-                        val credential = loginGrok(providerId, context.applicationContext)
+-                        updateAccount(providerId) { it.withCredential(credential) }
++        launchLogin(provider) { attempt ->
++            when(provider) {
++                is ProviderSetting.ChatGPT -> {
++                    val login=loginChatGPT(registration,context.applicationContext)
++                    updateLoginAccount(provider,attempt) {
++                        (it as ProviderSetting.ChatGPT).copy(
++                            credential=login.credential?.copy(sessionGeneration=Uuid.random()),
++                            registration=login.registration,
++                            loginMethod=ChatGPTLoginMethod.OFFICIAL,
++                        )
+                     }
++                    if(login.credential==null) error(context.getString(R.string.setting_provider_page_chatgpt_plan_not_granted))
+                 }
+-                setStatus(providerId, null)
+-            } catch (e: CancellationException) {
+-                throw e
+-            } catch (e: Exception) {
+-                Log.e(TAG, "Login failed for ${provider.name}", e)
+-                setStatus(
+-                    providerId,
+-                    AccountLoginStatus.Failed(e.message ?: e.javaClass.simpleName)
++                is ProviderSetting.Grok -> {
++                    val credential=loginGrok(providerId,attempt,context.applicationContext)
++                    updateLoginAccount(provider,attempt) { it.withCredential(credential.copy(sessionGeneration=Uuid.random())) }
 +                }
-+                setStatus(providerId, null)
-+            } catch (e: CancellationException) {
-+                throw e
-+            } catch (e: Exception) {
-+                Log.e(TAG, "Codex login failed for ${provider.name}", e)
-+                setStatus(providerId, AccountLoginStatus.Failed(e.message ?: e.javaClass.simpleName))
 +            }
 +        }
-+        loginJobs[providerId] = job
-+        job.invokeOnCompletion { loginJobs.remove(providerId, job) }
 +    }
 +
-     /**
-      * 退出登录。先清除本地凭据，之后的请求立刻就用不了了，再去撤销服务端的会话。
-      *
-@@ -143,6 +174,7 @@ class ProviderAccountManager(
-             it.withCredential(null)
++    /** RikkaHub Mod: 旧版 Codex CLI 登录，走 chatgpt.com 的 Codex 后端 */
++    fun startCodexLogin(providerId: Uuid, context: Context) {
++        val provider=findAccount(providerId) as? ProviderSetting.ChatGPT ?: return
++        launchLogin(provider) { attempt ->
++            val credential=loginCodex(context.applicationContext)
++            updateLoginAccount(provider,attempt) {
++                (it as ProviderSetting.ChatGPT).copy(
++                    credential=credential.copy(sessionGeneration=Uuid.random()),
++                    loginMethod=ChatGPTLoginMethod.CODEX,
+                 )
+             }
          }
-         val chatGPT = account as? ProviderSetting.ChatGPT ?: return true
-+        if (chatGPT.loginMethod == ChatGPTLoginMethod.CODEX) return true
-         val clientId = chatGPT.registration?.clientId ?: return true
-         val refreshToken = chatGPT.credential?.refreshToken ?: return true
-         // 本地已经没有这个 token 了，离开页面也要撤销完
-@@ -200,7 +232,12 @@ class ProviderAccountManager(
+-        loginJobs[providerId] = job
+-        job.invokeOnCompletion { loginJobs.remove(providerId, job) }
++    }
++
++    private fun launchLogin(provider:ProviderSetting.Account, action:suspend (Any)->Unit) {
++        val id=provider.id
++        synchronized(loginJobs) {
++            val attempt=Any()
++            loginAttempts[id]=attempt
++            loginJobs.remove(id)?.cancel()
++            setStatus(id,AccountLoginStatus.Authorizing)
++            val job=appScope.launch(start=CoroutineStart.LAZY) {
++                try {
++                    action(attempt)
++                    setStatusForAttempt(id,attempt,null)
++                } catch(e:CancellationException) {
++                    throw e
++                } catch(e:Exception) {
++                    Log.e(TAG,"Login failed for ${provider.name}",e)
++                    setStatusForAttempt(id,attempt,AccountLoginStatus.Failed(e.message ?: e.javaClass.simpleName))
++                }
++            }
++            loginJobs[id]=job
++            job.invokeOnCompletion {
++                synchronized(loginJobs) {
++                    loginJobs.remove(id,job)
++                    if(loginAttempts[id]===attempt) loginAttempts.remove(id)
++                }
++            }
++            job.start()
++        }
+     }
+ 
+     fun cancelLogin(providerId: Uuid) {
+-        loginJobs.remove(providerId)?.cancel()
+-        setStatus(providerId, null)
++        synchronized(loginJobs) {
++            loginAttempts.remove(providerId)
++            loginJobs.remove(providerId)?.cancel()
++            setStatus(providerId,null)
++        }
+     }
+ 
+-    /**
+-     * 退出登录。先清除本地凭据，之后的请求立刻就用不了了，再去撤销服务端的会话。
+-     *
+-     * 正在进行的刷新可能已经让服务端轮换了 refresh token，所以等它结束再撤销，有新的就撤销新的。
+-     *
+-     * 返回 false 表示本地已退出，但没能确认服务端的会话已撤销。
+-     */
++    private fun setStatusForAttempt(providerId:Uuid,attempt:Any,status:AccountLoginStatus?) {
++        synchronized(loginJobs) {
++            if(loginAttempts[providerId]===attempt) setStatus(providerId,status)
++        }
++    }
++
++    private suspend fun updateLoginAccount(expected:ProviderSetting.Account,attempt:Any,transform:(ProviderSetting.Account)->ProviderSetting.Account) {
++        currentCoroutineContext().ensureActive()
++        settingsStore.updateWithGuard(loginJobs) { old ->
++            if(loginAttempts[expected.id]!==attempt) old
++            else {
++                val account=old.providers.find { it.id==expected.id } as? ProviderSetting.Account
++                check(account!=null && sameLoginOrigin(expected,account)) { "${expected.name}: sign-in changed, please try again" }
++                old.copy(providers=old.providers.map { if(it===account) transform(account) else it })
++            }
++        }
++    }
++
++    private fun sameLoginOrigin(expected:ProviderSetting.Account,current:ProviderSetting.Account):Boolean {
++        if(expected.credential!=null || current.credential!=null) return sameSession(expected,current)
++        return sameRoute(expected,current)
++    }
++
++    /** Explicit sign-out clears the displayed session and retains the existing
++     * official-only revocation policy; rotation may update only its own ticket.
++     * Once requested, local clear and scheduling survive the caller leaving. */
+     suspend fun logout(providerId: Uuid): Boolean {
+-        cancelLogin(providerId)
+-        // 读取和清除要在同一次更新里，否则中间写回的刷新结果会漏掉
+-        var account: ProviderSetting.Account? = null
+-        updateAccount(providerId) {
+-            account = it
+-            it.withCredential(null)
++        val current=findAccount(providerId)
++        if(current?.credential==null) {cancelLogin(providerId);return true}
++        return logout(current)
++    }
++
++    suspend fun logout(expected:ProviderSetting.Account):Boolean {
++        val revocation=withContext(NonCancellable) {
++            var pending:PendingRevocation?=null
++            // The displayed session and login-attempt cancellation are checked at
++            // the same settings commit, so a stale sign-out cannot clear a newer login.
++            settingsStore.updateWithGuard(loginJobs) { old ->
++                old.copy(providers=old.providers.map { latest ->
++                    if(latest !is ProviderSetting.Account || !sameSession(expected,latest)) latest
++                    else {
++                        cancelLogin(expected.id)
++                        officialSession(latest)?.let { session ->
++                            pending=PendingRevocation(session).also { pendingRevocations[session]=it }
++                        }
++                        latest.withCredential(null)
++                    }
++                })
++            }
++            pending?.let { ticket ->
++                appScope.async(Dispatchers.IO) {
++                    try {
++                        val token=refreshLock(expected.id).withLock {
++                            pendingRevocations.remove(ticket.session,ticket)
++                            ticket.rotatedToken ?: checkNotNull(ticket.session.credential.refreshToken)
++                        }
++                        revokeChatGPT(ticket.session.clientId,token)
++                    } finally {pendingRevocations.remove(ticket.session,ticket)}
++                }
++            }
+         }
+-        val chatGPT = account as? ProviderSetting.ChatGPT ?: return true
+-        val clientId = chatGPT.registration?.clientId ?: return true
+-        val refreshToken = chatGPT.credential?.refreshToken ?: return true
+-        // 本地已经没有这个 token 了，离开页面也要撤销完
+-        return appScope.async(Dispatchers.IO) {
+-            val latestToken = refreshLock(providerId).withLock { discardedRefreshTokens.remove(providerId) }
+-            revokeChatGPT(clientId, latestToken ?: refreshToken)
+-        }.await()
++        return revocation?.await() ?: true
++    }
++
++    private fun officialSession(account:ProviderSetting.Account):OfficialSession? {
++        if(account !is ProviderSetting.ChatGPT || account.loginMethod!=ChatGPTLoginMethod.OFFICIAL) return null
++        val credential=account.credential?.takeIf {it.refreshToken!=null} ?: return null
++        val clientId=account.registration?.clientId ?: return null
++        return OfficialSession(account.id,clientId,credential)
++    }
++
++    private fun sameSession(expected:ProviderSetting.Account,current:ProviderSetting.Account):Boolean {
++        val a=expected.credential ?: return false
++        val b=current.credential ?: return false
++        if(a.sessionGeneration!=b.sessionGeneration || a.accountId!=null && b.accountId!=null && a.accountId!=b.accountId) return false
++        return sameRoute(expected,current)
++    }
++
++    private fun sameRoute(expected:ProviderSetting.Account,current:ProviderSetting.Account):Boolean {
++        if(expected.id!=current.id) return false
++        return when {
++            expected is ProviderSetting.ChatGPT && current is ProviderSetting.ChatGPT ->
++                expected.loginMethod==current.loginMethod && (
++                    expected.loginMethod==ChatGPTLoginMethod.CODEX ||
++                    expected.registration?.clientId==current.registration?.clientId &&
++                    expected.registration?.subject==current.registration?.subject
++                )
++            expected is ProviderSetting.Grok && current is ProviderSetting.Grok -> true
++            else -> false
++        }
++    }
++
++    private fun currentSession(setting:ProviderSetting.Account):ProviderSetting.Account {
++        val current=findAccount(setting.id) ?: error("${setting.name}: not signed in")
++        check(sameSession(setting,current)) { "${setting.name}: sign-in changed, please try again" }
++        return current
+     }
+ 
+     private fun refreshLock(providerId: Uuid): Mutex = refreshLocks.computeIfAbsent(providerId) { Mutex() }
+@@ -175,12 +290,14 @@ class ProviderAccountManager(
+         setting: ProviderSetting.Account,
+         rejectedAccessToken: String?,
+     ): OAuthCredential {
+-        // 绝大多数请求的 token 都还有效，直接返回，不用切线程排队拿锁
+-        findAccount(setting.id)?.credential
+-            ?.takeUnless { it.needsRefresh(rejectedAccessToken) }
+-            ?.let { return it }
++        // The request's provider snapshot fixes its endpoint/login method and
++        // account session, including its one 401 retry. Never lend it another login.
++        val requester = currentCoroutineContext()[Job]
++        requester?.ensureActive()
++        val current=currentSession(setting)
++        checkNotNull(current.credential).takeUnless { it.needsRefresh(rejectedAccessToken) }?.let { return it }
+         return appScope.async(Dispatchers.IO) {
+-            refreshIfNeeded(setting, rejectedAccessToken)
++            refreshIfNeeded(setting, rejectedAccessToken, requester)
+         }.await()
+     }
+ 
+@@ -190,17 +307,27 @@ class ProviderAccountManager(
+     private suspend fun refreshIfNeeded(
+         setting: ProviderSetting.Account,
+         rejectedAccessToken: String?,
++        requester: Job?,
+     ): OAuthCredential {
+         return refreshLock(setting.id).withLock {
+-            val latest = findAccount(setting.id) ?: setting
++            requester?.ensureActive()
++            val latest = currentSession(setting)
+             val credential = latest.credential ?: error("${latest.name}: not signed in")
+             if (!credential.needsRefresh(rejectedAccessToken)) return@withLock credential
+ 
++            // A cancelled waiter must not initiate a new rotation when it finally gets the lock.
++            // An already dispatched refresh continues under appScope and persists as before.
++            requester?.ensureActive()
+             val refreshToken = credential.refreshToken
                  ?: error("${latest.name}: session expired, please sign in again")
              val refreshed = try {
                  when (latest) {
@@ -486,10 +744,28 @@ index e4619b1..4d06b39 100644
                          val registration = latest.registration ?: error("${latest.name}: not signed in")
                          ChatGPTAuth.toCredential(
                              token = oauthClient.refreshToken(
-@@ -233,6 +270,43 @@ class ProviderAccountManager(
+@@ -224,15 +351,57 @@ class ProviderAccountManager(
+                     e
+                 )
+             }
+-            // 刷新期间用户可能退出或换了账号，这时结果作废，不能把旧会话写回去
+-            if (!replaceCredential(latest.id, expected = credential, credential = refreshed)) {
+-                refreshed.refreshToken?.let { discardedRefreshTokens[latest.id] = it }
++            check(credential.accountId==null || refreshed.accountId==credential.accountId) {
++                "${latest.name}: sign-in changed during refresh, please try again"
++            }
++            val replacement=refreshed.copy(sessionGeneration=credential.sessionGeneration)
++            // CAS includes original route/registration and sign-in generation, not
++            // just the token object. Only the exact pending logout may use a rotation.
++            if(!replaceCredential(latest,replacement)) {
++                officialSession(latest)?.let { pendingRevocations[it]?.rotatedToken=replacement.refreshToken }
+                 error("${latest.name}: sign-in changed during refresh, please try again")
+             }
+-            refreshed
++            checkNotNull(currentSession(setting).credential)
          }
      }
-
+ 
 +    private suspend fun loginCodex(context: Context): OAuthCredential =
 +        withContext(Dispatchers.IO) {
 +            val pkce = oauthClient.generatePkce()
@@ -530,13 +806,90 @@ index e4619b1..4d06b39 100644
      private suspend fun loginChatGPT(registration: ChatGPTRegistration?, context: Context): ChatGPTLogin =
          withContext(Dispatchers.IO) {
              val hostId = ChatGPTAuth.loadHostId(File(context.noBackupFilesDir, "chatgpt_agent_host_id"))
-@@ -417,7 +491,7 @@ class ProviderAccountManager(
+@@ -318,21 +487,21 @@ class ProviderAccountManager(
+ 
+     private suspend fun fetchChatGPTJwks(): JsonObject {
+         val request = Request.Builder().url(ChatGPTAuth.JWKS_URL).header("Accept", "application/json").build()
+-        return client.newCall(request).await().use { response ->
++        return client.newCall(request).awaitConsumed { response ->
+             check(response.isSuccessful) { "Failed to fetch signing keys: HTTP ${response.code}" }
+             JsonInstant.parseToJsonElement(response.body.string()).jsonObject
+         }
+     }
+ 
+     // 登录由 appScope（主线程）发起，网络请求和读响应体都放到 IO
+-    private suspend fun loginGrok(providerId: Uuid, context: Context): OAuthCredential =
++    private suspend fun loginGrok(providerId: Uuid, attempt:Any, context: Context): OAuthCredential =
+         withContext(Dispatchers.IO) {
+             val authorization =
+                 oauthClient.requestDeviceAuthorization(GrokAuth.deviceAuthorizationRequest())
+             // 带 user_code 的地址打开后不用手动输入
+             val url = authorization.verificationUriComplete ?: authorization.verificationUri
+             require(url.startsWith("https://")) { "Invalid verification URL: $url" }
+-            setStatus(providerId, AccountLoginStatus.DeviceCode(authorization.userCode, url))
++            setStatusForAttempt(providerId,attempt,AccountLoginStatus.DeviceCode(authorization.userCode,url))
+             withContext(Dispatchers.Main) {
+                 CustomTabsOAuthAuthorizationLauncher.launch(context, url)
+             }
+@@ -351,41 +520,26 @@ class ProviderAccountManager(
+             .header("Authorization", "Bearer ${credential.accessToken}")
+             .header("Accept", "application/json")
+             .build()
+-        client.newCall(request).await().use { response ->
+-            if (!response.isSuccessful) return@use null
++        client.newCall(request).awaitConsumed { response ->
++            if (!response.isSuccessful) return@awaitConsumed null
+             JsonInstant.parseToJsonElement(response.body.string()).jsonObject.claimString("email")
+         }
+-    }.onFailure { Log.w(TAG, "Failed to fetch Grok userinfo", it) }.getOrNull()
+-
+-    private suspend fun updateAccount(
+-        providerId: Uuid,
+-        transform: (ProviderSetting.Account) -> ProviderSetting.Account,
+-    ) {
+-        settingsStore.update { old ->
+-            old.copy(
+-                providers = old.providers.map { provider ->
+-                    if (provider.id == providerId && provider is ProviderSetting.Account) {
+-                        transform(provider)
+-                    } else {
+-                        provider
+-                    }
+-                }
+-            )
+-        }
+-    }
++    }.onFailure {
++        if (it is CancellationException) throw it
++        Log.w(TAG, "Failed to fetch Grok userinfo", it)
++    }.getOrNull()
+ 
+-    /** 设置里的凭据仍是 [expected] 时才替换，返回是否替换了 */
++    /** Replace only the exact original account session/credential snapshot. */
+     private suspend fun replaceCredential(
+-        providerId: Uuid,
+-        expected: OAuthCredential,
++        expected: ProviderSetting.Account,
+         credential: OAuthCredential,
+     ): Boolean {
+         var replaced = false
+         settingsStore.update { old ->
+             old.copy(
+                 providers = old.providers.map { provider ->
+-                    if (provider.id == providerId && provider is ProviderSetting.Account &&
+-                        provider.credential == expected) {
++                    if (provider is ProviderSetting.Account && sameSession(expected,provider) &&
++                        provider.credential == expected.credential) {
+                         replaced = true
+                         provider.withCredential(credential)
+                     } else {
+@@ -417,7 +571,7 @@ class ProviderAccountManager(
   */
  fun ProviderSetting.preserveCredential(latest: ProviderSetting): ProviderSetting = when {
      this is ProviderSetting.ChatGPT && latest is ProviderSetting.ChatGPT ->
 -        copy(credential = latest.credential, registration = latest.registration)
 +        copy(credential = latest.credential, registration = latest.registration, loginMethod = latest.loginMethod)
-
+ 
      this is ProviderSetting.Account && latest is ProviderSetting.Account -> withCredential(latest.credential)
      else -> this
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/datastore/SettingsNormalization.kt b/app/src/main/java/me/rerere/rikkahub/data/datastore/SettingsNormalization.kt
@@ -562,7 +915,7 @@ index 16a8894..7e340ba 100644
  /**
   * 去掉 ChatGPT 的登录凭据，用于设置离开本机的场合（备份、同步、推送给 Web 端）：
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/components/ProviderConfigure.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/components/ProviderConfigure.kt
-index de8e2f6..997a41b 100644
+index de8e2f6d0787eed2cc64c26ba763e52e90e02e7d..cbcf6bc2cab7c764980d0ae6346ebeb7f9330fe8 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/components/ProviderConfigure.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/components/ProviderConfigure.kt
 @@ -41,6 +41,7 @@ import me.rerere.rikkahub.R
@@ -588,9 +941,18 @@ index de8e2f6..997a41b 100644
 +            accountManager.startLogin(provider.id, context, registration)
 +        }
 +    }
-
+ 
      CardGroup {
          nameItem(provider, onEdit)
+@@ -396,7 +408,7 @@ private fun ProviderConfigureAccount(
+             item(
+                 onClick = {
+                     scope.launch {
+-                        if (!accountManager.logout(provider.id)) {
++                        if (!accountManager.logout(provider)) {
+                             toaster.show(sessionNotRevokedWarning, type = ToastType.Warning)
+                         }
+                     }
 @@ -439,7 +451,7 @@ private fun ProviderConfigureAccount(
          } else {
              val lastAccount = savedAccounts.firstOrNull()
@@ -621,7 +983,7 @@ index de8e2f6..997a41b 100644
 @@ -471,6 +483,25 @@ private fun ProviderConfigureAccount(
          }
      }
-
+ 
 +    if (showLoginChoice) {
 +        RikkaConfirmDialog(
 +            show = true,
@@ -735,3 +1097,68 @@ index 5dc1c29..d1010e5 100644
                  Text(dismissText)
              }
          }
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/datastore/PreferencesStore.kt b/app/src/main/java/me/rerere/rikkahub/data/datastore/PreferencesStore.kt
+index 340c6d46bc10f60bcfac406ee60e812c8026d7b2..3665ee9b55bb78fae15673711ed63d04bea3c5d3 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/datastore/PreferencesStore.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/datastore/PreferencesStore.kt
+@@ -256,20 +256,28 @@ class SettingsStore internal constructor(
+      *
+      * 没有「传入整份设置」的版本：界面手里的那份可能已经过时，整份写回会盖掉这期间别处的修改。
+      */
+-    suspend fun update(fn: (Settings) -> Settings) {
++    suspend fun update(fn: (Settings) -> Settings) = updateInternal(null,fn)
++
++    // An account login attempt can be superseded while a response is in flight.
++    // Its short guard covers both acceptance and state assignment, never disk IO.
++    internal suspend fun updateWithGuard(guard: Any, fn: (Settings) -> Settings) = updateInternal(guard,fn)
++
++    private suspend fun updateInternal(guard: Any?, fn: (Settings) -> Settings) {
+         // 加载完成前的修改等真实设置出来再应用。已加载时这里不能挂起：输入框、slider 依赖修改同步生效
+         if (state.value.init) awaitLoaded()
+-        synchronized(stateLock) {
++        fun assign():Boolean = synchronized(stateLock) {
+             val updated = fn(state.value)
+             if (updated.init) {
+                 Log.w(TAG, "Cannot update dummy settings")
+-                return
++                return@synchronized false
+             }
+             // 规整会重建提供商、助手等对象，而界面按引用判断它们有没有变：规整没改动任何东西时保留传入的实例
+             val normalized = updated.normalized()
+             state.value = if (normalized == updated) updated else normalized
++            true
+         }
+-        persist()
++        val assigned=if(guard==null) assign() else synchronized(guard) { assign() }
++        if(assigned) persist()
+     }
+ 
+     // 连续修改只写最新的一份：排队等锁的调用拿到锁时，它的修改多半已经被前一次写盘带上了。
+diff --git a/app/src/test/java/me/rerere/rikkahub/data/ai/account/ChatGPTAuthTest.kt b/app/src/test/java/me/rerere/rikkahub/data/ai/account/ChatGPTAuthTest.kt
+index 2356ebc5958f171266cc85c8942ac798108ad530..07770d0c76a80fde31be3f94e273b46f47692f5a 100644
+--- a/app/src/test/java/me/rerere/rikkahub/data/ai/account/ChatGPTAuthTest.kt
++++ b/app/src/test/java/me/rerere/rikkahub/data/ai/account/ChatGPTAuthTest.kt
+@@ -91,6 +91,23 @@ class ChatGPTAuthTest {
+         assertTrue(granted(null, signer.sign("""{"scope":"openid chatgpt.tokens.use.direct"}""")))
+     }
+ 
++    @Test
++    fun validSyntheticIdTokenVerifiesMatchingRegistration() {
++        // Only generated local key material and matching synthetic claims.
++        // Do not use a real account, token, network or platform key.
++        for (audience in listOf("\"oaiapp_1\"", """["fixture-other","oaiapp_1"]""")) {
++            val claims = """{"iss":"https://auth.openai.com","aud":$audience,"nonce":"n","exp":2000,"sub":"user-1"}"""
++            val verified = ChatGPTAuth.verifyIdToken(
++                idToken = signer.sign(claims),
++                jwks = signer.jwks,
++                clientId = registration.clientId,
++                nonce = "n",
++                now = 1_000_000L,
++            )
++            assertEquals(registration.subject, verified.claimString("sub"))
++        }
++    }
++
+     @Test
+     fun `id token is verified`() {
+         fun claims(

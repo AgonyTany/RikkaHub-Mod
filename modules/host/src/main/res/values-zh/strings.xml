@@ -98,7 +98,8 @@
     <string name="mod_safe_plugins">停用并管理插件</string>
     <string name="mod_safe_desc">第三方插件已暂停。可单独禁用或回滚有问题的插件，进入应用后再从插件管理页重新启用。</string>
     <string name="mod_policy_recover">恢复插件权限</string>
-    <string name="mod_policy_recover_desc">权限记录缺失或损坏。重建安全默认设置，不继承任何旧授权；插件保持暂停，直到你明确检查并重新启用。</string>
+    <string name="mod_policy_recover_desc">权限记录缺失、损坏或未经本设备确认。重建安全默认设置，不继承旧授权；插件保持暂停，直到你明确检查并重新启用。</string>
+    <string name="mod_policy_stale">权限设置已变化，请重新打开权限管理并检查当前设置。</string>
     <string name="mod_safe_export">导出完整崩溃报告</string>
     <string name="mod_safe_done">报告已导出，请在分享前检查隐私信息。</string>
     <string name="mod_safe_failure">导出崩溃报告失败</string>

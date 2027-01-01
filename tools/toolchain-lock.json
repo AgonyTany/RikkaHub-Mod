@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "runner": "ubuntu-26.04",
+  "actions": {
+    "actions/checkout": "11d5960a326750d5838078e36cf38b85af677262",
+    "actions/setup-java": "cf277c60eb25467037889841efdb72551f06f6c3",
+    "pnpm/action-setup": "b906affcce14559ad1aafd4ab0e942779e9f58b1",
+    "actions/setup-node": "49933ea5288caeca8642d1e84afbd3f7d6820020",
+    "actions/upload-artifact": "ea165f8d65b6e75b540449e92b4886f43607fa02"
+  },
+  "runtime": {
+    "java": "21.0.13+2",
+    "node": "22.24.0",
+    "pnpm": "11.29.2",
+    "python": "3.14.4"
+  },
+  "build_tools": "37.0.0",
+  "sdk": {
+    "build-tools/37.0.0": "37.0.0",
+    "platforms/android-37.2": "2",
+    "platform-tools": "37.0.3",
+    "cmdline-tools/latest": "20.0"
+  },
+  "gradle": {
+    "url": "https\\://services.gradle.org/distributions/gradle-9.6.0-bin.zip",
+    "distribution_sha256": "bbaeb2fef8710818cf0e261201dab964c572f92b942812df0c3620d62a529a01"
+  },
+  "sqlite": {
+    "group": "com.github.rikkahub",
+    "module": "sqlite-android",
+    "version": "80cedc8888",
+    "commit": "80cedc8888df2fe1d22d7f9bf8d9287f621624be",
+    "aar_sha256": "e3e571e470dd76bc13fa2c7d89e7b80d3c63396e5a1235c8bd89dd261d407980",
+    "pom_sha256": "754af398cd01e14bca832d43ce5a0468ef41d0710611d55a715908fd5dd96955",
+    "module_sha256": "cf9c67c6d65f1f3ab097dbddf44e2fe9c0bec8da1322a63a0893dd720f84c0a5"
+  },
+  "source_sha256": {
+    "gradle/wrapper/gradle-wrapper.jar": "e996d452d2645e70c01c11143ca2d3742734a28da2bf61f25c82bdc288c9e637",
+    "gradle/libs.versions.toml": "e783a282c5b45d9a94823ad0c0c14c39d4eed23258c99caa3c105170d2a9f4be",
+    "web-ui/package.json": "0fe99775d5b4fd016a30d75e84cdc5966c2bd778ea8769e4d0c0b389cb7e0122",
+    "web-ui/pnpm-lock.yaml": "14878c5a9a4a03cba336ed3e2c603211be4632f9d02af83478299a123e6ae5e8"
+  }
+}

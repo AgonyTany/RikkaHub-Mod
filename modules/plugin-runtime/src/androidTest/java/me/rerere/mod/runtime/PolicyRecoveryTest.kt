@@ -37,6 +37,8 @@ class PolicyRecoveryTest {
             val legacy=Policy(defaults=mapOf(Access.RUN.key to Choice.DENY))
             val file=File(dir,"plugin-permissions-v1.json")
             file.writeText(Json.encodeToString(Policy.serializer(),legacy))
+            // Old sparse representation on an already-initialized local device.
+            assertTrue(File(dir,"plugin-policy-initialized-v1").createNewFile())
             val migrated=PermissionEngine(LocalPolicyStore(dir))
             assertTrue(migrated.isHealthy())
             assertEquals(legacy,migrated.snapshot())
@@ -52,5 +54,32 @@ class PolicyRecoveryTest {
             assertTrue(PermissionEngine(LocalPolicyStore(dir)).isHealthy())
             assertEquals(Choice.ASK,PermissionEngine(LocalPolicyStore(dir)).decide(who,spec,Access.RUN.key))
         } finally {dir.deleteRecursively()}
+    }
+    @Test fun deviceCopiedPolicyIsUntrustedButLocallyMarkedPolicyStillWorks() {
+        val root=Files.createTempDirectory(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.toPath(),"device-policy-fixture").toFile()
+        try {
+            val src=File(root,"source").apply{mkdir()}
+            val srcMarker=File(root,"source-local").apply{mkdir()}
+            val dst=File(root,"destination").apply{mkdir()}
+            val dstMarker=File(root,"destination-local").apply{mkdir()}
+            val live=PermissionEngine(LocalPolicyStore(src,srcMarker))
+            val saved=Policy(defaults=mapOf(Access.CHAT.key to Choice.ALLOW))
+            live.replace(saved)
+            assertEquals(saved,PermissionEngine(LocalPolicyStore(src,srcMarker)).snapshot())
+            val file=File(dst,"plugin-permissions-v1.json")
+            File(src,"plugin-permissions-v1.json").copyTo(file)
+            val before=file.readText()
+            val unverified=PermissionEngine(LocalPolicyStore(dst,dstMarker))
+            assertFalse(unverified.isHealthy())
+            assertEquals(before,file.readText())
+            assertFalse(File(dstMarker,"plugin-policy-initialized-v1").exists())
+            assertTrue(runCatching { unverified.beginEdit(null) }.isFailure)
+            unverified.recover()
+            val reopened=PermissionEngine(LocalPolicyStore(dst,dstMarker))
+            assertTrue(reopened.isHealthy())
+            assertNotEquals(saved,reopened.snapshot())
+            assertEquals(Choice.ASK,reopened.snapshot().defaults[Access.RUN.key])
+            assertFalse(reopened.snapshot().defaults.containsKey(Access.CHAT.key))
+        } finally { root.deleteRecursively() }
     }
 }

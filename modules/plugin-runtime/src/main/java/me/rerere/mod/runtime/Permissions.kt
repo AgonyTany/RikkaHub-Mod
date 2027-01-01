@@ -33,6 +33,15 @@ data class Identity(val id: String, val digest: String) {
     val key get() = "$id:$digest"
 }
 
+/** A settings draft is bound to one engine, policy revision and optional verified package. */
+class PermissionEdit internal constructor(
+    internal val engine: PermissionEngine,
+    internal val revision: Long,
+    val subject: Identity?,
+    val rule: Rule,
+)
+class PermissionEditConflict : IllegalStateException("Permission settings changed")
+
 interface PolicyStore {
     fun load(): String?
     fun save(value: String)
@@ -55,10 +64,19 @@ class LocalPolicyStore(private val directory: File,markerDirectory:File=director
     override fun requiresExistingPolicy() = marker.exists() || requiresCompletePolicy() || File(directory,"plugins/index.json").exists()
     override fun initialize(value:String) = save(value)
     override fun migrate(value:String) { if(!requiresCompletePolicy()) save(value) }
-    override fun load(): String? = try {
-        file.readFully().decodeToString(throwOnInvalidSequence=true).also { mark(marker) }
-    } catch (_: java.io.FileNotFoundException) {
-        check(!file.baseFile.exists()) { "Unreadable plugin policy" }; null
+    override fun load(): String? {
+        // System backup/transfer does not carry noBackupFilesDir. An older system
+        // snapshot or unmarked legacy installation cannot prove this device's
+        // prior approvals. Keep its file untouched and require the existing
+        // explicit recovery/review path rather than silently adopting it.
+        val local = marker.isFile || completeMarker.isFile
+        val present = listOf(file.baseFile, File(file.baseFile.path + ".bak"), File(file.baseFile.path + ".new")).any(File::exists)
+        check(local || !present) { "Plugin policy requires local review" }
+        return try {
+            file.readFully().decodeToString(throwOnInvalidSequence=true).also { mark(marker) }
+        } catch (_: java.io.FileNotFoundException) {
+            check(!file.baseFile.exists()) { "Unreadable plugin policy" }; null
+        }
     }
     override fun save(value: String) {
         // Record the requirement first; absent data after an interrupted write must fail closed.
@@ -152,6 +170,19 @@ class PermissionEngine(private val store: PolicyStore) {
     }
     @Synchronized fun replace(next: Policy) {
         check(healthy) { "Recover unavailable plugin policy explicitly" }
+        persist(next)
+    }
+    @Synchronized fun beginEdit(subject: Identity?): PermissionEdit {
+        check(healthy) { "Recover unavailable plugin policy explicitly" }
+        val current=snapshot()
+        val rule=if(subject==null) Rule(current.mode,current.defaults) else current.plugins[subject.key] ?: Rule()
+        return PermissionEdit(this,epoch,subject,rule)
+    }
+    @Synchronized fun applyEdit(edit:PermissionEdit,rule:Rule) {
+        if(!healthy || edit.engine!==this || edit.revision!=epoch) throw PermissionEditConflict()
+        val subject=edit.subject
+        val next=if(subject==null) rules.copy(mode=checkNotNull(rule.mode),defaults=rule.choices)
+            else rules.copy(plugins=rules.plugins+(subject.key to rule))
         persist(next)
     }
     /** Explicit recovery never restores old grants or automatically approves script execution. */

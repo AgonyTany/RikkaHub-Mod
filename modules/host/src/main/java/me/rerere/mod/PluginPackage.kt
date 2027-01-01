@@ -77,8 +77,8 @@ internal object PluginPackage {
 
 /** Only the exact public GitHub release asset path can be used as a remote package source. */
 internal object GitHubSource {
-    private val client by lazy { OkHttpClient.Builder().followRedirects(false).callTimeout(10,java.util.concurrent.TimeUnit.SECONDS).build() }
-    private fun fetch(url: String, max: Int): ByteArray {
+    val client by lazy { OkHttpClient.Builder().followRedirects(false).callTimeout(10,java.util.concurrent.TimeUnit.SECONDS).build() }
+    private fun fetch(url: String, max: Int, client:OkHttpClient=this.client): ByteArray {
         var target=url.toHttpUrl()
         repeat(4) {
             require(target.isHttps && target.port==443 && target.username.isEmpty() && target.password.isEmpty())
@@ -86,7 +86,9 @@ internal object GitHubSource {
             client.newCall(Request.Builder().url(target).build()).execute().use { res ->
                 if (res.isRedirect) target = requireNotNull(target.resolve(requireNotNull(res.header("Location"))))
                 else {
-                    require(res.isSuccessful) { "HTTP ${res.code}" }
+                    // A public release can be unavailable/rate-limited on the primary HTTP route.
+                    // Only transport/status failures are eligible for the existing verified mirror.
+                    if(!res.isSuccessful) throw IOException("HTTP ${res.code}")
                     return res.body.byteStream().bounded(max)
                 }
             }
@@ -98,9 +100,9 @@ internal object GitHubSource {
         require(s.matches(Regex("[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*(/releases/(latest|tag/[A-Za-z0-9_-][A-Za-z0-9_.-]*))?")))
         return s
     }
-    fun mirrored(repo:String,tag:String):ByteArray {
+    fun mirrored(repo:String,tag:String,client:OkHttpClient=this.client):ByteArray {
         require(tag.matches(Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}")))
-        return fetch("https://cdn.jsdelivr.net/gh/${Marketplace.source(repo)}@main/packages/$tag.zip",PluginPackage.MAX)
+        return fetch("https://cdn.jsdelivr.net/gh/${Marketplace.source(repo)}@main/packages/$tag.zip",PluginPackage.MAX,client)
     }
     fun catalog(repo:String):ByteArray = try { apiCatalog(repo) } catch (_:java.io.IOException) {
         fetch("https://cdn.jsdelivr.net/gh/${Marketplace.source(repo)}@main/index.json",1024*1024)
@@ -114,18 +116,18 @@ internal object GitHubSource {
         require(metadata.getValue("encoding").jsonPrimitive.content=="base64")
         return java.util.Base64.getMimeDecoder().decode(metadata.getValue("content").jsonPrimitive.content)
     }
-    fun download(input: String): ByteArray {
+    fun download(input: String,client:OkHttpClient=this.client): ByteArray {
         val src=normalize(input)
         val repo=src.substringBefore("/releases/")
         val tag=src.substringAfter("/releases/tag/","")
         val path=if(tag.isBlank()) "latest" else "tags/$tag"
-        val response=Json.parseToJsonElement(fetch("https://api.github.com/repos/$repo/releases/$path",1024*1024).decodeToString()).jsonObject
+        val response=Json.parseToJsonElement(fetch("https://api.github.com/repos/$repo/releases/$path",1024*1024,client).decodeToString()).jsonObject
         val asset=response.getValue("assets").jsonArray.map { it.jsonObject }.single {
             it.getValue("name").jsonPrimitive.content.endsWith(".zip",true)
         }
         val url=asset.getValue("browser_download_url").jsonPrimitive.content
         require(url.startsWith("https://github.com/$repo/releases/download/",ignoreCase=true))
-        val bytes=fetch(url,PluginPackage.MAX)
+        val bytes=fetch(url,PluginPackage.MAX,client)
         require(asset["digest"]?.jsonPrimitive?.contentOrNull=="sha256:${bytes.digest()}") { "Missing or incorrect GitHub digest" }
         return bytes
     }

@@ -1,6 +1,15 @@
 {
   "app": [
     "app/src/androidTest/java/me/rerere/rikkahub/data/ai/mcp/McpDiscoveryLifecycleTest.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/data/db/dao/UsageRecordDAOTest.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/data/db/fts/MessageFtsManagerTest.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/data/db/migrations/Migration_11_12_Test.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/data/db/migrations/Migration_30_31_Test.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/data/db/migrations/Migration_32_33_Test.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/data/db/migrations/Migration_34_35_Test.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/data/repository/ConversationRepositoryLoneSurrogateTest.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/data/repository/MediaCreationRepositoryTest.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/data/repository/MessageIndexCorruptionTest.kt",
     "app/src/androidTest/java/me/rerere/rikkahub/data/sync/BackupManagerTest.kt",
     "app/src/androidTest/java/me/rerere/rikkahub/data/sync/DatabaseBackupTest.kt",
     "app/src/androidTest/java/me/rerere/rikkahub/ui/pages/chat/DrawerUpdateVisibilityTest.kt",

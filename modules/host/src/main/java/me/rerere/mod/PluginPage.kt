@@ -58,6 +58,8 @@ object PluginBootstrap {
     }
 }
 
+private data class PermissionScreen(val row:PluginRow?,val edit:PermissionEdit)
+
 private data class Candidate(val bytes:ByteArray,val origin:String?,val spec:PluginManifest,val updating:String?,val catalog:Boolean,val converted:Boolean)
 
 @Composable
@@ -116,6 +118,7 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
     var modal by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<Candidate?>(null) }
+    var permissionScreen by remember { mutableStateOf<PermissionScreen?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope=rememberCoroutineScope()
     val snack=remember { SnackbarHostState() }
@@ -126,6 +129,7 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
         scope.launch {
             try { operation() }
             catch (e:CancellationException) { throw e }
+            catch (_:PermissionEditConflict) { scope.launch { snack.showSnackbar(context.getString(R.string.mod_policy_stale)) } }
             catch (_:CompatiblePackage.Unsupported) { scope.launch { snack.showSnackbar(context.getString(R.string.mod_compat_unsupported)) } }
             catch (_:Exception) { scope.launch { snack.showSnackbar(context.getString(R.string.mod_invalid)) } }
             finally { busy=false }
@@ -158,8 +162,10 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if(uri!=null) inspect(null,null,localZip=true) { requireNotNull(context.contentResolver.openInputStream(uri)).use { it.bounded(PluginPackage.MAX) } }
     }
-    if (modal=="permissions") {
-        PermissionPage(lib,row,{modal=""}) { next->modify { lib.runtime.permissions.replace(next) } }
+    permissionScreen?.let { screen ->
+        PermissionPage(screen.row,screen.edit.rule,{permissionScreen=null}) { rule ->
+            modify { lib.savePermissionEdit(screen.edit,rule) }
+        }
         return
     }
     if(market!=null) {
@@ -176,7 +182,13 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
         LargeFlexibleTopAppBar(title={Text(row?.spec?.name ?: stringResource(R.string.mod_plugins),maxLines=1,overflow=TextOverflow.Ellipsis)},
             navigationIcon={PluginBack { if(row==null) back() else selected=null }},
             scrollBehavior=scroll,
-            actions={TextButton(onClick={modal="permissions"},enabled=!busy,modifier=Modifier.testTag("permissions")) { Text(stringResource(R.string.mod_permissions)) }})
+            actions={TextButton(onClick={
+                val target=row
+                if(selected!=null && target==null) scope.launch { snack.showSnackbar(context.getString(R.string.mod_policy_stale)) }
+                else try { permissionScreen=PermissionScreen(target,lib.beginPermissionEdit(target?.subject)) }
+                catch (_:PermissionEditConflict) { scope.launch { snack.showSnackbar(context.getString(R.string.mod_policy_stale)) } }
+                catch (_:Exception) { scope.launch { snack.showSnackbar(context.getString(R.string.mod_invalid)) } }
+            },enabled=!busy,modifier=Modifier.testTag("permissions")) { Text(stringResource(R.string.mod_permissions)) }})
     },
         snackbarHost={ SnackbarHost(snack) }) { pad ->
         key(selected) { LazyColumn(Modifier.padding(pad).fillMaxSize().testTag("plugins"),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -321,17 +333,16 @@ internal fun PluginManager(lib:PluginLibrary,back:()->Unit) {
 }
 
 @Composable
-private fun PermissionPage(lib:PluginLibrary,row:PluginRow?,close:()->Unit,save:(Policy)->Unit) {
-    val base=remember { lib.runtime.permissions.snapshot() }
+private fun PermissionPage(row:PluginRow?,initial:Rule,close:()->Unit,save:(Rule)->Unit) {
     val key=row?.subject?.key
-    var rule by remember { mutableStateOf(if(key==null) Rule(base.mode,base.defaults) else base.plugins[key] ?: Rule()) }
+    var rule by remember { mutableStateOf(initial) }
     val names=mapOf(Choice.INHERIT to R.string.mod_inherit,Choice.ASK to R.string.mod_ask,Choice.ALLOW to R.string.mod_allow,Choice.DENY to R.string.mod_deny)
     BackHandler(onBack=close)
     val scroll=TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(modifier=Modifier.nestedScroll(scroll.nestedScrollConnection),topBar={
         LargeFlexibleTopAppBar(title={ Text(stringResource(R.string.mod_permissions)) },navigationIcon={PluginBack(close)},scrollBehavior=scroll,
             actions={TextButton(onClick={
-                save(if(key==null) base.copy(mode=checkNotNull(rule.mode),defaults=rule.choices) else base.copy(plugins=base.plugins+(key to rule)));close()
+                save(rule);close()
             }) {Text(stringResource(R.string.mod_apply))}})
     }) { pad ->
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {

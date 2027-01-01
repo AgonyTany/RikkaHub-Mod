@@ -1,0 +1,538 @@
+{
+  "sources": {
+    "terminal/src/test/java/com/termux/terminal/ByteQueueTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.ByteQueueTest",
+      "language": "java",
+      "source_sha256": "86673645a832ed66a00b7aca202b7a544027858b22cc2cdc9dbfe2a7095cf37e",
+      "selected": [
+        "com.termux.terminal.ByteQueueTest.testCompleteWrites",
+        "com.termux.terminal.ByteQueueTest.testQueueWraparound",
+        "com.termux.terminal.ByteQueueTest.testReadNonBlocking",
+        "com.termux.terminal.ByteQueueTest.testWriteNotesClosing"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/ControlSequenceIntroducerTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.ControlSequenceIntroducerTest",
+      "language": "java",
+      "source_sha256": "d693711dc56d223a56002f279b118a6a81df12427f59fa9daf05c0b0c4230665",
+      "selected": [
+        "com.termux.terminal.ControlSequenceIntroducerTest.testCsi3J",
+        "com.termux.terminal.ControlSequenceIntroducerTest.testCsiS",
+        "com.termux.terminal.ControlSequenceIntroducerTest.testCsiSGRParameters",
+        "com.termux.terminal.ControlSequenceIntroducerTest.testCsiT",
+        "com.termux.terminal.ControlSequenceIntroducerTest.testCsiX",
+        "com.termux.terminal.ControlSequenceIntroducerTest.testRepeat"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/CursorAndScreenTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.CursorAndScreenTest",
+      "language": "java",
+      "source_sha256": "e554a7a24ab5f01397f6aa2cec2549b2c5f9c47b4afe3de04d33e6fa40052989",
+      "selected": [
+        "com.termux.terminal.CursorAndScreenTest.testBackspaceAcrossWrappedLines",
+        "com.termux.terminal.CursorAndScreenTest.testClearingOfAutowrap",
+        "com.termux.terminal.CursorAndScreenTest.testCursorBack",
+        "com.termux.terminal.CursorAndScreenTest.testCursorDown",
+        "com.termux.terminal.CursorAndScreenTest.testCursorForward",
+        "com.termux.terminal.CursorAndScreenTest.testCursorHorizontalPositionAbsolute",
+        "com.termux.terminal.CursorAndScreenTest.testCursorSaveRestoreLocation",
+        "com.termux.terminal.CursorAndScreenTest.testCursorSaveRestoreTextStyle",
+        "com.termux.terminal.CursorAndScreenTest.testCursorUp",
+        "com.termux.terminal.CursorAndScreenTest.testDeleteCharacters",
+        "com.termux.terminal.CursorAndScreenTest.testDeleteLinesKeepsStyles",
+        "com.termux.terminal.CursorAndScreenTest.testInsertMode",
+        "com.termux.terminal.CursorAndScreenTest.testReportCursorPosition"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/DecSetTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.DecSetTest",
+      "language": "java",
+      "source_sha256": "3174a6edd4fa0892cdd5dba2a65919380cf3c21026771c50fdd78daf106c5db3",
+      "selected": [
+        "com.termux.terminal.DecSetTest.testBracketedPasteMode",
+        "com.termux.terminal.DecSetTest.testEnableDisableCursor",
+        "com.termux.terminal.DecSetTest.testWrapAroundMode"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/DeviceControlStringTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.DeviceControlStringTest",
+      "language": "java",
+      "source_sha256": "73f1653c3a870d5625e3dce15155f2c2bedaf34f6b6df1611eed5c21b13ad0ee",
+      "selected": [
+        "com.termux.terminal.DeviceControlStringTest.testReallyLongDeviceControlString",
+        "com.termux.terminal.DeviceControlStringTest.testReportColorsAndName",
+        "com.termux.terminal.DeviceControlStringTest.testReportKeys"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/HistoryTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.HistoryTest",
+      "language": "java",
+      "source_sha256": "6baaecd64ee2f64f5520f9136a71234acd1c8db19e1cc2532a2bb6daca285bac",
+      "selected": [
+        "com.termux.terminal.HistoryTest.testHistory",
+        "com.termux.terminal.HistoryTest.testHistoryWithScrollRegion"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/KeyHandlerTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.KeyHandlerTest",
+      "language": "java",
+      "source_sha256": "666a1930f99ef796b3b9d7b3095e697066a7ef93387e41e10395538d0316caaa",
+      "selected": [
+        "com.termux.terminal.KeyHandlerTest.testKeyCodes",
+        "com.termux.terminal.KeyHandlerTest.testTermCaps"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/LocalPtyTransportTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.LocalPtyTransportTest",
+      "language": "java",
+      "source_sha256": "7ae05c0a27e828d0d8eb80e84423207216d917915edc247fd0d1e6d0cbf8f911",
+      "selected": [
+        "com.termux.terminal.LocalPtyTransportTest.commandNameMayContainSpacesAndParentheses",
+        "com.termux.terminal.LocalPtyTransportTest.malformedStatIsIgnored",
+        "com.termux.terminal.LocalPtyTransportTest.sessionIsReadAfterCommandName",
+        "com.termux.terminal.LocalPtyTransportTest.zombiesAreNotLive"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/OperatingSystemControlTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.OperatingSystemControlTest",
+      "language": "java",
+      "source_sha256": "cf499c1b945c5b8818520427e33a21ccde7503825a433927495a4b9ec53ee101",
+      "selected": [
+        "com.termux.terminal.OperatingSystemControlTest.testReportSpecialColors",
+        "com.termux.terminal.OperatingSystemControlTest.testResetColor",
+        "com.termux.terminal.OperatingSystemControlTest.testResettingTerminalResetsColor",
+        "com.termux.terminal.OperatingSystemControlTest.testSetColor",
+        "com.termux.terminal.OperatingSystemControlTest.testSetTitle",
+        "com.termux.terminal.OperatingSystemControlTest.testSettingDynamicColors",
+        "com.termux.terminal.OperatingSystemControlTest.testTitleStack"
+      ],
+      "held": [],
+      "disabled": [
+        "com.termux.terminal.OperatingSystemControlTest.disabledTestSetClipboard"
+      ]
+    },
+    "terminal/src/test/java/com/termux/terminal/RectangularAreasTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.RectangularAreasTest",
+      "language": "java",
+      "source_sha256": "ddc73cd7fe9fdd17a609f9db114b71a84755fa8255577a54369cfda3552f381b",
+      "selected": [
+        "com.termux.terminal.RectangularAreasTest.testChangeAttributesInRectangularArea",
+        "com.termux.terminal.RectangularAreasTest.testEraseRectangularArea",
+        "com.termux.terminal.RectangularAreasTest.testFillRectangularArea",
+        "com.termux.terminal.RectangularAreasTest.testRectangularCopy",
+        "com.termux.terminal.RectangularAreasTest.testReverseAttributesInRectangularArea",
+        "com.termux.terminal.RectangularAreasTest.testSelectiveEraseInDisplay",
+        "com.termux.terminal.RectangularAreasTest.testSelectiveEraseInLine",
+        "com.termux.terminal.RectangularAreasTest.testSelectiveEraseInRectangle"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/ResizeTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.ResizeTest",
+      "language": "java",
+      "source_sha256": "844731cbaff3b476a83d974b633d1f44a171ee944a174bd75241013cb0fcbe84",
+      "selected": [
+        "com.termux.terminal.ResizeTest.testCursorPositionWhenShrinking",
+        "com.termux.terminal.ResizeTest.testHorizontalResize",
+        "com.termux.terminal.ResizeTest.testLineWrap",
+        "com.termux.terminal.ResizeTest.testResizeAfterHistoryWraparound",
+        "com.termux.terminal.ResizeTest.testResizeAfterNewlineWhenInAltBuffer",
+        "com.termux.terminal.ResizeTest.testResizeWhenHasHistory",
+        "com.termux.terminal.ResizeTest.testResizeWhenInAltBuffer",
+        "com.termux.terminal.ResizeTest.testResizeWithCombiningCharInLastColumn",
+        "com.termux.terminal.ResizeTest.testResizeWithLineWrappingContinuing",
+        "com.termux.terminal.ResizeTest.testResizeWithMoreWideChars",
+        "com.termux.terminal.ResizeTest.testResizeWithWideChars",
+        "com.termux.terminal.ResizeTest.testShrinkingInAltBuffer",
+        "com.termux.terminal.ResizeTest.testVerticalResize"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/ScreenBufferTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.ScreenBufferTest",
+      "language": "java",
+      "source_sha256": "07bd3e39c7f9a2c586b11eeec9defdda48a70bd4d7a16f70c022f2158324b1d0",
+      "selected": [
+        "com.termux.terminal.ScreenBufferTest.testBasics",
+        "com.termux.terminal.ScreenBufferTest.testBlockSet",
+        "com.termux.terminal.ScreenBufferTest.testGetSelectedText",
+        "com.termux.terminal.ScreenBufferTest.testGetSelectedTextJoinFullLines",
+        "com.termux.terminal.ScreenBufferTest.testGetWordAtLocation"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/ScrollRegionTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.ScrollRegionTest",
+      "language": "java",
+      "source_sha256": "2ba876560e3ca76135af7f841dd36e9fbe34c5b6f507fcbe4ffa33658c1800b1",
+      "selected": [
+        "com.termux.terminal.ScrollRegionTest.testBackwardIndex",
+        "com.termux.terminal.ScrollRegionTest.testDECCOLMResetsScrollMargin",
+        "com.termux.terminal.ScrollRegionTest.testForwardIndex",
+        "com.termux.terminal.ScrollRegionTest.testNELRespectsLeftMargin",
+        "com.termux.terminal.ScrollRegionTest.testScrollDownBelowScrollRegion",
+        "com.termux.terminal.ScrollRegionTest.testScrollDownWithScrollRegion",
+        "com.termux.terminal.ScrollRegionTest.testScrollOutsideVerticalRegion",
+        "com.termux.terminal.ScrollRegionTest.testScrollRegionBottom",
+        "com.termux.terminal.ScrollRegionTest.testScrollRegionDoesNotLimitCursorMovement",
+        "com.termux.terminal.ScrollRegionTest.testScrollRegionLeft",
+        "com.termux.terminal.ScrollRegionTest.testScrollRegionOnAllSides",
+        "com.termux.terminal.ScrollRegionTest.testScrollRegionResetWithOriginMode",
+        "com.termux.terminal.ScrollRegionTest.testScrollRegionRight",
+        "com.termux.terminal.ScrollRegionTest.testScrollRegionTop"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/TerminalRowTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.TerminalRowTest",
+      "language": "java",
+      "source_sha256": "8ed2ad25ae865df2157297004f3f80ec0204f7cca78483ade1b63f19021af83c",
+      "selected": [
+        "com.termux.terminal.TerminalRowTest.testAscii",
+        "com.termux.terminal.TerminalRowTest.testCrashATE145",
+        "com.termux.terminal.TerminalRowTest.testDoubleWidth",
+        "com.termux.terminal.TerminalRowTest.testDoubleWidthSurrogage",
+        "com.termux.terminal.TerminalRowTest.testInsertWideAtLastColumn",
+        "com.termux.terminal.TerminalRowTest.testNormalCharsWithDoubleDisplayWidth",
+        "com.termux.terminal.TerminalRowTest.testNormalCharsWithDoubleDisplayWidthOverlapping",
+        "com.termux.terminal.TerminalRowTest.testNormalization",
+        "com.termux.terminal.TerminalRowTest.testOneColumn",
+        "com.termux.terminal.TerminalRowTest.testOverwritingDoubleDisplayWidthWithNormalDisplayWidth",
+        "com.termux.terminal.TerminalRowTest.testOverwritingDoubleDisplayWidthWithSelf",
+        "com.termux.terminal.TerminalRowTest.testReplacementChar",
+        "com.termux.terminal.TerminalRowTest.testSimpleDiaresis",
+        "com.termux.terminal.TerminalRowTest.testStaticConstants",
+        "com.termux.terminal.TerminalRowTest.testSurrogateCharsWithNormalDisplayWidth",
+        "com.termux.terminal.TerminalRowTest.testUnicode"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/TerminalSessionTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.TerminalSessionTest",
+      "language": "java",
+      "source_sha256": "971e4d07ef3e986f22c088cd15da918e648d15ace90e9abeddfbe1b7ff4f2f60",
+      "selected": [
+        "com.termux.terminal.TerminalSessionTest.inputAfterTransportStopsTakingItDoesNotBlock",
+        "com.termux.terminal.TerminalSessionTest.inputWhileStartingIsSentOnceStarted"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/TerminalTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.TerminalTest",
+      "language": "java",
+      "source_sha256": "38d7eb30435529db79fbf082c4c74f6849e1d5bef60f340f0d3c3de212b84972",
+      "selected": [
+        "com.termux.terminal.TerminalTest.testAutomargins",
+        "com.termux.terminal.TerminalTest.testBackgroundColorErase",
+        "com.termux.terminal.TerminalTest.testBel",
+        "com.termux.terminal.TerminalTest.testCursorPositioning",
+        "com.termux.terminal.TerminalTest.testDeviceStatusReport",
+        "com.termux.terminal.TerminalTest.testLineDrawing",
+        "com.termux.terminal.TerminalTest.testMouseClick",
+        "com.termux.terminal.TerminalTest.testNormalization",
+        "com.termux.terminal.TerminalTest.testParseColor",
+        "com.termux.terminal.TerminalTest.testPaste",
+        "com.termux.terminal.TerminalTest.testReportTerminalSize",
+        "com.termux.terminal.TerminalTest.testScreen",
+        "com.termux.terminal.TerminalTest.testScrollDownInAltBuffer",
+        "com.termux.terminal.TerminalTest.testSelectGraphics",
+        "com.termux.terminal.TerminalTest.testSetCursorStyle",
+        "com.termux.terminal.TerminalTest.testSoftTerminalReset",
+        "com.termux.terminal.TerminalTest.testTab"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/TextStyleTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.TextStyleTest",
+      "language": "java",
+      "source_sha256": "fc015cea35d7bedb1099d8ee640ce0159b8e5f2406011ed7ed0d40e3475684d5",
+      "selected": [
+        "com.termux.terminal.TextStyleTest.testEncoding24Bit",
+        "com.termux.terminal.TextStyleTest.testEncodingCombinations",
+        "com.termux.terminal.TextStyleTest.testEncodingProtected",
+        "com.termux.terminal.TextStyleTest.testEncodingSingle",
+        "com.termux.terminal.TextStyleTest.testEncodingStrikeThrough"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/UnicodeInputTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.UnicodeInputTest",
+      "language": "java",
+      "source_sha256": "1db2811125113952891af88201effc4c00c73387fb4f9dbe19820f7c17e6d31a",
+      "selected": [
+        "com.termux.terminal.UnicodeInputTest.testCombiningCharacterInFirstColumn",
+        "com.termux.terminal.UnicodeInputTest.testCombiningCharacterInLastColumn",
+        "com.termux.terminal.UnicodeInputTest.testIllFormedUtf8SuccessorByteNotConsumed",
+        "com.termux.terminal.UnicodeInputTest.testOverlongUtf8Encoding",
+        "com.termux.terminal.UnicodeInputTest.testSimpleCombining",
+        "com.termux.terminal.UnicodeInputTest.testStuff",
+        "com.termux.terminal.UnicodeInputTest.testUnassignedCodePoint",
+        "com.termux.terminal.UnicodeInputTest.testWideCharOverwriting",
+        "com.termux.terminal.UnicodeInputTest.testWideCharacterDeletion",
+        "com.termux.terminal.UnicodeInputTest.testWideCharacterInLastColumn",
+        "com.termux.terminal.UnicodeInputTest.testWideCharacterWithoutWrapping"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "terminal/src/test/java/com/termux/terminal/WcWidthTest.java": {
+      "module": "terminal",
+      "owner": "com.termux.terminal.WcWidthTest",
+      "language": "java",
+      "source_sha256": "d3be57d984a8bc3e15aa3b1c2490b9438da9993df63ab89f06eb0ae76e504324",
+      "selected": [
+        "com.termux.terminal.WcWidthTest.testCombining",
+        "com.termux.terminal.WcWidthTest.testEmojis",
+        "com.termux.terminal.WcWidthTest.testHangul",
+        "com.termux.terminal.WcWidthTest.testPrintableAscii",
+        "com.termux.terminal.WcWidthTest.testSofthyphen",
+        "com.termux.terminal.WcWidthTest.testSomeNonWide",
+        "com.termux.terminal.WcWidthTest.testSomeWide",
+        "com.termux.terminal.WcWidthTest.testSomeWidthOne",
+        "com.termux.terminal.WcWidthTest.testWordJoiner"
+      ],
+      "held": [],
+      "disabled": []
+    },
+    "app/src/test/java/me/rerere/rikkahub/data/ai/tools/McpSkillToolsTest.kt": {
+      "module": "restore-journal",
+      "owner": "me.rerere.rikkahub.data.ai.tools.McpSkillToolsTest",
+      "language": "kotlin",
+      "source_sha256": "0069e892986d7da8db4851b7783cfab6d63e9f2aaa9f91125190e2b3da253aab",
+      "selected": [
+        "me.rerere.rikkahub.data.ai.tools.McpSkillToolsTest.mcp skill is loaded from its server and tagged with the origin",
+        "me.rerere.rikkahub.data.ai.tools.McpSkillToolsTest.server argument is only offered when mcp skills exist"
+      ],
+      "held": [
+        "me.rerere.rikkahub.data.ai.tools.McpSkillToolsTest.same named local and mcp skills never replace each other",
+        "me.rerere.rikkahub.data.ai.tools.McpSkillToolsTest.prompt shows the server and escapes remote metadata"
+      ],
+      "disabled": []
+    },
+    "app/src/test/java/me/rerere/rikkahub/data/model/WorkspaceStorageMountTest.kt": {
+      "module": "restore-journal",
+      "owner": "me.rerere.rikkahub.data.model.WorkspaceStorageMountTest",
+      "language": "kotlin",
+      "source_sha256": "8a55fa3619bd009d8b52cd0f7d20d2ab4dc844322ff2e75b6791cc82c5e59708",
+      "selected": [
+        "me.rerere.rikkahub.data.model.WorkspaceStorageMountTest.normalizesSharedStorageAliases",
+        "me.rerere.rikkahub.data.model.WorkspaceStorageMountTest.aliasesFollowCurrentUser"
+      ],
+      "held": [
+        "me.rerere.rikkahub.data.model.WorkspaceStorageMountTest.rejectsPathsOutsideStorage"
+      ],
+      "disabled": []
+    },
+    "app/src/test/java/me/rerere/rikkahub/data/skills/SkillValidatorTest.kt": {
+      "module": "restore-journal",
+      "owner": "me.rerere.rikkahub.data.skills.SkillValidatorTest",
+      "language": "kotlin",
+      "source_sha256": "0b8d052daa458c5e44f6448e48432ea3d5511fdffb03c94f65d74f0335523fe8",
+      "selected": [
+        "me.rerere.rikkahub.data.skills.SkillValidatorTest.valid skill returns its name",
+        "me.rerere.rikkahub.data.skills.SkillValidatorTest.missing name or description is rejected",
+        "me.rerere.rikkahub.data.skills.SkillValidatorTest.non-string name is rejected"
+      ],
+      "held": [
+        "me.rerere.rikkahub.data.skills.SkillValidatorTest.name that cannot be used as directory name is rejected"
+      ],
+      "disabled": []
+    },
+    "app/src/test/java/me/rerere/rikkahub/data/ai/tools/DocumentToolsTest.kt": {
+      "module": "restore-journal",
+      "owner": "me.rerere.rikkahub.data.ai.tools.DocumentToolsTest",
+      "language": "kotlin",
+      "source_sha256": "6cb98d91ad46f8b9db5bdf62acd9a1a697a79a0cb39f75ff4a6a456adb2d08bc",
+      "selected": [
+        "me.rerere.rikkahub.data.ai.tools.DocumentToolsTest.tool is only offered when there is a long document",
+        "me.rerere.rikkahub.data.ai.tools.DocumentToolsTest.following next offset returns the whole text",
+        "me.rerere.rikkahub.data.ai.tools.DocumentToolsTest.reading does not split surrogate pairs",
+        "me.rerere.rikkahub.data.ai.tools.DocumentToolsTest.offset past the end reports the length",
+        "me.rerere.rikkahub.data.ai.tools.DocumentToolsTest.search reports page and usable offsets",
+        "me.rerere.rikkahub.data.ai.tools.DocumentToolsTest.search matches across line breaks but not as a regex",
+        "me.rerere.rikkahub.data.ai.tools.DocumentToolsTest.search continues from next offset",
+        "me.rerere.rikkahub.data.ai.tools.DocumentToolsTest.long documents are previewed only when they can be read later",
+        "me.rerere.rikkahub.data.ai.tools.DocumentToolsTest.short documents are inlined unchanged"
+      ],
+      "held": [
+        "me.rerere.rikkahub.data.ai.tools.DocumentToolsTest.files attached after the regenerated reply are not accessible",
+        "me.rerere.rikkahub.data.ai.tools.DocumentToolsTest.unknown id lists the files and result carries the file name"
+      ],
+      "disabled": []
+    },
+    "app/src/test/java/me/rerere/rikkahub/data/ai/tools/MemoryToolsTest.kt": {
+      "module": "restore-journal",
+      "owner": "me.rerere.rikkahub.data.ai.tools.MemoryToolsTest",
+      "language": "kotlin",
+      "source_sha256": "c60056dacba2eadd4f2060a85c67c3db3e1ab87bee45cc48d32fbbcca729699a",
+      "selected": [
+        "me.rerere.rikkahub.data.ai.tools.MemoryToolsTest.a written file can be read back and edited with the returned version",
+        "me.rerere.rikkahub.data.ai.tools.MemoryToolsTest.memory_read accepts a single path string",
+        "me.rerere.rikkahub.data.ai.tools.MemoryToolsTest.a version conflict returns the latest content so the edit can be retried",
+        "me.rerere.rikkahub.data.ai.tools.MemoryToolsTest.editing a missing file points to creating it",
+        "me.rerere.rikkahub.data.ai.tools.MemoryToolsTest.ordinary numbers are not mistaken for card or ID numbers",
+        "me.rerere.rikkahub.data.ai.tools.MemoryToolsTest.memory_delete removes the file and memory_list reflects it"
+      ],
+      "held": [
+        "me.rerere.rikkahub.data.ai.tools.MemoryToolsTest.card and ID numbers are refused and nothing is written"
+      ],
+      "disabled": []
+    },
+    "app/src/test/java/me/rerere/rikkahub/data/ai/tools/PhoneUseToolTest.kt": {
+      "module": "restore-journal",
+      "owner": "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest",
+      "language": "kotlin",
+      "source_sha256": "7924c46d7c185dbd757c322903eded6ce1ab3dda9701180166fd9f430fe9514c",
+      "selected": [
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.waits for a service that is still connecting",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.observe lists elements on the grid",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.tap on element hits its center in pixels while overlays yield",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.tap by grid coordinates converts to pixels",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.scroll down moves the finger up",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.type with submit sets text then presses enter",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.action name is read from complete input only"
+      ],
+      "held": [
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.fails with guidance when the accessibility service is off",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.explains a service stopped by the system while still checked in settings",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.refuses to run while the floating window is off",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.stale element index is rejected",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.refuses to operate while this app is in the foreground except leaving it",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.blocked apps cannot be listed or opened",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.inside a blocked app nothing is read or operated but leaving works",
+        "me.rerere.rikkahub.data.ai.tools.PhoneUseToolTest.a blocked app that is visible but not on top still blocks everything"
+      ],
+      "disabled": []
+    },
+    "app/src/test/java/me/rerere/rikkahub/data/ai/tools/SkillsToolsTest.kt": {
+      "module": "restore-journal",
+      "owner": "me.rerere.rikkahub.data.ai.tools.SkillsToolsTest",
+      "language": "kotlin",
+      "source_sha256": "ae8452fc419f8586b8355d7064c9fc9b82b6b5bb737b8e55b300eeedf4ccff96",
+      "selected": [
+        "me.rerere.rikkahub.data.ai.tools.SkillsToolsTest.use_skill reads metadata directory when display name differs"
+      ],
+      "held": [
+        "me.rerere.rikkahub.data.ai.tools.SkillsToolsTest.system prompt escapes and truncates skill metadata"
+      ],
+      "disabled": []
+    },
+    "app/src/test/java/me/rerere/rikkahub/data/sync/importer/DeepSeekImporterTest.kt": {
+      "module": "restore-journal",
+      "owner": "me.rerere.rikkahub.data.sync.importer.DeepSeekImporterTest",
+      "language": "kotlin",
+      "source_sha256": "63fcbfc41c76f0051e58f20589b8d518b6b49a43f52c1d1541d2c498aaf4b5d5",
+      "selected": [
+        "me.rerere.rikkahub.data.sync.importer.DeepSeekImporterTest.imports text reasoning searches and attachments with session metadata",
+        "me.rerere.rikkahub.data.sync.importer.DeepSeekImporterTest.imports only the current branch without alternatives or other continuations",
+        "me.rerere.rikkahub.data.sync.importer.DeepSeekImporterTest.does not import descendants or attachments outside the selected branch",
+        "me.rerere.rikkahub.data.sync.importer.DeepSeekImporterTest.retains missing file names and imports documents",
+        "me.rerere.rikkahub.data.sync.importer.DeepSeekImporterTest.rejects unsupported formats and invalid parent graphs",
+        "me.rerere.rikkahub.data.sync.importer.DeepSeekImporterTest.skips empty sessions"
+      ],
+      "held": [
+        "me.rerere.rikkahub.data.sync.importer.DeepSeekImporterTest.imports only current branch textual fragments from a supplied real archive"
+      ],
+      "disabled": []
+    },
+    "app/src/test/java/me/rerere/rikkahub/data/ai/account/ChatGPTAuthTest.kt": {
+      "module": "restore-journal",
+      "owner": "me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest",
+      "language": "kotlin",
+      "source_sha256": "31ce20617d44e677f85f2b765c397c81a46df3b18a178d48d3805af87ddd4d55",
+      "selected": [
+        "me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest.consent is requested again after plan usage was declined",
+        "me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest.first sign in registers under the app name",
+        "me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest.host id is generated once per device",
+        "me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest.later sign in reuses the issued client",
+        "me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest.malformed jwt yields null payload",
+        "me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest.plan usage follows the granted scopes",
+        "me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest.preserveCredential leaves api key providers untouched",
+        "me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest.refresh keeps the refresh token when no replacement is returned",
+        "me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest.ui edits keep the stored credential and registration",
+        "me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest.validSyntheticIdTokenVerifiesMatchingRegistration"
+      ],
+      "held": [
+        "me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest.id token is verified"
+      ],
+      "disabled": []
+    },
+    "app/src/test/java/me/rerere/rikkahub/web/WebJwtTest.kt": {
+      "module": "restore-journal",
+      "owner": "me.rerere.rikkahub.web.WebJwtTest",
+      "language": "kotlin",
+      "source_sha256": "b8ba24b87feeee1b973e980dbe949d7498f830211a7d9878f6dcccd9627a6440",
+      "selected": [
+        "me.rerere.rikkahub.web.WebJwtTest.accepts tokens issued by java-jwt before the migration",
+        "me.rerere.rikkahub.web.WebJwtTest.verifies a token it signed"
+      ],
+      "held": [
+        "me.rerere.rikkahub.web.WebJwtTest.rejects wrong secret, audience and expired tokens",
+        "me.rerere.rikkahub.web.WebJwtTest.rejects tampered or malformed tokens"
+      ],
+      "disabled": []
+    },
+    "ai/src/test/java/me/rerere/ai/provider/providers/google/GoogleThoughtSignaturePartTest.kt": {
+      "module": "ai",
+      "owner": "me.rerere.ai.provider.providers.google.GoogleThoughtSignaturePartTest",
+      "language": "kotlin",
+      "source_sha256": "cb83a541a99349230a9b512ec2cab23796bc331b14b48b8168f1cfc8be58d837",
+      "selected": [
+        "me.rerere.ai.provider.providers.google.GoogleThoughtSignaturePartTest.non-stream signature-only part attaches to the preceding text",
+        "me.rerere.ai.provider.providers.google.GoogleThoughtSignaturePartTest.stream signature-only part attaches to open reasoning",
+        "me.rerere.ai.provider.providers.google.GoogleThoughtSignaturePartTest.stream signature-only part attaches to the preceding text",
+        "me.rerere.ai.provider.providers.google.GoogleThoughtSignaturePartTest.stream signature-only part does not overwrite an existing signature",
+        "me.rerere.ai.provider.providers.google.GoogleThoughtSignaturePartTest.stream unknown part is skipped"
+      ],
+      "held": [
+        "me.rerere.ai.provider.providers.google.GoogleThoughtSignaturePartTest.search trace replays every signature in the next request"
+      ],
+      "disabled": []
+    }
+  },
+  "java_helpers": {
+    "terminal/src/test/java/com/termux/terminal/TerminalTestCase.java": "a00cf88b9c58239c788540dc723e962553e7f23ebfc7dba15f76d8f2feb1fce8"
+  }
+}

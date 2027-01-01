@@ -39,7 +39,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs:
       v: ${{ steps.latest.outputs.v }}
       sha: ${{ steps.latest.outputs.sha }}
@@ -47,7 +47,7 @@ jobs:
       code: ${{ steps.latest.outputs.code }}
       operation: ${{ steps.latest.outputs.operation }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - id: latest
@@ -61,11 +61,13 @@ jobs:
           DRAFT_RUN_ID: ${{ inputs.draft_run_id }}
           PROOF_ARTIFACT_ID: ${{ inputs.proof_artifact_id }}
           PROOF_DIGEST: ${{ inputs.proof_digest }}
-        run: python3 tools/resolve.py
+        run: |
+          python3 tools/toolchain.py workflow
+          python3 tools/resolve.py
   build:
     needs: [check, device]
     if: needs.check.result == 'success' && needs.device.result == 'success' && needs.check.outputs.v != '' && needs.check.outputs.operation != 'publish'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     env:
       V: ${{ needs.check.outputs.v }}
       VERSION: ${{ needs.check.outputs.version }}
@@ -73,48 +75,57 @@ jobs:
       UPSTREAM_SHA: ${{ needs.check.outputs.sha }}
       OPERATION: ${{ needs.check.outputs.operation }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: rikkahub/rikkahub
           ref: ${{ needs.check.outputs.sha }}
           path: src
           persist-credentials: false
       - name: Test integration contracts and assemble source tree
+        id: build_integration
         run: |
-          set -eu
-          python3 -m unittest discover -s tests -v
+          set -euo pipefail
+          python3 -m unittest discover -s tests -v 2>&1 | tee "$RUNNER_TEMP/rikka-ci-python.log"
           python3 tools/prepare.py src "$V" "$UPSTREAM_SHA"
           python3 tools/verify.py src "$VERSION"
+          python3 tools/device-backup-rules.py src
+          python3 tools/toolchain.py source src
           if [ "$OPERATION" = draft ]; then
             python3 tools/release_assets.py stamp-source --directory src --version "$VERSION" --code "$CODE" --upstream-sha "$UPSTREAM_SHA" --candidate "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"
             tar --exclude=.git -C src -czf source.tar.gz .
           fi
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
-          java-version: '21'
-      - uses: pnpm/action-setup@v4
+          java-version: '21.0.13+2'
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
-          version: 11
-      - uses: actions/setup-node@v4
+          version: '11.29.2'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
+          node-version: '22.24.0'
+      - name: Verify observed ordinary build toolchain
+        run: python3 tools/toolchain.py runtime
       - working-directory: src
+        id: build_execution
         run: |
+          set -euo pipefail
           (cd web-ui && pnpm install --frozen-lockfile)
           chmod +x gradlew
           ./gradlew :mod:plugin-api:testDebugUnitTest :mod:plugin-core:testDebugUnitTest :mod:plugin-runtime:testDebugUnitTest :mod:host:testDebugUnitTest assembleGithubRelease
           python3 ../tools/test_reports.py --run-selected .
           python3 ../tools/test_reports.py .
-          python3 ../tools/regression-fixtures/run.py .
+          python3 ../tools/regression-fixtures/run.py . 2>&1 | tee "$RUNNER_TEMP/rikka-ci-supplemental.log"
+          python3 ../tools/toolchain.py resolved
           cp app/build/outputs/apk/github/release/*-arm64-v8a-release*.apk ../unsigned.apk
       - name: Verify package and release identity
+        id: build_identity
         run: |
           set -eu
-          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
           "$aapt" dump badging unsigned.apk > badging.txt
           grep -F "package: name='me.rerere.rikkahub'" badging.txt | grep -F "versionName='$VERSION'"
           grep -Fx "native-code: 'arm64-v8a'" badging.txt
@@ -133,14 +144,14 @@ jobs:
           android_jar=$(find "$ANDROID_HOME/platforms" -name android.jar | sort -V | tail -1)
           RIKKA_TRIAL_REAL_TESTS=1 RIKKA_TRIAL_BUILD_TOOLS="$build_tools" RIKKA_TRIAL_ANDROID_JAR="$android_jar" python3 -m unittest discover -s tests -p test_trial_package.py -v
           python3 tools/trial_package.py seal --unsigned unsigned.apk --output trial.zip.age --recipient "$TRIAL_RECIPIENT" --build-tools "$build_tools" --expected-sha "$EXPECTED_SHA" --expected-version "$EXPECTED_VERSION"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/plugins' && github.repository == 'AgonyTany/RikkaHub-Mod' && github.actor == 'AgonyTany' && github.triggering_actor == 'AgonyTany' && github.run_attempt == 1 && needs.check.outputs.operation == 'trial'
         with:
           name: encrypted-trial-${{ github.run_id }}
           path: trial.zip.age
           if-no-files-found: error
           retention-days: 2
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'AgonyTany/RikkaHub-Mod' && github.actor == 'AgonyTany' && github.triggering_actor == 'AgonyTany' && github.run_attempt == 1 && needs.check.outputs.operation == 'draft'
         with:
           name: draft-input-${{ github.run_id }}
@@ -149,53 +160,100 @@ jobs:
             source.tar.gz
           if-no-files-found: error
           retention-days: 2
+      - name: Collect build CI evidence
+        id: build_evidence
+        if: always() && !cancelled() && needs.check.outputs.operation == 'verify'
+        env:
+          CI_INTEGRATION_RESULT: ${{ steps.build_integration.outcome }}
+          CI_EXECUTION_RESULT: ${{ steps.build_execution.outcome }}
+          CI_PACKAGE_RESULT: ${{ steps.build_identity.outcome }}
+        run: python3 tools/ci_evidence.py --kind build --source src --runner-temp "$RUNNER_TEMP" --output "$RUNNER_TEMP/ci-evidence/build"
+      - name: Upload build CI evidence (whitelist)
+        if: always() && !cancelled() && needs.check.outputs.operation == 'verify' && steps.build_evidence.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-evidence-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-evidence/build/build.json
+          if-no-files-found: error
+          retention-days: 14
   device:
     timeout-minutes: 50
     needs: check
     if: needs.check.outputs.v != '' && needs.check.outputs.operation != 'publish'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     env:
       V: ${{ needs.check.outputs.v }}
       VERSION: ${{ needs.check.outputs.version }}
       UPSTREAM_SHA: ${{ needs.check.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: rikkahub/rikkahub
           ref: ${{ needs.check.outputs.sha }}
           path: src
           persist-credentials: false
       - name: Test integration contracts and assemble source tree
+        id: device_integration
         run: |
-          python3 -m unittest discover -s tests -v
+          set -euo pipefail
+          python3 -m unittest discover -s tests -v 2>&1 | tee "$RUNNER_TEMP/rikka-ci-python.log"
           python3 tools/prepare.py src "$V" "$UPSTREAM_SHA"
           python3 tools/verify.py src "$VERSION"
-      - uses: actions/setup-java@v4
+          python3 tools/device-backup-rules.py src
+          python3 tools/toolchain.py source src
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
-          java-version: '21'
-      - uses: pnpm/action-setup@v4
+          java-version: '21.0.13+2'
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
-          version: 11
-      - uses: actions/setup-node@v4
+          version: '11.29.2'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
+          node-version: '22.24.0'
+      - name: Verify observed ordinary build toolchain
+        run: python3 tools/toolchain.py runtime
       - name: Prepare locked web assets for the real debug-app display tests
         working-directory: src/web-ui
         run: pnpm install --frozen-lockfile
       - name: Run device regression and actual display fixtures on Android emulator
+        id: device_execution
         working-directory: src
         run: chmod +x gradlew && bash ../tools/device-test.sh
+      - name: Verify resolved SQLite and record real emulator revisions
+        run: python3 tools/toolchain.py resolved --device
       - name: Upload validated synthetic display screenshots only
-        uses: actions/upload-artifact@v4
+        id: display_upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: synthetic-display-proof-${{ github.run_id }}
           path: ${{ runner.temp }}/display-proof/*.png
           if-no-files-found: error
           retention-days: 2
+      - name: Collect device CI evidence
+        id: device_evidence
+        if: always() && !cancelled() && needs.check.outputs.operation == 'verify'
+        env:
+          CODE: ${{ needs.check.outputs.code }}
+          CI_INTEGRATION_RESULT: ${{ steps.device_integration.outcome }}
+          CI_EXECUTION_RESULT: ${{ steps.device_execution.outcome }}
+          CI_DISPLAY_UPLOAD_RESULT: ${{ steps.display_upload.outcome }}
+        run: python3 tools/ci_evidence.py --kind device --source src --runner-temp "$RUNNER_TEMP" --output "$RUNNER_TEMP/ci-evidence/device"
+      - name: Upload device CI evidence (whitelist)
+        if: always() && !cancelled() && needs.check.outputs.operation == 'verify' && steps.device_evidence.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-evidence-device-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ci-evidence/device/device.json
+            ${{ runner.temp }}/ci-evidence/device/display-narrow-zh-light.png
+            ${{ runner.temp }}/ci-evidence/device/display-narrow-en-dark.png
+            ${{ runner.temp }}/ci-evidence/device/display-wide-en-dark.png
+          if-no-files-found: error
+          retention-days: 14
   draft:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'AgonyTany/RikkaHub-Mod' && github.actor == 'AgonyTany' && github.triggering_actor == 'AgonyTany' && github.run_attempt == 1 && needs.check.outputs.operation == 'draft'
     needs: [check, build, device]

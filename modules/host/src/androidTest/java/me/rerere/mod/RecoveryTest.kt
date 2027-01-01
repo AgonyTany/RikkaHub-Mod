@@ -58,9 +58,17 @@ class RecoveryTest {
             Recovery.resume(app,safe);assertFalse(Recovery.blocked(app));assertTrue(reg.catalog().entries.isEmpty())
             val exception=IllegalArgumentException("password=fixture-password",IllegalStateException("fixture-cause"))
             exception.stackTrace=Array(600){StackTraceElement("demo","method$it","Demo.kt",it)}
-            val preview=CrashReport.persist(app,"main",exception);assertTrue(preview.contains("fixture-cause"))
+            val preview=CrashReport.persist(app,"main",exception)
+            assertTrue(preview.contains("Root cause: java.lang.IllegalStateException"));assertFalse(preview.contains("fixture-cause"))
+            assertEquals(preview,CrashReport.safePreview(app,preview))
             val destination=File(dir,"export.txt");CrashReport.export(app,Uri.fromFile(destination),preview)
-            val full=destination.readText();assertTrue(full.length>8000);assertTrue(full.contains("method599"));assertFalse(full.contains("fixture-password"))
+            val full=destination.readText();assertTrue(full.length>8000);assertTrue(full.contains("method599"));assertFalse(full.contains("fixture-password"));assertFalse(full.contains("fixture-cause"))
+            val old="Root cause: java.lang.IllegalStateException: ordinary external diagnostic body"
+            val sanitized=CrashReport.safePreview(app,old)
+            assertNotNull(sanitized);assertFalse(checkNotNull(sanitized).contains("ordinary external diagnostic body"))
+            val omitted=File(dir,"legacy.txt");CrashReport.export(app,Uri.fromFile(omitted),old)
+            assertFalse(omitted.readText().contains("ordinary external diagnostic body"))
+            assertTrue(omitted.readText().contains("omitted for privacy"))
         } finally { Recovery.release(app);dir.deleteRecursively() }
     }
 }

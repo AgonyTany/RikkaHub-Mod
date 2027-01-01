@@ -27,10 +27,10 @@ class DeviceReportsTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return reports.verify(root)
     def test_all_original_and_new_device_tests_required(self):
-        self.assertEqual(90,sum(map(len,reports.REQUIRED.values())))
-        self.assertEqual(4,len(reports.REQUIRED['plugin-runtime']))
-        self.assertEqual(36,len(reports.REQUIRED['host']))
-        self.assertEqual(23,len(reports.REQUIRED['app']))
+        self.assertEqual(124,sum(map(len,reports.REQUIRED.values())))
+        self.assertEqual(5,len(reports.REQUIRED['plugin-runtime']))
+        self.assertEqual(41,len(reports.REQUIRED['host']))
+        self.assertEqual(51,len(reports.REQUIRED['app']))
         self.assertEqual(27,len(reports.REQUIRED['speech']))
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);self.fixture(root)
@@ -65,6 +65,61 @@ class DeviceReportsTest(unittest.TestCase):
                     self.assertEqual(1,len(matching))
                     suite.remove(matching[0]);xml.write(path)
                     self.assertTrue(self.checked(root))
+
+    def test_new_policy_and_market_device_cases_cannot_be_missing(self):
+        cases = {
+            "plugin-runtime": [
+                "me.rerere.mod.runtime.PolicyRecoveryTest.deviceCopiedPolicyIsUntrustedButLocallyMarkedPolicyStillWorks"
+            ],
+            "host": [
+                "me.rerere.mod.PermissionEditorUiTest.openEditorKeepsOriginalSubjectWhenPackageChangesAndRejectsSave",
+                "me.rerere.mod.PermissionEditorUiTest.legacySystemCopyOfEnabledPluginAndPolicyRequiresReviewAndRemainsPaused",
+                "me.rerere.mod.MarketSourceUiTest.sourceDeleteAndReaddCanBeQueuedBeforeFirstCommit",
+                "me.rerere.mod.MarketSourceUiTest.lateCatalogAndSourceEditCannotReplaceNewerSelection",
+                "me.rerere.mod.MarketSourceUiTest.failedSourceEditPreservesInputAndCanRetryWithoutReentry"
+            ]
+        }
+        self.assertEqual({k:len(v) for k,v in cases.items()},{'plugin-runtime':1,'host':5})
+        for module,identities in cases.items():
+            self.assertTrue(set(identities)<=set(reports.REQUIRED[module]))
+            for identity in identities:
+                with self.subTest(module=module,identity=identity),tempfile.TemporaryDirectory() as directory:
+                    root=Path(directory);self.fixture(root)
+                    path=root/reports.REPORT_ROOTS[module]/'TEST-fixture.xml'
+                    xml=ET.parse(path);suite=xml.getroot()
+                    matching=[case for case in suite if case.get('classname')+'.'+case.get('name')==identity]
+                    self.assertEqual(1,len(matching))
+                    suite.remove(matching[0]);xml.write(path)
+                    self.assertTrue(self.checked(root))
+
+    def test_reviewed_nine_isolated_app_device_classes_require_every_identity(self):
+        import hashlib
+        expected = {
+            "me.rerere.rikkahub.data.db.dao.UsageRecordDAOTest": 1,
+            "me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest": 3,
+            "me.rerere.rikkahub.data.db.migrations.Migration_11_12_Test": 7,
+            "me.rerere.rikkahub.data.db.migrations.Migration_30_31_Test": 1,
+            "me.rerere.rikkahub.data.db.migrations.Migration_32_33_Test": 2,
+            "me.rerere.rikkahub.data.db.migrations.Migration_34_35_Test": 1,
+            "me.rerere.rikkahub.data.repository.ConversationRepositoryLoneSurrogateTest": 5,
+            "me.rerere.rikkahub.data.repository.MediaCreationRepositoryTest": 7,
+            "me.rerere.rikkahub.data.repository.MessageIndexCorruptionTest": 1
+        }
+        ids=sorted(i for i in reports.REQUIRED['app'] if i.rsplit('.',1)[0] in expected)
+        self.assertEqual(expected,{owner:sum(i.startswith(owner+'.') for i in ids) for owner in expected})
+        self.assertEqual(28,len(ids))
+        self.assertEqual('48af3d46b66d4afec696d2ae3701a6980e78b3836b23580c47a874f29e996882',hashlib.sha256(('\n'.join(ids)+'\n').encode()).hexdigest())
+        owners={Path(p).stem for p in reports.SOURCE_FILES['app']}
+        self.assertTrue(all(owner.rsplit('.',1)[-1] in owners for owner in expected))
+        for identity in ids:
+            with self.subTest(identity=identity),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);self.fixture(root)
+                path=root/reports.REPORT_ROOTS['app']/'TEST-fixture.xml'
+                xml=ET.parse(path);suite=xml.getroot()
+                matching=[case for case in suite if case.get('classname')+'.'+case.get('name')==identity]
+                self.assertEqual(1,len(matching))
+                suite.remove(matching[0]);xml.write(path)
+                self.assertTrue(self.checked(root))
 
     def test_missing_or_changed_parameter_label_fails_even_with_equal_count(self):
         for mutation in ('absent','wrong-label','duplicate'):

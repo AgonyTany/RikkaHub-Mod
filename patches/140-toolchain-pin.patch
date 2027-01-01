@@ -1,0 +1,41 @@
+diff --git a/gradle/wrapper/gradle-wrapper.properties b/gradle/wrapper/gradle-wrapper.properties
+--- a/gradle/wrapper/gradle-wrapper.properties
++++ b/gradle/wrapper/gradle-wrapper.properties
+@@ -4,5 +4,6 @@
+ distributionUrl=https\://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+ networkTimeout=10000
+ validateDistributionUrl=true
++distributionSha256Sum=bbaeb2fef8710818cf0e261201dab964c572f92b942812df0c3620d62a529a01
+ zipStoreBase=GRADLE_USER_HOME
+ zipStorePath=wrapper/dists
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -54,7 +54,7 @@
+ ktor = "3.6.3"
+ jmdns = "3.6.5"
+ slf4j = "2.0.20"
+-sqlite-android = "-SNAPSHOT"
++sqlite-android = "80cedc8888"
+ termux = "0.118.0"
+ jsch = "2.28.10"
+ bouncycastle = "1.87"
+diff --git a/settings.gradle.kts b/settings.gradle.kts
+--- a/settings.gradle.kts
++++ b/settings.gradle.kts
+@@ -26,6 +26,15 @@
+     repositories {
+         google()
+         mavenCentral()
++        exclusiveContent {
++            forRepository {
++                maven {
++                    name = "RikkaPinnedSqlite"
++                    url = uri("https://jitpack.io")
++                }
++            }
++            filter { includeModule("com.github.rikkahub", "sqlite-android") }
++        }
+         maven("https://jitpack.io")
+         mavenLocal()
+     }

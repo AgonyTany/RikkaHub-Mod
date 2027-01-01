@@ -16,7 +16,10 @@ def manifest(v, repo, upstream, size):
     version = f"{v}.{BASE['revision']}"
     name = f'RikkaHub-Mod-{version}-arm64-v8a.apk'
     url = f'https://github.com/{repo}/releases/download/v{version}/{name}'
-    return dict(version=version,publishedAt=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+    # The compatible wire field is sealed before draft creation.  It records
+    # asset preparation, not GitHub's later public release published_at.
+    prepared_at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    return dict(version=version,publishedAt=prepared_at,
                 changelog=text, downloads=[dict(name=name,size=f'{size/1048576:.1f} MB',url=url)])
 
 if __name__ == '__main__':

@@ -28,6 +28,13 @@ python3 tools/release_assets.py prepare --directory "$ASSETS" \
 
 使用真实 `aapt`、`apksigner verify --verbose --print-certs` 确认包名、版本名、版本号、仅 arm64-v8a、唯一允许的证书指纹及有效 v2/v3 签名；签名后的非 JAR 签名元数据 ZIP 载荷逐项与未签名构建一致。若某个打包/签名工具无法验证，立即拒绝。SHA 校验不替代 APK 签名验证。原版独立的 `update.json` 必须与 `legacy.json` 原始字节一致；`original.json` 必须含正确版本、规范 UTC 时间、本版说明及唯一正确 APK 名称/地址/大小，不接受重复键。
 
+**时间语义（兼容既有字段）**
+
+- `original.json` 的 `publishedAt`：草稿资产准备时间（`tools/manifest.py` 生成该不可变资产时的 UTC 时刻），不是上游发布时间，也不是本版正式公开时间。
+- GitHub 已公开 Release API 的 `published_at`：实际公开发布时间，可能明显晚于草稿资产准备时间；草稿尚未公开时不存在可靠的实际公开时刻。
+- 应用优先从 GitHub Release API 读取实际公开时间；备用 JSON（正式 Release 资产、raw、CDN 镜像）为兼容旧客户端仍沿用 `publishedAt`，只能提供已封存的准备时间，不保证与 API 时间一致。更新详情当前直接展示日期，并不标注来源；不能据备用日期推定准确的对外发布时间。
+- 保留既有 JSON 字段与校验格式，原版/旧通道行为不变。`original.json` 封存后不改写，否则原草稿 proof、资产 SHA256 和镜像的字节一致性将失效。以 GitHub 已公开 Release 记录确认真实发布时间，不靠重新生成草稿元数据、签名或发布动作补写这一字段。
+
 生成 `release-assets.json`（包含候选、run ID、上游、包、ABI、版本、签名指纹及四件实际产物大小/SHA256）和 `SHA256SUMS`（精确覆盖另外五件，不自包含）。不得使用旧的 manifest 或额外资产、重复文件、缺失文件、其他候选或版本。不能将尚未验证的本地文件夹当作已经可发布。
 
 - 初次 `verify-draft`: 与 `prepare` 相同身份参数（包括原构建 `--run-id` 和独立 `--reference-source`），加 `--release-id <数字ID>`、两个验证工具路径及 `--proof-out release-readback-proof.json`，不传 `--unsigned`。目录为完整已封存6件。另行创建/上传草稿后才调用；真实远端6件全部下载、本地复验、独立源树及前后快照通过后才独占写入 proof，不允许覆盖，不作为第7个 release asset。

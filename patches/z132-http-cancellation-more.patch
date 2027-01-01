@@ -243,84 +243,6 @@ index 0000000..1b209c1
 +        }finally{client.dispatcher.executorService.shutdown();client.connectionPool.evictAll()}
 +    }
 +}
-diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt
-index 4d06b39..db3fbfa 100644
---- a/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt
-+++ b/app/src/main/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManager.kt
-@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
- import kotlinx.coroutines.Job
- import kotlinx.coroutines.NonCancellable
- import kotlinx.coroutines.async
-+import kotlinx.coroutines.currentCoroutineContext
-+import kotlinx.coroutines.ensureActive
- import kotlinx.coroutines.delay
- import kotlinx.coroutines.flow.MutableStateFlow
- import kotlinx.coroutines.flow.StateFlow
-@@ -23,7 +25,7 @@ import me.rerere.ai.provider.ChatGPTLoginMethod
- import me.rerere.ai.provider.ChatGPTRegistration
- import me.rerere.ai.provider.OAuthCredential
- import me.rerere.ai.provider.ProviderSetting
--import me.rerere.common.http.await
-+import me.rerere.common.http.awaitConsumed
- import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
- import me.rerere.oauth.OAuthCallback
- import me.rerere.oauth.OAuthHttpClient
-@@ -211,8 +213,10 @@ class ProviderAccountManager(
-         findAccount(setting.id)?.credential
-             ?.takeUnless { it.needsRefresh(rejectedAccessToken) }
-             ?.let { return it }
-+        val requester = currentCoroutineContext()[Job]
-+        requester?.ensureActive()
-         return appScope.async(Dispatchers.IO) {
--            refreshIfNeeded(setting, rejectedAccessToken)
-+            refreshIfNeeded(setting, rejectedAccessToken, requester)
-         }.await()
-     }
- 
-@@ -222,12 +226,16 @@ class ProviderAccountManager(
-     private suspend fun refreshIfNeeded(
-         setting: ProviderSetting.Account,
-         rejectedAccessToken: String?,
-+        requester: Job?,
-     ): OAuthCredential {
-         return refreshLock(setting.id).withLock {
-             val latest = findAccount(setting.id) ?: setting
-             val credential = latest.credential ?: error("${latest.name}: not signed in")
-             if (!credential.needsRefresh(rejectedAccessToken)) return@withLock credential
- 
-+            // A cancelled waiter must not initiate a new rotation when it finally gets the lock.
-+            // An already dispatched refresh continues under appScope and persists as before.
-+            requester?.ensureActive()
-             val refreshToken = credential.refreshToken
-                 ?: error("${latest.name}: session expired, please sign in again")
-             val refreshed = try {
-@@ -392,7 +400,7 @@ class ProviderAccountManager(
- 
-     private suspend fun fetchChatGPTJwks(): JsonObject {
-         val request = Request.Builder().url(ChatGPTAuth.JWKS_URL).header("Accept", "application/json").build()
--        return client.newCall(request).await().use { response ->
-+        return client.newCall(request).awaitConsumed { response ->
-             check(response.isSuccessful) { "Failed to fetch signing keys: HTTP ${response.code}" }
-             JsonInstant.parseToJsonElement(response.body.string()).jsonObject
-         }
-@@ -425,11 +433,14 @@ class ProviderAccountManager(
-             .header("Authorization", "Bearer ${credential.accessToken}")
-             .header("Accept", "application/json")
-             .build()
--        client.newCall(request).await().use { response ->
--            if (!response.isSuccessful) return@use null
-+        client.newCall(request).awaitConsumed { response ->
-+            if (!response.isSuccessful) return@awaitConsumed null
-             JsonInstant.parseToJsonElement(response.body.string()).jsonObject.claimString("email")
-         }
--    }.onFailure { Log.w(TAG, "Failed to fetch Grok userinfo", it) }.getOrNull()
-+    }.onFailure {
-+        if (it is CancellationException) throw it
-+        Log.w(TAG, "Failed to fetch Grok userinfo", it)
-+    }.getOrNull()
- 
-     private suspend fun updateAccount(
-         providerId: Uuid,
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/mcp/McpOAuthCoordinator.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/mcp/McpOAuthCoordinator.kt
 index b2f92c0..fbeeeb4 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/ai/mcp/McpOAuthCoordinator.kt
@@ -684,7 +606,7 @@ index ec82fff..59a9e0d 100644
      }
  
 diff --git a/app/src/test/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManagerTest.kt b/app/src/test/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManagerTest.kt
-index 38ba354..5fdc7c1 100644
+index 38ba354b92e08d604d12c044acc7f7972f8c5420..510de7dbcba45fc3f65006427a7e8efa1f258af3 100644
 --- a/app/src/test/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManagerTest.kt
 +++ b/app/src/test/java/me/rerere/rikkahub/data/ai/account/ProviderAccountManagerTest.kt
 @@ -7,6 +7,9 @@ import kotlinx.coroutines.Dispatchers
@@ -697,15 +619,32 @@ index 38ba354..5fdc7c1 100644
  import kotlinx.coroutines.flow.first
  import kotlinx.coroutines.flow.map
  import kotlinx.coroutines.job
-@@ -42,6 +45,7 @@ import java.io.File
+@@ -14,6 +17,7 @@ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.runBlocking
+ import kotlinx.coroutines.withContext
+ import kotlinx.coroutines.withTimeout
++import me.rerere.ai.provider.ChatGPTLoginMethod
+ import me.rerere.ai.provider.ChatGPTRegistration
+ import me.rerere.ai.provider.OAuthCredential
+ import me.rerere.ai.provider.ProviderSetting
+@@ -42,6 +46,8 @@ import java.io.File
  import java.util.concurrent.CopyOnWriteArrayList
  import java.util.concurrent.CountDownLatch
  import java.util.concurrent.TimeUnit
 +import java.util.concurrent.atomic.AtomicInteger
++import kotlin.uuid.Uuid
  
  class ProviderAccountManagerTest {
      @get:Rule
-@@ -125,6 +129,60 @@ class ProviderAccountManagerTest {
+@@ -57,6 +63,7 @@ class ProviderAccountManagerTest {
+     private val requestArrived = CountDownLatch(1)
+     private val release = CountDownLatch(1)
+     private val client = OkHttpClient.Builder()
++        .dns { error("Unexpected DNS in account fixture") }
+         .addInterceptor { chain ->
+             requests += chain.request()
+             requestArrived.countDown()
+@@ -125,6 +132,60 @@ class ProviderAccountManagerTest {
          assertEquals("account", saved?.accountId)
      }
  
@@ -766,6 +705,162 @@ index 38ba354..5fdc7c1 100644
      @Test
      fun `refresh result is dropped if the user signs out meanwhile`() = runBlocking {
          val store = createStore()
+@@ -156,7 +217,7 @@ class ProviderAccountManagerTest {
+         subject: String = "account",
+         revokeCode: Int = 200,
+         tokenCode: Int = 200,
+-    ) = OkHttpClient.Builder().addInterceptor { chain ->
++    ) = OkHttpClient.Builder().dns { error("Unexpected DNS in account fixture") }.addInterceptor { chain ->
+         val request = chain.request().also { requests += it }
+         val idToken = signer.sign(
+             """{"iss":"https://auth.openai.com","aud":"$clientId","nonce":"nonce","sub":"$subject",
+@@ -339,4 +400,146 @@ class ProviderAccountManagerTest {
+         assertNull(saved.credential)
+         assertEquals(provider.registration, saved.registration)
+     }
++
++
++    private suspend fun SettingsStore.setFixtureAccount(account:ProviderSetting.ChatGPT) {
++        update { old -> old.copy(providers=old.providers.map { if(it.id==account.id) account else it }) }
++    }
++    private fun SettingsStore.fixtureAccount()=settingsFlow.value.providers.single { it.id==provider.id } as ProviderSetting.ChatGPT
++
++    @Test fun staleRouteOrAccountSnapshotCannotBorrowCurrentCredentials()=runBlocking {
++        val store=createStore()
++        val manager=ProviderAccountManager(store,appScope,authServer())
++        val official=provider.copy(credential=provider.credential!!.copy(expiresAt=0))
++        val codex=official.copy(loginMethod=ChatGPTLoginMethod.CODEX,credential=OAuthCredential("fixture-c","fixture-r-c",accountId="fixture-c"))
++        val second=official.copy(registration=ChatGPTRegistration("fixture-client-b","fixture-b"),
++            credential=OAuthCredential("fixture-b","fixture-r-b",accountId="fixture-b"))
++        store.setFixtureAccount(codex)
++        assertTrue(runCatching { manager.getCredential(official,null) }.isFailure)
++        assertEquals(codex.credential,manager.getCredential(codex,null))
++        store.setFixtureAccount(second)
++        assertTrue(runCatching { manager.getCredential(codex,null) }.isFailure)
++        assertTrue(runCatching { manager.getCredential(official,null) }.isFailure)
++        assertEquals(second.credential,manager.getCredential(second,null))
++        assertTrue(requests.isEmpty())
++    }
++
++    @Test fun removedAccountNeverRefreshesOldProviderSnapshot()=runBlocking {
++        val store=createStore()
++        val manager=ProviderAccountManager(store,appScope,authServer())
++        store.update { old -> old.copy(providers=old.providers.filterNot { it.id==provider.id }) }
++        assertTrue(runCatching { manager.getCredential(provider,null) }.isFailure)
++        assertTrue(requests.isEmpty())
++    }
++
++    @Test fun sameAccountReloginChangesGenerationButRotationKeepsCurrentGeneration()=runBlocking {
++        val store=createStore()
++        val manager=ProviderAccountManager(store,appScope,authServer())
++        val previous=provider.copy(credential=provider.credential!!.copy(sessionGeneration=Uuid.random(),expiresAt=0))
++        val current=provider.copy(credential=provider.credential!!.copy(sessionGeneration=Uuid.random()))
++        store.setFixtureAccount(current)
++        assertTrue(runCatching { manager.getCredential(previous,null) }.isFailure)
++        val rotated=manager.getCredential(current,null)
++        assertEquals(current.credential?.sessionGeneration,rotated.sessionGeneration)
++        assertEquals(rotated,store.credential())
++        assertEquals(rotated,manager.getCredential(current,current.credential?.accessToken))
++        assertEquals(1,requests.count { it.url.encodedPath.endsWith("/token") })
++    }
++
++    @Test fun discardedOldRotationCannotSupplyAnotherAccountsRevocation()=runBlocking {
++        val store=createStore()
++        val manager=ProviderAccountManager(store,appScope,client)
++        val old=provider.copy(credential=provider.credential!!.copy(sessionGeneration=Uuid.random()))
++        val latest=provider.copy(
++            credential=OAuthCredential("fixture-next","fixture-next-refresh",accountId="fixture-next",sessionGeneration=Uuid.random()),
++            registration=ChatGPTRegistration("fixture-client-next","fixture-next"))
++        store.setFixtureAccount(old)
++        val work=async(Dispatchers.Default){runCatching{manager.getCredential(old,null)}}
++        try {
++            assertTrue(withContext(Dispatchers.IO){requestArrived.await(10,TimeUnit.SECONDS)})
++            store.setFixtureAccount(latest)
++            release.countDown()
++            assertTrue(work.await().isFailure)
++            assertEquals(latest.credential,store.credential())
++            assertTrue(manager.logout(latest))
++            assertNull(store.credential())
++            assertEquals("fixture-client-next",form("/api/accounts/oauth/revoke")["client_id"])
++            assertEquals("fixture-next-refresh",form("/api/accounts/oauth/revoke")["token"])
++            assertEquals(1,requests.count { it.url.encodedPath.endsWith("/revoke") })
++        } finally {release.countDown();work.cancelAndJoin()}
++    }
++
++    @Test fun explicitOldLogoutUsesItsOwnRotationAndDoesNotClearNewLogin()=runBlocking {
++        val store=createStore()
++        val manager=ProviderAccountManager(store,appScope,client)
++        val old=provider.copy(credential=provider.credential!!.copy(sessionGeneration=Uuid.random()))
++        val latest=provider.copy(credential=OAuthCredential("fixture-next","fixture-next-refresh",accountId="fixture-next",sessionGeneration=Uuid.random()),
++            registration=ChatGPTRegistration("fixture-client-next","fixture-next"))
++        store.setFixtureAccount(old)
++        val work=async(Dispatchers.Default){runCatching{manager.getCredential(old,null)}}
++        try {
++            assertTrue(withContext(Dispatchers.IO){requestArrived.await(10,TimeUnit.SECONDS)})
++            val logout=async(Dispatchers.Default){manager.logout(old)}
++            withTimeout(10_000){store.settingsFlow.first {store.credential()==null}}
++            store.setFixtureAccount(latest)
++            release.countDown()
++            assertTrue(work.await().isFailure)
++            assertTrue(logout.await())
++            assertEquals(latest.credential,store.credential())
++            assertEquals(old.registration?.clientId,form("/api/accounts/oauth/revoke")["client_id"])
++            assertEquals("new-refresh",form("/api/accounts/oauth/revoke")["token"])
++            assertEquals(1,requests.count{it.url.encodedPath.endsWith("/revoke")})
++        } finally {release.countDown();work.cancelAndJoin()}
++    }
++
++    @Test fun staleDisplayedLogoutDoesNotClearCurrentCodexAndCodexRemainsLocalOnly()=runBlocking {
++        val store=createStore()
++        val manager=ProviderAccountManager(store,appScope,authServer())
++        val stale=provider.copy(credential=provider.credential!!.copy(sessionGeneration=Uuid.random()))
++        val codex=provider.copy(loginMethod=ChatGPTLoginMethod.CODEX,
++            credential=OAuthCredential("fixture-c","fixture-r-c",accountId="fixture-c",sessionGeneration=Uuid.random()))
++        store.setFixtureAccount(codex)
++        assertTrue(manager.logout(stale))
++        assertEquals(codex.credential,store.credential())
++        assertTrue(manager.logout(codex))
++        assertNull(store.credential())
++        assertTrue(requests.isEmpty())
++    }
++
++    @Test fun oldQueuedRefreshDoesNotFollowNewLoginModeAfterFirstResponse()=runBlocking {
++        val store=createStore()
++        val manager=ProviderAccountManager(store,appScope,client)
++        val old=provider.copy(credential=provider.credential!!.copy(sessionGeneration=Uuid.random()))
++        val fresh=provider.copy(loginMethod=ChatGPTLoginMethod.CODEX,
++            credential=OAuthCredential("fixture-c","fixture-r-c",accountId="fixture-c",sessionGeneration=Uuid.random()))
++        store.setFixtureAccount(old)
++        val one=async(Dispatchers.Default){runCatching{manager.getCredential(old,null)}}
++        try {
++            assertTrue(withContext(Dispatchers.IO){requestArrived.await(10,TimeUnit.SECONDS)})
++            val two=async(Dispatchers.Default){runCatching{manager.getCredential(old,null)}}
++            withTimeout(10_000){while(appScope.coroutineContext.job.children.count()<2)delay(10)}
++            store.setFixtureAccount(fresh)
++            release.countDown()
++            assertTrue(one.await().isFailure);assertTrue(two.await().isFailure)
++            assertEquals(fresh.credential,store.credential())
++            assertEquals(1,requests.count { it.url.encodedPath.endsWith("/token") })
++        } finally {release.countDown();one.cancelAndJoin()}
++    }
++    @Test fun accountGenerationIsOptionalInLegacyDataAndRoundTripsLocally()=runBlocking {
++        val json=kotlinx.serialization.json.Json
++        val old=json.decodeFromString(OAuthCredential.serializer(),
++            """{"accessToken":"fixture-a","refreshToken":"fixture-r-a","accountId":"account"}""")
++        assertNull(old.sessionGeneration)
++        val current=old.copy(sessionGeneration=Uuid.random())
++        assertEquals(current,json.decodeFromString(OAuthCredential.serializer(),
++            json.encodeToString(OAuthCredential.serializer(),current)))
++        val store=createStore()
++        store.setFixtureAccount(provider.copy(credential=current))
++        assertEquals(current,store.credential())
++        val exported=store.settingsFlow.value.withoutChatGPTCredentials()
++        val saved=exported.providers.single { it.id==provider.id } as ProviderSetting.ChatGPT
++        assertNull(saved.credential)
++        assertEquals(provider.registration,saved.registration)
++    }
++
+ }
 diff --git a/app/src/test/java/me/rerere/rikkahub/ui/pages/setting/ProxyConnectionProbeTest.kt b/app/src/test/java/me/rerere/rikkahub/ui/pages/setting/ProxyConnectionProbeTest.kt
 new file mode 100644
 index 0000000..6dff25c

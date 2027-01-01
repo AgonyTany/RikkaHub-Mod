@@ -225,6 +225,21 @@ internal class PluginLibrary(private val root: File,private val registry:PluginR
         paused=value
         if(value) registry.disableAll() else activate()
     }
+    private fun requireEditSubject(subject:Identity?) {
+        if(subject!=null && rows[subject.id]?.subject!=subject) throw PermissionEditConflict()
+    }
+    @Synchronized fun beginPermissionEdit(subject:Identity?):PermissionEdit {
+        load()
+        requireEditSubject(subject)
+        return runtime.permissions.beginEdit(subject)
+    }
+    @Synchronized fun savePermissionEdit(edit:PermissionEdit,rule:Rule) {
+        load()
+        // Same monitor as install/update/remove/rollback; the draft must not
+        // retarget a new package or accidentally become the global editor.
+        requireEditSubject(edit.subject)
+        runtime.permissions.applyEdit(edit,rule)
+    }
     @Synchronized fun recoverPermissions() {
         load()
         check(paused && !runtime.permissions.isHealthy())

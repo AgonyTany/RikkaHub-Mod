@@ -155,7 +155,7 @@ index fb87508..44aed3d 100644
                                      containerColor = MaterialTheme.colorScheme.surfaceVariant
                                  )
 diff --git a/app/src/main/java/me/rerere/rikkahub/utils/CrashHandler.kt b/app/src/main/java/me/rerere/rikkahub/utils/CrashHandler.kt
-index 61c45cb..b4d646a 100644
+index 61c45cb..f34249d 100644
 --- a/app/src/main/java/me/rerere/rikkahub/utils/CrashHandler.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/utils/CrashHandler.kt
 @@ -8,16 +8,15 @@ private const val TAG = "CrashHandler"
@@ -164,7 +164,7 @@ index 61c45cb..b4d646a 100644
  private const val KEY_STACKTRACE = "stacktrace"
 -private const val MAX_STACKTRACE_LENGTH = 8000
 +
-
+ 
  object CrashHandler {
      fun install(context: Context) {
          val appContext = context.applicationContext
@@ -177,10 +177,24 @@ index 61c45cb..b4d646a 100644
 +            finally { defaultHandler?.uncaughtException(thread, throwable) }
          }
      }
-
-@@ -37,10 +36,9 @@ object CrashHandler {
+ 
+@@ -27,8 +26,11 @@ object CrashHandler {
      }
-
+ 
+     fun getStackTrace(context: Context): String? {
+-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+-            .getString(KEY_STACKTRACE, null)
++        val prefs=context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
++        val stored=prefs.getString(KEY_STACKTRACE, null)
++        val safe=me.rerere.mod.CrashReport.safePreview(context,stored)
++        if(safe!=stored) prefs.edit { putString(KEY_STACKTRACE,safe) }
++        return safe
+     }
+ 
+     fun clearCrashed(context: Context) {
+@@ -37,10 +39,9 @@ object CrashHandler {
+     }
+ 
      private fun markCrashed(context: Context, thread: Thread, throwable: Throwable) {
 -        val stackTrace = buildString {
 -            appendLine("Thread: ${thread.name}")
@@ -188,7 +202,7 @@ index 61c45cb..b4d646a 100644
 -        }.take(MAX_STACKTRACE_LENGTH)
 +        runCatching { me.rerere.mod.Recovery.freeze(context) }
 +        val stackTrace = runCatching { me.rerere.mod.CrashReport.persist(context,thread.name,throwable) }
-+            .getOrElse { "Root cause: ${throwable.javaClass.name} (report unavailable)" }
++            .getOrElse { "Diagnostic report unavailable." }
          context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
              .edit(commit = true) {
                  putBoolean(KEY_CRASHED, true)

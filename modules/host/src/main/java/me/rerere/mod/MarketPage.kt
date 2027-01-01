@@ -14,20 +14,28 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.rerere.mod.plugins.*
 import me.rerere.mod.runtime.Access
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:Marketplace?=null, library:PluginLibrary?=null,
-                        download:(Listing)->ByteArray={it.download()},install:(Listing,ByteArray)->Unit) {
+                        download:(Listing)->ByteArray={it.download()},
+                        sourceEdit:(Marketplace,MarketSourceEdit)->MarketSourcesSnapshot={market,action->market.editSource(action)},
+                        install:(Listing,ByteArray)->Unit) {
     val app=LocalContext.current.applicationContext
     val catalog=remember { custom ?: Marketplace(File(app.filesDir,"mod-market")) }
     val scope=rememberCoroutineScope()
-    var sources by remember { mutableStateOf(listOf(Marketplace.DEFAULT)) }
+    val sourceChanges=remember(catalog) {Mutex()}
+    var sourceSnapshot by remember {mutableStateOf(MarketSourcesSnapshot())}
+    val sources=sourceSnapshot.values
     var repo by remember { mutableStateOf(initial) }
-    var data by remember { mutableStateOf<CatalogResult?>(null) }
+    var loaded by remember { mutableStateOf<MarketCatalogSnapshot?>(null) }
     var revision by remember { mutableIntStateOf(0) }
+    var intent by remember {mutableLongStateOf(0L)}
+    val data=loaded?.current(repo,revision)
     var listing by remember { mutableStateOf<Listing?>(null) }
     var edit by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
@@ -37,7 +45,7 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
     var review by remember { mutableStateOf<List<Listing>>(emptyList()) }
     var summary by remember { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }
-    val selected=listing
+    val selected=listing?.takeIf {it.repo==repo && data?.listings?.contains(it)==true}
     val updates=data?.let { catalog.updateList(state,repo,it) }.orEmpty()
     if(review.isNotEmpty() && library!=null) {
         val batch=review
@@ -74,26 +82,56 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
             }
         }
     }
-    fun leave() { when {edit->edit=false;selected!=null->listing=null;else->back()} }
+    fun selectRepo(value:String) {
+        val current=sourceSnapshot.canonical(value) ?: return
+        repo=current;listing=null;review=emptyList();revision++
+    }
+    fun publishSources(next:MarketSourcesSnapshot) {
+        val current=sourceSnapshot.accept(next)
+        if(current===sourceSnapshot) return
+        sourceSnapshot=current
+        val available=current.canonical(repo) ?: Marketplace.DEFAULT
+        if(available!=repo) selectRepo(available)
+    }
+    fun leave() {
+        intent++
+        when {edit->edit=false;listing!=null->listing=null;else->back()}
+    }
     BackHandler {leave()}
-    fun change(next:List<String>,select:String) {
+    fun change(action:MarketSourceEdit) {
+        val token=++intent
         scope.launch {
-            try {
-                sources=withContext(Dispatchers.IO) {catalog.saveSources(next)}
-                repo=select;edit=false;address="";failed=false;revision++
-            } catch(e:CancellationException) {throw e} catch(_:Exception) {failed=true}
+            // Serialize both the edit and its publication. Do not compute against visible sources.
+            sourceChanges.withLock {
+                try {
+                    val result=withContext(Dispatchers.IO) {sourceEdit(catalog,action)}
+                    publishSources(result)
+                    if(token==intent) {
+                        val target=if(action is MarketSourceEdit.Add) sourceSnapshot.canonical(action.value) else sourceSnapshot.canonical(repo)
+                        if(target==null) {failed=true;return@withLock}
+                        selectRepo(target);edit=false;address="";failed=false
+                    }
+                } catch(e:CancellationException) {throw e} catch(_:Exception) {
+                    if(token==intent) failed=true
+                }
+            }
         }
     }
     LaunchedEffect(repo,revision) {
-        data=null;failed=false
+        val target=repo;val generation=revision
+        loaded=null;failed=false
         try {
-            sources=withContext(Dispatchers.IO) {catalog.sources()}
-            data=withContext(Dispatchers.IO) {catalog.load(repo)}
-        } catch(e:CancellationException) {throw e} catch(_:Exception) {failed=true}
+            publishSources(withContext(Dispatchers.IO) {catalog.sourceSnapshot()})
+            if(repo!=target || revision!=generation) return@LaunchedEffect
+            val result=withContext(Dispatchers.IO) {catalog.load(target)}
+            if(repo==target && revision==generation) loaded=MarketCatalogSnapshot(target,generation,result)
+        } catch(e:CancellationException) {throw e} catch(_:Exception) {
+            if(repo==target && revision==generation) failed=true
+        }
     }
     Scaffold(topBar={TopAppBar(title={Text(stringResource(if(edit) R.string.market_sources else R.string.market_title))},
         navigationIcon={PluginBack {leave()}},actions={
-            if(!edit && selected==null && !pending) TextButton(onClick={edit=true},modifier=Modifier.testTag("sources")) {Text(stringResource(R.string.market_sources))}
+            if(!edit && selected==null && !pending) TextButton(onClick={intent++;edit=true},modifier=Modifier.testTag("sources")) {Text(stringResource(R.string.market_sources))}
         })}) { padding ->
         key(edit,repo,selected) {LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             if(pending || (!edit && data==null && !failed)) item {LinearProgressIndicator(Modifier.fillMaxWidth())}
@@ -101,16 +139,18 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
             if(edit) {
                 item {Text(stringResource(R.string.market_hint),style=MaterialTheme.typography.bodyMedium)}
                 items(sources,key={it}) { origin ->
-                    Card(modifier=Modifier.fillMaxWidth(),onClick={repo=origin;edit=false;revision++}) {
+                    Card(modifier=Modifier.fillMaxWidth().testTag("market-source:$origin"),onClick={
+                        intent++;selectRepo(origin);edit=false
+                    }) {
                         Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                             Text(origin,Modifier.weight(1f),color=if(origin==repo) MaterialTheme.colorScheme.primary else LocalContentColor.current)
-                            if(origin!=Marketplace.DEFAULT) TextButton(onClick={change(sources-origin,if(repo==origin) Marketplace.DEFAULT else repo)}) { Text(stringResource(R.string.market_remove)) }
+                            if(origin!=Marketplace.DEFAULT) TextButton(onClick={change(MarketSourceEdit.Remove(origin))},modifier=Modifier.testTag("market-remove:$origin")) { Text(stringResource(R.string.market_remove)) }
                         }
                     }
                 }
-                item {OutlinedTextField(address,{address=it},Modifier.fillMaxWidth().testTag("source-address"),placeholder={Text("owner/repo")},singleLine=true)}
+                item {OutlinedTextField(address,{intent++;address=it},Modifier.fillMaxWidth().testTag("source-address"),placeholder={Text("owner/repo")},singleLine=true)}
                 item {Button(onClick={val value=runCatching {Marketplace.source(address)}.getOrNull()
-                    if(value==null || sources.any { it.equals(value,true) }) failed=true else change(sources+value,value)
+                    if(value==null) {intent++;failed=true} else change(MarketSourceEdit.Add(value))
                 },modifier=Modifier.testTag("source-add")) {Text(stringResource(R.string.market_add))}}
             } else if(selected!=null) {
                 val spec=selected.spec
@@ -146,7 +186,7 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
             } else {
                 item {Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                     Text(repo,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-                    TextButton(onClick={revision++},enabled=!pending && (data!=null || failed)){Text(stringResource(R.string.market_refresh))}
+                    TextButton(onClick={intent++;selectRepo(repo)},enabled=!pending && (data!=null || failed)){Text(stringResource(R.string.market_refresh))}
                 }}
                 if (summary.isNotBlank()) item {Text(stringResource(R.string.market_batch)+" · "+summary)}
                 if (updates.isNotEmpty() && library!=null) item { FilledTonalButton(onClick={review=updates},enabled=!pending,modifier=Modifier.testTag("batch")) {Text(stringResource(R.string.market_batch)+" (${updates.size})")} }
