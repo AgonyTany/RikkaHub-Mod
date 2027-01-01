@@ -3748,10 +3748,10 @@ index 183820f3264fe33ad24996f3c6651bef0e4b0693..c2774db2614f8ba77f1ae7c1a5c87b3d
          }
 diff --git a/app/src/test/java/me/rerere/rikkahub/data/ai/ChatPluginModeTest.kt b/app/src/test/java/me/rerere/rikkahub/data/ai/ChatPluginModeTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..4fd5ac4d7dbe12af0d67a4e4f0a7f86c3961bd64
+index 0000000000000000000000000000000000000000..a79935ff48f3bac2daa42d33d8e5adb2cc8d91af
 --- /dev/null
 +++ b/app/src/test/java/me/rerere/rikkahub/data/ai/ChatPluginModeTest.kt
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,151 @@
 +package me.rerere.rikkahub.data.ai
 +
 +import kotlinx.coroutines.runBlocking
@@ -3769,8 +3769,10 @@ index 0000000000000000000000000000000000000000..4fd5ac4d7dbe12af0d67a4e4f0a7f86c
 +import me.rerere.mod.plugins.Invocation
 +import me.rerere.mod.plugins.Kind
 +import me.rerere.mod.plugins.Registration
++import me.rerere.mod.runtime.ApprovalVersion
 +import me.rerere.mod.runtime.CallScope
 +import me.rerere.mod.runtime.ExtensionPlan
++import me.rerere.mod.runtime.Identity
 +import me.rerere.mod.runtime.Outcome
 +import org.junit.Assert.*
 +import org.junit.Test
@@ -3793,7 +3795,14 @@ index 0000000000000000000000000000000000000000..4fd5ac4d7dbe12af0d67a4e4f0a7f86c
 +        fun plan(owners: Set<String>): ExtensionPlan {
 +            planned++
 +            val entries = hooks + tools.filter { it.owner in owners }
-+            return ExtensionPlan(Catalog(emptyList(), entries), CallScope("a", "c", null), entries.map { it.id }.toSet()) { _, _ ->
++            // Model the ordinary runtime's version receipt for the synthetic active tools.
++            // This is metadata only; no tool execution or permission grant is performed.
++            val versions = entries.filter { it.spec.kind == Kind.CHAT_TOOL }.associateWith { entry ->
++                ApprovalVersion(Identity(entry.owner, "a".repeat(64)), "1.0.0")
++            }
++            return ExtensionPlan(
++                Catalog(emptyList(), entries), CallScope("a", "c", null), entries.map { it.id }.toSet(), versions,
++            ) { _, _ ->
 +                calls++
 +                Outcome.Success(JsonPrimitive("formatted").toString())
 +            }
@@ -4316,6 +4325,40 @@ index 0000000000000000000000000000000000000000..3e3a565259f927a31b1fba1651d556e8
 +        assertEquals(listOf(fakeMcp to null), reads)
 +    }
 +}
+diff --git a/app/src/test/java/me/rerere/rikkahub/data/model/ConversationConfigTest.kt b/app/src/test/java/me/rerere/rikkahub/data/model/ConversationConfigTest.kt
+index 65292d256c81de88e68713687e10da8147a18437..db187ae5d61ee3334e97ca372fa2faafc9802d9e 100644
+--- a/app/src/test/java/me/rerere/rikkahub/data/model/ConversationConfigTest.kt
++++ b/app/src/test/java/me/rerere/rikkahub/data/model/ConversationConfigTest.kt
+@@ -70,2 +70,5 @@
+                 workspaceId = workspace,
++                enabledPlugins = emptySet(),
++                pluginMode = "MIXED",
++                skillMode = "MIXED",
+                 enabledSkills = setOf("skill"),
+@@ -77,2 +80,17 @@
+         assertSame(bound, bound.bindConfig(settings(assistant.copy(reasoningLevel = ReasoningLevel.OFF))))
++
++        val selected = assistant.copy(
++            enabledPlugins = setOf("ordinary.text"),
++            pluginMode = "MANUAL",
++            skillMode = "AUTO",
++        )
++        val selectedBound = conversation(selected).bindConfig(settings(selected))
++        assertEquals(
++            bound.config!!.copy(
++                enabledPlugins = setOf("ordinary.text"),
++                pluginMode = "MANUAL",
++                skillMode = "AUTO",
++            ),
++            selectedBound.config,
++        )
+     }
+@@ -98,2 +116,5 @@
+             workspaceId = null,
++            enabledPlugins = setOf("ordinary.text"),
++            pluginMode = "AUTO",
++            skillMode = "MANUAL",
+             enabledSkills = emptySet(),
 diff --git a/app/src/test/java/me/rerere/rikkahub/data/model/ReferenceRegexTest.kt b/app/src/test/java/me/rerere/rikkahub/data/model/ReferenceRegexTest.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..fd3fd9641290dc10b4d2a0a0cf902750f03540b9
