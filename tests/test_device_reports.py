@@ -27,14 +27,45 @@ class DeviceReportsTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return reports.verify(root)
     def test_all_original_and_new_device_tests_required(self):
-        self.assertEqual(76,sum(map(len,reports.REQUIRED.values())))
+        self.assertEqual(90,sum(map(len,reports.REQUIRED.values())))
         self.assertEqual(4,len(reports.REQUIRED['plugin-runtime']))
         self.assertEqual(36,len(reports.REQUIRED['host']))
-        self.assertEqual(9,len(reports.REQUIRED['app']))
+        self.assertEqual(23,len(reports.REQUIRED['app']))
         self.assertEqual(27,len(reports.REQUIRED['speech']))
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);self.fixture(root)
             self.assertFalse(self.checked(root))
+    def test_backup_device_classes_run_all_exact_cases_in_same_app_invocation(self):
+        repo=Path(__file__).resolve().parents[1]
+        owners={
+            'me.rerere.rikkahub.data.sync.BackupManagerTest':10,
+            'me.rerere.rikkahub.data.sync.DatabaseBackupTest':4,
+        }
+        required={owner:sorted(i for i in reports.REQUIRED['app'] if i.startswith(owner+'.')) for owner in owners}
+        self.assertEqual(owners,{owner:len(ids) for owner,ids in required.items()})
+        app_sources={Path(p).stem for p in reports.SOURCE_FILES['app']}
+        self.assertTrue(all(owner.rsplit('.',1)[-1] in app_sources for owner in owners))
+        app_lines=[line for line in (repo/'tools/device-test.sh').read_text().splitlines()
+                   if ':app:connectedGithubDebugAndroidTest' in line]
+        self.assertEqual(1,len(app_lines))
+        # B2's single generated suite is the transport. Never append a CSV
+        # of classes: the AGP engine would silently keep only the first.
+        selector=app_lines[0].split('-Pandroid.testInstrumentationRunnerArguments.class=',1)[1].split()[0]
+        self.assertEqual('me.rerere.mod.ci.AppDeviceSuite',selector)
+        script=(repo/'tools/device-test.sh').read_text()
+        self.assertEqual(1,script.count('python3 ../tools/device-suites.py .'))
+        self.assertLess(script.index('python3 ../tools/device-suites.py .'),script.index(':app:connectedGithubDebugAndroidTest'))
+        for ids in required.values():
+            for identity in ids:
+                with self.subTest(identity=identity),tempfile.TemporaryDirectory() as directory:
+                    root=Path(directory);self.fixture(root)
+                    path=root/reports.REPORT_ROOTS['app']/'TEST-fixture.xml'
+                    xml=ET.parse(path);suite=xml.getroot()
+                    matching=[case for case in suite if case.get('classname')+'.'+case.get('name')==identity]
+                    self.assertEqual(1,len(matching))
+                    suite.remove(matching[0]);xml.write(path)
+                    self.assertTrue(self.checked(root))
+
     def test_missing_or_changed_parameter_label_fails_even_with_equal_count(self):
         for mutation in ('absent','wrong-label','duplicate'):
             with self.subTest(mutation=mutation),tempfile.TemporaryDirectory() as temp:

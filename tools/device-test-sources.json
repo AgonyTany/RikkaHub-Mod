@@ -1,6 +1,8 @@
 {
   "app": [
     "app/src/androidTest/java/me/rerere/rikkahub/data/ai/mcp/McpDiscoveryLifecycleTest.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/data/sync/BackupManagerTest.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/data/sync/DatabaseBackupTest.kt",
     "app/src/androidTest/java/me/rerere/rikkahub/ui/pages/chat/DrawerUpdateVisibilityTest.kt",
     "app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt"
   ],

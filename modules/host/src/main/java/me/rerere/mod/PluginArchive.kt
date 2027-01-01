@@ -9,6 +9,7 @@ import kotlinx.serialization.json.*
 object PluginArchive {
     private const val INDEX="plugins/index.json"
     private const val LIMIT=512*1024
+    private fun emptyIndex()="""{"schema":1,"paused":true,"items":[]}""".toByteArray()
     private data class IndexPlan(val root:JsonObject,val required:Map<String,String>,val optional:Map<String,String>)
     private fun index(bytes:ByteArray):IndexPlan {
         val root=Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence=true)).jsonObject
@@ -46,7 +47,7 @@ object PluginArchive {
         require(name=="plugins/packages/${bytes.digest()}.zip") { "Corrupted plugin archive" }
         require(PluginPackage.read(bytes).spec.id==owner) { "Plugin identity mismatch" }
     }
-    fun export(files:File,out:ZipOutputStream) {
+    fun export(files:File,out:ZipOutputStream,complete:Boolean=false) {
         val file=File(files,INDEX)
         val sources=File(files,"mod-market/market-sources.txt")
         if(sources.isFile && sources.canonicalFile==File(files.canonicalFile,"mod-market/market-sources.txt")) {
@@ -54,7 +55,12 @@ object PluginArchive {
             Marketplace.parseSources(data)
             out.putNextEntry(ZipEntry("mod-market/market-sources.txt"));out.write(data);out.closeEntry()
         }
-        if (!file.exists()) return
+        if(Files.notExists(file.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            if(complete) {
+                out.putNextEntry(ZipEntry(INDEX));out.write(emptyIndex());out.closeEntry()
+            }
+            return
+        }
         fun read(name:String,max:Int):ByteArray {
             val source=File(files,name)
             require(source.canonicalPath==File(files.canonicalFile,name).absolutePath && source.isFile)
@@ -77,11 +83,11 @@ object PluginArchive {
             put(name,bytes)
         }
     }
-    fun stage(zip:ZipFile,stagingFiles:File):Int {
+    fun stage(zip:ZipFile,stagingFiles:File,complete:Boolean=false):Int {
         val sources="mod-market/market-sources.txt"
         val matches=zip.entries().asSequence().filter { it.name==sources }.take(2).toList()
         if(matches.isNotEmpty()) {
-            val data=zip.getInputStream(matches.single()).use { it.bounded(8192) }
+            val data=BackupCopy.readEntry(zip,matches.single(),8192)
             Marketplace.parseSources(data)
             val file=File(stagingFiles,sources)
             check(file.parentFile!!.mkdirs() && file.createNewFile());file.writeBytes(data)
@@ -91,10 +97,7 @@ object PluginArchive {
             if(!entry.name.startsWith("plugins/") || entry.isDirectory) continue
             require(entries.size<257 && entries.put(entry.name,entry)==null)
         }
-        if(entries.isEmpty()) return matches.size
-        val plan=index(zip.getInputStream(entries.getValue(INDEX)).use { it.bounded(LIMIT) })
-        require(entries.keys.containsAll(plan.required.keys+INDEX) &&
-            entries.keys.all { it==INDEX || it in plan.required || it in plan.optional })
+        if(entries.isEmpty() && !complete) return matches.size
         require(!File(stagingFiles,"plugins").exists())
         fun stageFile(name:String,data:ByteArray) {
             val file=File(stagingFiles,name)
@@ -102,8 +105,17 @@ object PluginArchive {
             require(!Files.isSymbolicLink(file.toPath()) && file.createNewFile())
             file.outputStream().use { it.write(data);it.fd.sync() }
         }
+        // A complete archive represents an explicit whole-tree replacement, even
+        // when an older complete archive omitted an empty source library. An
+        // ordinary legacy archive without plugin data still leaves it untouched.
+        if(entries.isEmpty()) {
+            stageFile(INDEX,emptyIndex());return matches.size+1
+        }
+        val plan=index(BackupCopy.readEntry(zip,entries.getValue(INDEX),LIMIT))
+        require(entries.keys.containsAll(plan.required.keys+INDEX) &&
+            entries.keys.all { it==INDEX || it in plan.required || it in plan.optional })
         for ((name,id) in (plan.required+plan.optional.filterKeys(entries::containsKey))) {
-            val bytes=zip.getInputStream(entries.getValue(name)).use {it.bounded(PluginPackage.MAX)}
+            val bytes=BackupCopy.readEntry(zip,entries.getValue(name),PluginPackage.MAX)
             validate(name,id,bytes);stageFile(name,bytes)
         }
         // Keep the previous per-plugin toggle choices but suspend automatic activation until review.

@@ -36,12 +36,35 @@ class JvmReportsTest(unittest.TestCase):
         return subprocess.run([sys.executable,str(GATE),str(root)],capture_output=True,text=True)
 
     def test_exact_original_and_new_regression_counts(self):
-        self.assertEqual({k:len(v) for k,v in REQUIRED.items()}, {'plugin-api': 2, 'plugin-core': 9, 'plugin-runtime': 18, 'host': 67, 'restore-journal': 37, 'common': 15, 'speech': 55, 'ai': 101, 'search': 115, 'oauth': 27, 'mediagen': 55})
-        self.assertEqual(sum(map(len,REQUIRED.values())), 501)
+        self.assertEqual({k:len(v) for k,v in REQUIRED.items()}, {'plugin-api': 2, 'plugin-core': 9, 'plugin-runtime': 18, 'host': 77, 'restore-journal': 40, 'common': 15, 'speech': 55, 'ai': 101, 'search': 115, 'oauth': 27, 'mediagen': 55})
+        self.assertEqual(sum(map(len,REQUIRED.values())), 514)
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);self.fixture(root)
             result=self.checked(root)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
+    def test_backup_and_restore_regressions_cannot_be_missing_from_required_reports(self):
+        cases={
+            'host': [i for i in REQUIRED['host'] if i.startswith('me.rerere.mod.BackupArchiveIntegrityTest.')]
+                + ['me.rerere.mod.PluginArchiveTest.completeEmptyPluginsAreExplicitAndLegacyOrdinaryOmissionRemainsAbsent'],
+            'restore-journal': [
+                'me.rerere.rikkahub.data.sync.PendingRestoreTest.attachmentCategoryAliasIsNotAnActualAttachmentTarget',
+                'me.rerere.rikkahub.data.sync.PendingRestoreTest.committedCleanupFailureDoesNotBlockStartupOrReplayRestore',
+                'me.rerere.rikkahub.data.sync.PendingRestoreTest.repeatedSeparatorsAreNotDistinctCanonicalAttachmentNames',
+            ],
+        }
+        self.assertEqual({k:len(v) for k,v in cases.items()},{'host':10,'restore-journal':3})
+        for module,identities in cases.items():
+            for identity in identities:
+                with self.subTest(module=module,identity=identity),tempfile.TemporaryDirectory() as directory:
+                    root=Path(directory);self.fixture(root)
+                    filename='TEST-PendingRestoreTest.xml' if module=='restore-journal' else 'TEST-fixture.xml'
+                    path=root/FOLDERS[module]/filename
+                    xml=ET.parse(path);suite=xml.getroot()
+                    matching=[case for case in suite if case.get('classname')+'.'+case.get('name')==identity]
+                    self.assertEqual(1,len(matching))
+                    suite.remove(matching[0]);xml.write(path)
+                    self.assertNotEqual(self.checked(root).returncode,0)
 
     def test_duplicate_or_wrong_class_fails_even_when_count_matches(self):
         for mutation in ('duplicate','wrong-class','unexpected'):

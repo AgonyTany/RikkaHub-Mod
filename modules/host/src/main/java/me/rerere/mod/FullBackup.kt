@@ -60,15 +60,17 @@ object FullBackup {
                 require(zip.size()==1)
                 val entry=requireNotNull(zip.getEntry(ENTRY))
                 require(entry.size in 44..(archive.length()+65536L))
-                DataInputStream(zip.getInputStream(entry).buffered()).use { input ->
+                val crc=CRC32()
+                DataInputStream(CheckedInputStream(zip.getInputStream(entry),crc).buffered()).use { input ->
                     val key=StreamKey(password,ByteArray(24).also { input.readFully(it) })
                     target.outputStream().use { out ->
                         var total=0L
+                        var encoded=24L
                         while(true) {
                             val n=input.readInt();require(n in 0..SIZE)
-                            val block=ByteArray(n+16);input.readFully(block)
+                            val block=ByteArray(n+16);input.readFully(block);encoded+=4L+block.size
                             val data=key.record(Cipher.DECRYPT_MODE,block,n)
-                            if(n==0) { require(input.read()==-1);break }
+                            if(n==0) { require(input.read()==-1 && encoded==entry.size && crc.value==entry.crc);break }
                             try {
                                 require(target.parentFile!!.usableSpace>n+16L*1024*1024)
                                 out.write(data);total+=n;progress(total)

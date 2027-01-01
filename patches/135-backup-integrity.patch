@@ -1,0 +1,189 @@
+diff --git a/app/src/androidTest/java/me/rerere/rikkahub/data/sync/BackupManagerTest.kt b/app/src/androidTest/java/me/rerere/rikkahub/data/sync/BackupManagerTest.kt
+index a810e14..df70a3c 100644
+--- a/app/src/androidTest/java/me/rerere/rikkahub/data/sync/BackupManagerTest.kt
++++ b/app/src/androidTest/java/me/rerere/rikkahub/data/sync/BackupManagerTest.kt
+@@ -16,6 +16,7 @@ import me.rerere.rikkahub.utils.JsonInstant
+ import org.junit.After
+ import org.junit.Assert.assertEquals
+ import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
+ import org.junit.Assert.assertTrue
+ import org.junit.Before
+ import org.junit.Test
+@@ -170,6 +171,81 @@ class BackupManagerTest {
+         assertEquals("live", probe(liveDatabase))
+     }
+ 
++
++    @Test fun directRestoreRejectsUnwrappedAndIncompletePortableBeforePublishing() = runBlocking {
++        val archive=File(directory,"invalid-format.zip")
++        fun fixture(vararg entries:Pair<String,ByteArray>) {
++            ZipOutputStream(archive.outputStream()).use {zip ->
++                for((name,data) in entries){zip.putNextEntry(ZipEntry(name));zip.write(data);zip.closeEntry()}
++            }
++        }
++        val pending=File(context.noBackupFilesDir,"backup-restore/pending")
++        fixture("upload/note.txt" to "normal attachment".toByteArray(),"local-v1/format" to byteArrayOf(1))
++        assertTrue(runCatching {manager.stageRestore(archive,false,true)}.isFailure)
++        assertFalse(pending.exists())
++        fixture("upload/note.txt" to "normal attachment".toByteArray(),me.rerere.mod.SshSnapshot.ENTRY to ByteArray(44))
++        assertTrue(runCatching {manager.stageRestore(archive,true,true,"test-password-only".toCharArray())}.isFailure)
++        assertFalse(pending.exists())
++        assertEquals("live",probe(liveDatabase))
++        assertFalse(File(context.filesDir,"upload/note.txt").exists())
++    }
++
++    @Test fun attachmentCategoryExportAndRestoreDoNotFollowAliases() = runBlocking {
++        val other=File(context.filesDir,"fonts").apply{mkdirs()}
++        val note=File(other,"sample.txt").apply{writeText("synthetic original")}
++        val skills=File(context.filesDir,"skills")
++        Files.createSymbolicLink(skills.toPath(),other.toPath())
++        assertTrue(runCatching {manager.createBackup(includeDatabase=false,includeFiles=true)}.isFailure)
++        assertEquals("synthetic original",note.readText())
++        val archive=File(directory,"ordinary.zip")
++        ZipOutputStream(archive.outputStream()).use {zip ->
++            zip.putNextEntry(ZipEntry("skills/sample.txt"));zip.write("new note".toByteArray());zip.closeEntry()
++        }
++        manager.stageRestore(archive,includeDatabase=false,includeFiles=true)
++        assertTrue(runCatching {BackupManager.applyPendingRestore(context,JsonInstant)}.exceptionOrNull() is RestoreFailedException)
++        assertEquals("synthetic original",note.readText())
++        assertFalse(File(context.noBackupFilesDir,"backup-restore/pending").exists())
++        assertTrue(Files.isSymbolicLink(skills.toPath()))
++    }
++
++    @Test fun completeEmptyPluginTreeReplacesOnlyForCompleteRestore() = runBlocking {
++        val password="synthetic-full-backup".toCharArray()
++        val archive=manager.createBackup(includeDatabase=true,includeFiles=true,portable=password,full=true)
++        ZipFile(archive).use {zip -> assertNotNull(zip.getEntry("plugins/index.json")) }
++        val plugins=File(context.filesDir,"plugins").apply{mkdirs()}
++        File(plugins,"index.json").writeText("""{"schema":1,"paused":true,"items":[]}""")
++        File(plugins,"old-history").writeText("old plugin tree")
++        manager.stageRestore(archive,true,true,password,true)
++        // Use only isolated fixture settings/files; never update app's actual SettingsStore.
++        assertTrue(File(context.noBackupFilesDir,"backup-restore/pending/settings.json").delete())
++        liveDatabase.close()
++        assertTrue(BackupManager.applyPendingRestore(context,JsonInstant))
++        liveDatabase = AppDatabaseFactory.create(context)
++        val index=JsonInstant.parseToJsonElement(File(plugins,"index.json").readText()).jsonObject
++        assertTrue(index.getValue("paused").jsonPrimitive.content=="true")
++        assertEquals("[]",index.getValue("items").toString())
++        assertFalse(File(plugins,"old-history").exists())
++        val kept=File(plugins,"ordinary-retained").apply{writeText("keep")}
++        val legacy=File(directory,"ordinary-without-plugins.zip")
++        ZipOutputStream(legacy.outputStream()).use{zip ->
++            zip.putNextEntry(ZipEntry("upload/new.txt"));zip.write("attachment".toByteArray());zip.closeEntry()
++        }
++        manager.stageRestore(legacy,false,true)
++        assertTrue(BackupManager.applyPendingRestore(context,JsonInstant))
++        assertEquals("keep",kept.readText())
++        assertEquals("attachment",File(context.filesDir,"upload/new.txt").readText())
++        password.fill('0')
++    }
++
++    @Test fun startupCleansOnlyAbandonedPrivateDecryptionArtifacts() = runBlocking {
++        val stale=File(context.cacheDir,"rikka-full-restore-12345").apply{mkdirs()}
++        File(stale,"archive.zip").writeText("synthetic abandoned plaintext")
++        val kept=File(context.cacheDir,"unrelated.zip").apply{writeText("normal cache")}
++        assertFalse(BackupManager.applyPendingRestore(context,JsonInstant))
++        assertFalse(stale.exists())
++        assertEquals("normal cache",kept.readText())
++    }
++
+     private fun probe(database: AppDatabase): String = database.openHelper.readableDatabase
+         .query("SELECT text FROM backup_probe").use { check(it.moveToFirst()); it.getString(0) }
+ 
+diff --git a/app/src/androidTest/java/me/rerere/rikkahub/data/sync/DatabaseBackupTest.kt b/app/src/androidTest/java/me/rerere/rikkahub/data/sync/DatabaseBackupTest.kt
+index 3718947..43261d4 100644
+--- a/app/src/androidTest/java/me/rerere/rikkahub/data/sync/DatabaseBackupTest.kt
++++ b/app/src/androidTest/java/me/rerere/rikkahub/data/sync/DatabaseBackupTest.kt
+@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
+ import io.requery.android.database.sqlite.SQLiteDatabase
+ import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
+ import me.rerere.rikkahub.data.db.SQLiteConfiguration
++import kotlinx.coroutines.runBlocking
+ import org.junit.After
+ import org.junit.Assert.assertEquals
+ import org.junit.Assert.assertFalse
+@@ -14,6 +15,8 @@ import org.junit.Test
+ import org.junit.runner.RunWith
+ import java.io.File
+ import java.nio.file.Files
++import java.util.zip.ZipFile
++import java.util.zip.ZipOutputStream
+ 
+ @RunWith(AndroidJUnit4::class)
+ class DatabaseBackupTest {
+@@ -77,6 +80,36 @@ class DatabaseBackupTest {
+         }
+     }
+ 
++
++    @Test fun localWorkspaceRootsComeFromSameArchivedSnapshotRatherThanLaterLiveRows() = runBlocking {
++        val source=File(directory,"workspace-source")
++        val snapshot=File(directory,"workspace-snapshot")
++        val base=File(directory,"workspaces")
++        for(name in listOf("before","after","remote")) {
++            val files=File(base,"$name/files");files.mkdirs()
++            File(files,"note.txt").writeText(name)
++        }
++        open(source).use { db ->
++            db.execSQL("CREATE TABLE workspaces (root TEXT, type TEXT)")
++            db.execSQL("INSERT INTO workspaces VALUES ('before','LOCAL')")
++            db.execSQL("INSERT INTO workspaces VALUES ('remote','SSH')")
++            DatabaseBackup.createSnapshot(db,snapshot)
++            db.execSQL("UPDATE workspaces SET root='after' WHERE type='LOCAL'")
++        }
++        val roots=DatabaseBackup.localWorkspaceRoots(context,snapshot)
++        assertEquals(setOf("before"),roots)
++        val archive=File(directory,"snapshot-roots.zip")
++        ZipOutputStream(archive.outputStream()).use {zip ->
++            me.rerere.mod.WorkspaceArchive.export(base,roots,zip)
++        }
++        ZipFile(archive).use {zip ->
++            val names=zip.entries().asSequence().map{it.name}.toList()
++            assertTrue(names.any { it.endsWith("/before/files/note.txt") })
++            assertFalse(names.any { it.contains("/after/") || it.contains("/remote/") })
++        }
++        open(snapshot).use { db -> assertEquals("before",db.stringForQuery("SELECT root FROM workspaces WHERE type='LOCAL'",null)) }
++    }
++
+     @Test fun corruptDatabaseIsRejected() {
+         val file = File(directory, "invalid")
+         file.writeText("not a SQLite database")
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/sync/DatabaseBackup.kt b/app/src/main/java/me/rerere/rikkahub/data/sync/DatabaseBackup.kt
+index af49817..2d85979 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/sync/DatabaseBackup.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/sync/DatabaseBackup.kt
+@@ -5,6 +5,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
+ import io.requery.android.database.sqlite.SQLiteDatabase
+ import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
+ import me.rerere.rikkahub.data.db.SQLiteConfiguration
++import me.rerere.workspace.WorkspaceType
+ import java.io.File
+ 
+ internal object DatabaseBackup {
+@@ -36,6 +37,24 @@ internal object DatabaseBackup {
+         }
+     }
+ 
++    /** Resolve local roots from the exact standalone file being archived, not a later live DAO view. */
++    fun localWorkspaceRoots(context:Context,snapshot:File):Set<String> {
++        require(snapshot.isFile)
++        val configuration=SQLiteConfiguration.configure(
++            context, SQLiteDatabaseConfiguration(snapshot.absolutePath, SQLiteDatabase.OPEN_READONLY)
++        )
++        return SQLiteDatabase.openDatabase(configuration,null) { error("Backup database is corrupt") }.use { database ->
++            database.query("SELECT root,type FROM workspaces").use { cursor ->
++                buildSet {
++                    while(cursor.moveToNext()) {
++                        val type=runCatching { WorkspaceType.valueOf(cursor.getString(1)) }.getOrDefault(WorkspaceType.LOCAL)
++                        if(type.capabilities.rootfs) add(cursor.getString(0))
++                    }
++                }
++            }
++        }
++    }
++
+     /** Only opens the staged copy. The caller must place its matching WAL beside it first. */
+     fun normalize(context: Context, databaseFile: File) {
+         require(databaseFile.isFile && databaseFile.length() > 0) { "Backup database is missing or empty" }

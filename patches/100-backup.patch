@@ -1,11 +1,19 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt b/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt
-index 957c11e..1a7945c 100644
+index 957c11e..28680f5 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt
-@@ -43,11 +43,15 @@ class BackupManager(
+@@ -28,6 +28,7 @@ import me.rerere.rikkahub.data.files.MediaCreationFiles
+ import java.io.File
+ import java.io.FileOutputStream
+ import java.nio.file.Files
++import java.nio.file.LinkOption.NOFOLLOW_LINKS
+ import java.time.LocalDateTime
+ import java.time.format.DateTimeFormatter
+ import java.util.zip.ZipEntry
+@@ -43,44 +44,56 @@ class BackupManager(
  ) {
      private val restoreMutex = Mutex()
-
+ 
 -    suspend fun createBackup(includeDatabase: Boolean, includeFiles: Boolean): File = withContext(Dispatchers.IO) {
 +    suspend fun hasSsh() = database.workspaceDao().getAll().any { it.isSsh() && it.sshConfig!=null }
 +
@@ -17,54 +25,97 @@ index 957c11e..1a7945c 100644
          try {
 +            require(!full || (includeDatabase && includeFiles && portable != null))
              val settings = settingsStore.awaitLoaded().withoutChatGPTCredentials()
++            val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
              ZipOutputStream(FileOutputStream(archive)).use { zip ->
                  zip.putNextEntry(ZipEntry("settings.json"))
-@@ -57,9 +61,11 @@ class BackupManager(
+                 val settingsJson = json.encodeSettings(settings, settingsStore.launchCountFlow.first())
+                 zip.write(settingsJson.toByteArray(Charsets.UTF_8))
+                 zip.closeEntry()
                  if (includeDatabase) {
-                     val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
+-                    val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
                      createDatabaseSnapshot(snapshot)
 +                    if (portable != null) me.rerere.mod.SshSnapshot.export(snapshot, zip, portable, me.rerere.rikkahub.utils.SecretCipher::decrypt)
                      addFile(zip, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
                  }
                  if (includeFiles) {
-+                    me.rerere.mod.PluginArchive.export(context.filesDir, zip)
++                    me.rerere.mod.PluginArchive.export(context.filesDir, zip, complete=full)
                      for (folder in ATTACHMENT_FOLDERS) {
                          val directory = File(context.filesDir, folder)
-                         val files = if (folder in NESTED_ATTACHMENT_FOLDERS) {
-@@ -81,6 +87,10 @@ class BackupManager(
+-                        val files = if (folder in NESTED_ATTACHMENT_FOLDERS) {
+-                            directory.walkTopDown().asSequence()
+-                        } else {
+-                            directory.listFiles().orEmpty().asSequence()
+-                        }
+-                        for (file in files.filter { it.isFile }) {
+-                            currentCoroutineContext().ensureActive()
+-                            // A media result still being downloaded is incomplete and gets renamed when it finishes.
+-                            if (folder == FileFolders.MEDIA_CREATION &&
+-                                file.name.endsWith(MediaCreationFiles.PARTIAL_SUFFIX)
+-                            ) {
+-                                continue
++                        val path=directory.toPath()
++                        if(Files.notExists(path,NOFOLLOW_LINKS)) continue
++                        require(Files.isDirectory(path,NOFOLLOW_LINKS)) { "Invalid attachment directory" }
++                        // NIO traversal does not follow symbolic links. Reject an
++                        // aliased category or entry instead of exporting another
++                        // category's data under this attachment name.
++                        val paths=if(folder in NESTED_ATTACHMENT_FOLDERS) Files.walk(path) else Files.list(path)
++                        paths.use { entries ->
++                            for(entry in entries.iterator()) {
++                                currentCoroutineContext().ensureActive()
++                                require(!Files.isSymbolicLink(entry)) { "Invalid attachment link" }
++                                if(!Files.isRegularFile(entry,NOFOLLOW_LINKS)) continue
++                                val file=entry.toFile()
++                                if(folder==FileFolders.MEDIA_CREATION && file.name.endsWith(MediaCreationFiles.PARTIAL_SUFFIX)) continue
++                                val relative=path.relativize(entry).toString()
++                                PendingRestore.resolveInside(directory,relative)
++                                addFile(zip,file,"$folder/$relative")
+                             }
+-                            val relative = file.relativeTo(directory).invariantSeparatorsPath
+-                            PendingRestore.resolveInside(directory, relative)
+-                            addFile(zip, file, "$folder/$relative")
                          }
                      }
                  }
 +                if (full) {
-+                    val roots = database.workspaceDao().getAll().filter { !it.isRemote() }.map { it.root }.toSet()
++                    val roots = DatabaseBackup.localWorkspaceRoots(context,snapshot)
 +                    me.rerere.mod.WorkspaceArchive.export(File(context.filesDir, "workspaces"), roots, zip, progress)
 +                }
              }
              archive
          } catch (e: Throwable) {
-@@ -91,7 +101,7 @@ class BackupManager(
+@@ -91,7 +104,7 @@ class BackupManager(
          }
      }
-
+ 
 -    suspend fun stageRestore(archive: File, includeDatabase: Boolean, includeFiles: Boolean) =
 +    suspend fun stageRestore(archive: File, includeDatabase: Boolean, includeFiles: Boolean, portable: CharArray? = null, full: Boolean = false, progress: (Long) -> Unit = {}) =
          withContext(Dispatchers.IO) {
              restoreMutex.withLock {
                  val restore = pendingRestore(context)
-@@ -103,6 +113,12 @@ class BackupManager(
+@@ -103,6 +116,14 @@ class BackupManager(
                      val seen = mutableSetOf<String>()
                      var restoredEntries = 0
                      ZipFile(archive).use { zip ->
++                        // Same input contract for local, recovery, WebDAV and S3.
++                        me.rerere.mod.ArchiveImport.validateForRestore(zip,full,includeDatabase,portable!=null)
 +                        if (full) {
 +                            require(includeDatabase && includeFiles && portable != null)
 +                            require(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE) != null && zip.getEntry("settings.json") != null)
 +                            me.rerere.mod.WorkspaceArchive.stage(zip, File(payload, "files/workspaces"), progress)
 +                        }
-+                        if (includeFiles) restoredEntries += me.rerere.mod.PluginArchive.stage(zip, File(payload, "files"))
++                        if (includeFiles) restoredEntries += me.rerere.mod.PluginArchive.stage(zip, File(payload, "files"), complete=full)
                          for (entry in zip.entries()) {
                              currentCoroutineContext().ensureActive()
                              if (entry.isDirectory) continue
-@@ -123,7 +139,11 @@ class BackupManager(
+@@ -117,13 +138,17 @@ class BackupManager(
+                                     null
+                                 }
+                             } ?: continue
+-                            require(seen.add(entry.name)) { "Duplicate backup entry: ${entry.name}" }
++                            require(seen.add(target.canonicalPath)) { "Duplicate backup entry: ${entry.name}" }
+                             check(target.parentFile!!.isDirectory || target.parentFile!!.mkdirs()) {
+                                 "Cannot create backup staging directory"
                              }
                              zip.getInputStream(entry).use { input ->
                                  FileOutputStream(target).use { output ->
@@ -77,7 +128,7 @@ index 957c11e..1a7945c 100644
                                      output.fd.sync()
                                  }
                              }
-@@ -133,6 +153,10 @@ class BackupManager(
+@@ -133,6 +158,10 @@ class BackupManager(
                      require(restoredEntries > 0) { "No selected data found in the backup" }
                      require(!stagedWal.exists() || stagedDatabase.exists()) { "Backup WAL has no matching database" }
                      if (stagedDatabase.exists()) {
@@ -88,50 +139,70 @@ index 957c11e..1a7945c 100644
                          DatabaseBackup.normalize(context, stagedDatabase)
                          // Reject unsupported schemas before publishing; run supported old migrations on the copy.
                          val room = AppDatabaseFactory.create(context, stagedDatabase.absolutePath)
-@@ -141,6 +165,7 @@ class BackupManager(
+@@ -141,6 +170,7 @@ class BackupManager(
                          } finally {
                              room.close()
                          }
 +                        me.rerere.mod.SshSnapshot.install(stagedDatabase, sshRows)
                          DatabaseBackup.removeSidecars(stagedDatabase)
                      }
-
-@@ -158,7 +183,7 @@ class BackupManager(
+ 
+@@ -158,7 +188,11 @@ class BackupManager(
                      currentCoroutineContext().ensureActive()
                      restore.publish(staging)
                  } finally {
 -                    staging.deleteRecursively()
-+                    me.rerere.mod.WorkspaceArchive.discard(staging)
++                    // An abandoned temporary tree can be retried on the next
++                    // startup; cleanup failure must not mask the restore result.
++                    try { me.rerere.mod.WorkspaceArchive.discard(staging) }
++                    catch (_:java.io.IOException) {}
++                    catch (_:SecurityException) {}
                  }
              }
          }
-@@ -193,9 +218,10 @@ class BackupManager(
+@@ -193,9 +227,10 @@ class BackupManager(
          return true
      }
-
+ 
 -    private fun addFile(zip: ZipOutputStream, file: File, name: String) {
 +    private suspend fun addFile(zip: ZipOutputStream, file: File, name: String) {
          zip.putNextEntry(ZipEntry(name))
 -        file.inputStream().use { it.copyTo(zip) }
 +        val length = file.length()
-+        file.inputStream().use { check(me.rerere.mod.BackupCopy.transfer(it, zip, length) == length) }
++        Files.newInputStream(file.toPath(), NOFOLLOW_LINKS).use { check(me.rerere.mod.BackupCopy.transfer(it, zip, length) == length) }
          zip.closeEntry()
      }
-
+ 
+@@ -228,6 +263,7 @@ class BackupManager(
+ 
+         /** Must finish before Koin, Room, SettingsStore or any background consumers are initialized. */
+         suspend fun applyPendingRestore(context: Context, json: Json): Boolean = withContext(Dispatchers.IO) {
++            me.rerere.mod.ArchiveImport.cleanupAbandoned(context.cacheDir)
+             pendingRestore(context).apply { settingsJson ->
+                 SettingsStore.restoreBeforeInitialization(
+                     context = context,
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/sync/PendingRestore.kt b/app/src/main/java/me/rerere/rikkahub/data/sync/PendingRestore.kt
-index d209770..81e6c6c 100644
+index d209770..355bd46 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/sync/PendingRestore.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/sync/PendingRestore.kt
-@@ -35,7 +35,7 @@ internal class PendingRestore(
+@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
+ import kotlinx.serialization.json.Json
+ import java.io.File
+ import java.io.FileOutputStream
++import java.io.IOException
+ import java.nio.file.Files
+ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+@@ -35,7 +36,7 @@ internal class PendingRestore(
          // Completed restores must never be replayed, even if cleanup was interrupted.
          root.listFiles()?.filter {
              it.name.startsWith("completed-") || it.name.startsWith("preparing-")
 -        }?.forEach { it.deleteRecursively() }
-+        }?.forEach { me.rerere.mod.WorkspaceArchive.discard(it) }
++        }?.forEach(::cleanupInactive)
          if (!pending.isDirectory) return false
-
+ 
          val journal = File(pending, "journal.json")
-@@ -58,7 +58,7 @@ internal class PendingRestore(
+@@ -58,7 +59,7 @@ internal class PendingRestore(
                  val source = File(pending, "payload/${entry.path}")
                  if (entry.install && !source.exists()) {
                      // A previous process already moved this source into place.
@@ -140,15 +211,24 @@ index d209770..81e6c6c 100644
                  } else {
                      if (entry.hadOriginal && !original.exists()) move(target, original)
                      if (entry.install) move(source, target)
-@@ -82,15 +82,19 @@ internal class PendingRestore(
+@@ -82,15 +83,28 @@ internal class PendingRestore(
          // If this move fails, startup aborts and the next launch retries the same installation.
          val completed = File(root, "completed-${UUID.randomUUID()}")
          move(pending, completed)
 -        completed.deleteRecursively()
-+        me.rerere.mod.WorkspaceArchive.discard(completed)
++        cleanupInactive(completed)
          return true
      }
-
+ 
++    // Neither an already committed restore nor abandoned staging can require
++    // replay. Defer cleanup on ordinary filesystem failure; startup must not
++    // be blocked by inaccessible old temporary data.
++    private fun cleanupInactive(file:File) {
++        try { me.rerere.mod.WorkspaceArchive.discard(file) }
++        catch (_:IOException) { /* retain for later cleanup */ }
++        catch (_:SecurityException) { /* retain for later cleanup */ }
++    }
++
 +    private val trees = setOf("files/workspaces", "files/plugins")
 +
      private fun buildEntries(): List<RestoreEntry> {
@@ -164,7 +244,7 @@ index d209770..81e6c6c 100644
          val entries = paths.map { path ->
              RestoreEntry(path, install = true, hadOriginal = targetFile(path).exists())
          }.toMutableList()
-@@ -126,6 +130,9 @@ internal class PendingRestore(
+@@ -126,6 +140,9 @@ internal class PendingRestore(
                  }
                  File(databaseFile.parentFile, name)
              }
@@ -174,6 +254,30 @@ index d209770..81e6c6c 100644
              path.startsWith("files/") -> resolveInside(filesDir, path.removePrefix("files/"))
              else -> error("Invalid restore path: $path")
          }
+@@ -136,12 +153,20 @@ internal class PendingRestore(
+ 
+     companion object {
+         fun resolveInside(root: File, relativePath: String): File {
++            val parts=relativePath.split('/')
+             require(relativePath.isNotBlank() && !relativePath.startsWith('/') &&
+-                '\\' !in relativePath && relativePath.split('/').none { it == ".." || it == "." }) {
++                '\\' !in relativePath && parts.none { it.isEmpty() || it==".." || it=="." }) {
+                 "Invalid backup file path: $relativePath"
+             }
+-            val target = File(root, relativePath).canonicalFile
+-            require(target.path.startsWith(root.canonicalPath + File.separator)) {
++            require(!Files.isSymbolicLink(root.toPath())) { "Invalid backup attachment root" }
++            val base=root.canonicalFile.toPath()
++            var path=base
++            for(part in parts) {
++                path=path.resolve(part)
++                require(!Files.isSymbolicLink(path)) { "Backup attachment path contains a symbolic link" }
++            }
++            val target=path.toFile()
++            require(path.startsWith(base) && path!=base && target.canonicalFile==target.absoluteFile) {
+                 "Backup file is outside its target directory"
+             }
+             return target
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/BackupVM.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/BackupVM.kt
 index 4bc762c..641abe4 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/BackupVM.kt
@@ -491,13 +595,13 @@ index 951bd5e..86b6825 100644
                          importType = "cherry"
                          openDocumentLauncher.launch(arrayOf("application/zip"))
 diff --git a/app/src/test/java/me/rerere/rikkahub/data/sync/PendingRestoreTest.kt b/app/src/test/java/me/rerere/rikkahub/data/sync/PendingRestoreTest.kt
-index 3e4f0b4..1b09972 100644
+index 3e4f0b4..35d998c 100644
 --- a/app/src/test/java/me/rerere/rikkahub/data/sync/PendingRestoreTest.kt
 +++ b/app/src/test/java/me/rerere/rikkahub/data/sync/PendingRestoreTest.kt
-@@ -173,5 +173,48 @@ class PendingRestoreTest {
+@@ -173,5 +173,95 @@ class PendingRestoreTest {
          }
      }
-
+ 
 +    private fun stageTrees() {
 +        val r=restore();val tmp=r.createStagingDirectory()
 +        write(database(),"old database")
@@ -539,6 +643,53 @@ index 3e4f0b4..1b09972 100644
 +        assertEquals("new",File(temporary.root,"files/workspaces/one/files/next").readText())
 +        assertFalse(File(temporary.root,"files/workspaces/one/files/original").exists())
 +        assertEquals("new plugin",File(temporary.root,"files/plugins/index.json").readText())
++    }
++
++
++    @Test fun committedCleanupFailureDoesNotBlockStartupOrReplayRestore() = runBlocking {
++        stageTrees()
++        val root=File(temporary.root,"restore")
++        val original=File(temporary.root,"files/workspaces/one/files")
++        val perms=java.nio.file.attribute.PosixFilePermission.values().toSet()
++        java.nio.file.Files.setPosixFilePermissions(original.toPath(),emptySet())
++        try {
++            assertTrue(restore().apply { assertEquals("next settings",it) })
++            assertFalse(File(root,"pending").exists())
++            assertEquals("new database",database().readText())
++            assertFalse(restore().apply { error("Committed restore must not repeat") })
++            assertEquals("new",File(temporary.root,"files/workspaces/one/files/next").readText())
++        } finally {
++            // Restore test directory permissions even if old cleanup was interrupted,
++            // so TemporaryFolder can clean the test without touching other data.
++            for(dir in listOf(original)+root.listFiles().orEmpty().map{
++                File(it,"originals/files/workspaces/one/files")
++            }) if(java.nio.file.Files.isDirectory(dir.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
++                java.nio.file.Files.setPosixFilePermissions(dir.toPath(),perms)
++            }
++        }
++        assertFalse(restore().apply { error("Committed restore must not repeat") })
++        assertFalse(root.listFiles().orEmpty().any { it.name.startsWith("completed-") })
++    }
++
++    @Test fun attachmentCategoryAliasIsNotAnActualAttachmentTarget() {
++        val root=File(temporary.root,"files").apply{mkdirs()}
++        val other=File(root,"fonts").apply{mkdirs()}
++        val note=write(File(other,"sample.txt"),"synthetic font category file")
++        java.nio.file.Files.createSymbolicLink(File(root,"skills").toPath(),other.toPath())
++        assertThrows(IllegalArgumentException::class.java) {
++            PendingRestore.resolveInside(root,"skills/sample.txt")
++        }
++        assertEquals("synthetic font category file",note.readText())
++        assertEquals(File(other,"sample.txt").canonicalFile,PendingRestore.resolveInside(root,"fonts/sample.txt"))
++    }
++
++    @Test fun repeatedSeparatorsAreNotDistinctCanonicalAttachmentNames() {
++        val root=File(temporary.root,"files").apply{mkdirs()}
++        val canonical=PendingRestore.resolveInside(root,"skills/archive/note.txt")
++        assertEquals(File(root,"skills/archive/note.txt").canonicalFile,canonical)
++        assertThrows(IllegalArgumentException::class.java) {
++            PendingRestore.resolveInside(root,"skills//archive/note.txt")
++        }
 +    }
 +
      private class SimulatedProcessDeath : Error()

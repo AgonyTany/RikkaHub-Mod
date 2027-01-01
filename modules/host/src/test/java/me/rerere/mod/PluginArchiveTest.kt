@@ -83,4 +83,29 @@ class PluginArchiveTest {
             for (hash in listOf(current,previous,retained)) assertEquals(hash,File(target,"plugins/packages/$hash.zip").readBytes().digest())
         } finally {dir.deleteRecursively()}
     }
+
+    @Test fun completeEmptyPluginsAreExplicitAndLegacyOrdinaryOmissionRemainsAbsent() {
+        val dir=Files.createTempDirectory("empty-plugin-backup").toFile()
+        try {
+            val source=File(dir,"empty-files").apply{mkdirs()}
+            val zip=File(dir,"empty.zip")
+            ZipOutputStream(zip.outputStream()).use{PluginArchive.export(source,it,complete=true)}
+            val explicit=File(dir,"explicit")
+            ZipFile(zip).use {
+                assertNotNull(it.getEntry("plugins/index.json"))
+                assertEquals(1,PluginArchive.stage(it,explicit,complete=true))
+            }
+            val root=Json.parseToJsonElement(File(explicit,"plugins/index.json").readText()).jsonObject
+            assertTrue(root.getValue("paused").jsonPrimitive.boolean)
+            assertTrue(root.getValue("items").jsonArray.isEmpty())
+            ZipOutputStream(zip.outputStream()).use{it.entry("settings.json","{}".toByteArray())}
+            val legacy=File(dir,"legacy");val oldFull=File(dir,"old-full")
+            ZipFile(zip).use {
+                assertEquals(0,PluginArchive.stage(it,legacy))
+                assertFalse(File(legacy,"plugins").exists())
+                assertEquals(1,PluginArchive.stage(it,oldFull,complete=true))
+                assertTrue(Json.parseToJsonElement(File(oldFull,"plugins/index.json").readText()).jsonObject.getValue("paused").jsonPrimitive.boolean)
+            }
+        } finally {dir.deleteRecursively()}
+    }
 }

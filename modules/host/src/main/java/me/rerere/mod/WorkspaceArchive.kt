@@ -19,6 +19,19 @@ object WorkspaceArchive {
         require(parts.none { it.isEmpty() || it=="." || it==".." || '\u0000' in it || '\\' in it })
         if(parts[1]=="linux" && parts.size>2) require(parts[2] !in excluded)
     }
+    private fun linkDestination(rel:String,link:String):Path {
+        // Apply the same link policy before writing AND before restoring a link.
+        // Interpret relative targets in archive-space, not against a live filesystem.
+        require(rel.count { it=='/' }>=2 && link.toByteArray().size in 1..4096)
+        val destination=Paths.get(link)
+        val area=Paths.get(rel.substringBefore('/')+ "/" + rel.split('/')[1])
+        val parent=Paths.get(rel).parent
+        if(!destination.isAbsolute) require(parent.resolve(destination).normalize().startsWith(area))
+        else if(rel.split('/')[1]=="linux") {
+            require(!destination.normalize().startsWith(Paths.get("/data")))
+        } else require(destination.normalize().startsWith(Paths.get("/workspace")))
+        return destination
+    }
     private fun mode(path:Path)=Files.getPosixFilePermissions(path,LinkOption.NOFOLLOW_LINKS).fold(0) { bits,flag -> bits or (1 shl (8-flag.ordinal)) }
     private fun restoreMode(p:Path,bits:Int) {
         val set=PosixFilePermission.values().filter { bits and (1 shl (8-it.ordinal)) != 0 }.toSet()
@@ -66,8 +79,9 @@ object WorkspaceArchive {
                         val info=Files.readAttributes(path,BasicFileAttributes::class.java,LinkOption.NOFOLLOW_LINKS)
                         val kind=when {info.isSymbolicLink->"l";info.isDirectory->"d";info.isRegularFile->"f";else->continue}
                         val bits=if(kind=="l") 0 else mode(path)
+                        val link=if(kind=="l") Files.readSymbolicLink(path).toString().also { linkDestination(rel,it) } else null
                         zip.putNextEntry(ZipEntry("$PREFIX$kind/$bits/$rel").apply { time=info.lastModifiedTime().toMillis() })
-                        if(kind=="l") zip.write(Files.readSymbolicLink(path).toString().toByteArray())
+                        if(link!=null) zip.write(link.toByteArray())
                         if(kind=="f") {
                             Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS).use { input ->
                                 copy(input,zip,info.size()) {total+=it;progress(total)}
@@ -85,7 +99,7 @@ object WorkspaceArchive {
         val entries=zip.entries().asSequence().filter { it.name.startsWith(PREFIX) }.take(500002).toList()
         require(entries.size<=500001)
         val format=entries.single { it.name==PREFIX+"format" }
-        require(zip.getInputStream(format).use { it.read()==1 && it.read()==-1 })
+        require(BackupCopy.readEntry(zip,format,1).contentEquals(byteArrayOf(1)))
         val seen=hashSetOf<String>();val links=mutableListOf<Pair<Path,Path>>()
         val directories=mutableListOf<Pair<Path,Int>>()
         var total=0L
@@ -101,24 +115,19 @@ object WorkspaceArchive {
             when(kind) {
                 "l" -> {
                     require(rel.count { it=='/' }>=2 && entry.size in 1..4096)
-                    val link=zip.getInputStream(entry).use { it.bounded(4096) }.decodeToString(throwOnInvalidSequence=true)
-                    val destination=Paths.get(link)
-                    if(rel.split('/')[1]=="linux") {
-                        val linuxRoot=target.toPath().resolve(rel.substringBefore('/')).resolve("linux")
-                        if(!destination.isAbsolute) require(path.parent.resolve(destination).normalize().startsWith(linuxRoot))
-                        else require(!destination.normalize().toString().startsWith("/data/"))
-                    }
-                    if(rel.split('/')[1]=="files") {
-                        val fileRoot=target.toPath().resolve(rel.substringBefore('/')).resolve("files")
-                        require(if(destination.isAbsolute) destination.normalize().startsWith(Paths.get("/workspace")) else path.parent.resolve(destination).normalize().startsWith(fileRoot))
-                    }
+                    val link=BackupCopy.readEntry(zip,entry,4096).decodeToString(throwOnInvalidSequence=true)
+                    val destination=linkDestination(rel,link)
                     links.add(path to destination)
                 }
-                "d" -> { require(entry.size==0L);Files.createDirectories(path);directories.add(path to bits) }
+                "d" -> { require(BackupCopy.readEntry(zip,entry,0).isEmpty());Files.createDirectories(path);directories.add(path to bits) }
                 "f" -> {
                     require(rel.count { it=='/' }>=2)
                     Files.newOutputStream(path,StandardOpenOption.CREATE_NEW).use { out ->
-                        zip.getInputStream(entry).use { input ->copy(input,out,entry.size) {total+=it;progress(total)} }
+                        val checksum=CRC32()
+                        CheckedInputStream(zip.getInputStream(entry),checksum).use { input ->
+                            copy(input,out,entry.size) {total+=it;progress(total)}
+                        }
+                        require(checksum.value==entry.crc) { "Backup entry integrity check failed" }
                     }
                     if(entry.time>=0) Files.setLastModifiedTime(path,FileTime.fromMillis(entry.time))
                     restoreMode(path,bits)

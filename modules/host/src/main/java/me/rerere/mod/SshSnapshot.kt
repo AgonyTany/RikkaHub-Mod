@@ -32,7 +32,7 @@ object SshSnapshot {
     fun unlock(snapshot:File,archive:File,password:CharArray,sealLocal:(String)->String):Map<String,String> {
         val bytes=ZipFile(archive).use { zip ->
             val entry=zip.entries().asSequence().filter { it.name==ENTRY }.single()
-            zip.getInputStream(entry).use { it.bounded(4*1024*1024+44) }
+            BackupCopy.readEntry(zip,entry,4*1024*1024+44)
         }
         return SshTransfer.reopen(bytes,password,binding(snapshot),sealLocal)
     }
