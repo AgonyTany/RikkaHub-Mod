@@ -5545,10 +5545,14 @@ index 0000000000000000000000000000000000000000..5f25930778d0c56678f51e739ec432c3
 +    }
 +}
 diff --git a/app/src/test/java/me/rerere/rikkahub/ui/hooks/ChatInputStateTest.kt b/app/src/test/java/me/rerere/rikkahub/ui/hooks/ChatInputStateTest.kt
-index ad8e93d8c4248351945b51a7c658580de4c3562d..dec9c1e3dbd7d23f0794592cb6e38ec600dca2db 100644
+index ad8e93d8c4248351945b51a7c658580de4c3562d..a52e4c00dc41d121c106b6ad7ded858066eecb40 100644
 --- a/app/src/test/java/me/rerere/rikkahub/ui/hooks/ChatInputStateTest.kt
 +++ b/app/src/test/java/me/rerere/rikkahub/ui/hooks/ChatInputStateTest.kt
-@@ -193,4 +193,56 @@ class ChatInputStateTest {
+@@ -3,2 +3,3 @@
+ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
++import androidx.compose.foundation.text.input.insert
+ import kotlinx.serialization.json.JsonPrimitive
+@@ -193,4 +194,56 @@ class ChatInputStateTest {
          state.setContents(listOf(UIMessagePart.Text("sent before")))
          assertNull(state.quote)
      }
