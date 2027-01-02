@@ -20,7 +20,8 @@
     "app/src/androidTest/java/me/rerere/rikkahub/service/QueuedEditFeedbackUiTest.kt",
     "app/src/androidTest/java/me/rerere/rikkahub/ui/components/ai/MessageQueueReferenceUiTest.kt",
     "app/src/androidTest/java/me/rerere/rikkahub/ui/components/message/WorkspaceUriHandlerTest.kt",
-    "app/src/androidTest/java/me/rerere/rikkahub/ui/components/richtext/MathBlockSelectionTest.kt"
+    "app/src/androidTest/java/me/rerere/rikkahub/ui/components/richtext/MathBlockSelectionTest.kt",
+    "app/src/androidTest/java/me/rerere/rikkahub/ui/components/ai/QueueSendMenuUiTest.kt"
   ],
   "speech": [
     "speech/src/androidTest/java/me/rerere/tts/provider/providers/OrdinarySpeechConsumedResponseTest.kt",

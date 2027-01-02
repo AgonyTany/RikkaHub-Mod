@@ -171,7 +171,10 @@
     "me.rerere.mod.ExplicitReferenceContractTest.ordinaryContinuationDoesNotRequireNewPrimarySelection",
     "me.rerere.mod.ExplicitReferenceContractTest.pickerOnlyOffersDeterminablePrimaryAndAutomaticDirectoryKeepsAllTools",
     "me.rerere.mod.ExplicitReferenceContractTest.skillDispatchKeepsExistingAutoOffAndExplicitModes",
-    "me.rerere.mod.ExplicitReferenceContractTest.skillDraftWarnsOnlyWhenExplicitModeIsUnavailableWithoutChangingReference"
+    "me.rerere.mod.ExplicitReferenceContractTest.skillDraftWarnsOnlyWhenExplicitModeIsUnavailableWithoutChangingReference",
+    "me.rerere.mod.GuardedTurnPreparationTest.changedInputDuringSuspendedLocalFixtureStopsBeforeSecondPreparation",
+    "me.rerere.mod.GuardedTurnPreparationTest.changedInputDuringFirstAdmittedInertCallbackStopsBeforeNextBoundary",
+    "me.rerere.mod.GuardedTurnPreparationTest.unchangedPreparationPreservesLiteralResultsAndDefaultOrdinaryCall"
   ],
   "restore-journal": [
     "me.rerere.rikkahub.ShareSheetTest.decode should handle quota query",
@@ -904,7 +907,23 @@
     "me.rerere.rikkahub.data.ai.tools.DocumentToolsOrdinarySelectionTest.selectedHistoryAttachmentReturnsItsOwnNameAndContent",
     "me.rerere.rikkahub.data.ai.tools.SkillsToolsOrdinaryOriginTest.sameNameExplicitLocalAndConfiguredFakeMcpKeepTheirOwnOrigin",
     "me.rerere.rikkahub.ui.components.ai.completion.ExtensionCompletionProviderModeTest.automaticAndOffNeverReadSkillCandidatesButKeepHashPicker",
-    "me.rerere.rikkahub.ui.components.ai.completion.ExtensionCompletionProviderModeTest.manualAndMixedOfferBothLocalAndImportedExactReferences"
+    "me.rerere.rikkahub.ui.components.ai.completion.ExtensionCompletionProviderModeTest.manualAndMixedOfferBothLocalAndImportedExactReferences",
+    "me.rerere.rikkahub.service.DurableInboxTest.insertionOvertakesOnlyWaitAndKeepsSameTokenSubmissionOrder",
+    "me.rerere.rikkahub.service.DurableInboxTest.editingInsertionHeadBlocksLaterMatchingButNeverChangesTarget",
+    "me.rerere.rikkahub.service.DurableInboxTest.restoredInsertionRemainsPausedAndFallsBackToOrdinaryFifoForNewToken",
+    "me.rerere.rikkahub.service.DurableInboxTest.insertionClaimAndModeArePersistedBeforeAcceptanceAndSurviveWriteFailure",
+    "me.rerere.rikkahub.service.DurableInboxTest.legacyJournalDefaultsToWaitAndInsertionRequiresOrdinaryReplyInput",
+    "me.rerere.rikkahub.service.QueueInsertionSessionTest.oneActiveOwnerDurablyInsertsNewUserAfterCompletedReplyWithoutTakingWait",
+    "me.rerere.rikkahub.service.QueueInsertionSessionTest.changedEarlierSelectedMessagePreventsClaimEvenWithSameReplyTail",
+    "me.rerere.rikkahub.service.QueueInsertionSessionTest.historyChangeDuringWriteKeepsAcceptedReceiptButCannotStartFreshContext",
+    "me.rerere.rikkahub.service.QueueInsertionSessionTest.precommitFailurePreservesCompletedHistoryAndUnwrittenInputForExplicitRecovery",
+    "me.rerere.rikkahub.service.QueueInsertionSessionTest.actualPreparationStartsOnceOnlyAfterDurableNewUserAndChecksLiveHistory",
+    "me.rerere.rikkahub.service.QueueInsertionSessionTest.actualPreparationRejectsBranchChangeBeforeNewActionWithoutRetryingInput",
+    "me.rerere.rikkahub.service.QueueInsertionSessionTest.exactCompressionCheckpointKeepsOldResultsOutsideFreshUserInput",
+    "me.rerere.rikkahub.service.QueueInsertionSessionTest.committedInsertionWithAckFailureNeverExposesEditableCopyOrNewRequest",
+    "me.rerere.rikkahub.service.QueueInsertionSessionTest.parkedApprovalKeepsTokenAndBudgetAcrossActualSuccessorOnly",
+    "me.rerere.rikkahub.service.QueueInsertionSessionTest.stoppingAfterClaimNeverStartsAnotherRequestButSettlesOneReceipt",
+    "me.rerere.rikkahub.service.QueueInsertionSessionTest.budgetAndOldTokenCannotBeReusedByReplacement"
   ],
   "common": [
     "me.rerere.common.http.RequestCancellationTest.cancelAwaitBeforeHeadersCancelsTheActualCall",
@@ -1371,7 +1390,16 @@
     "me.rerere.ai.provider.providers.openai.InferenceRejectionTransportTest.bothActualStreamRoutesClassifyOnlyExplicitHttp429Rejections",
     "me.rerere.ai.provider.providers.openai.InferenceRejectionTransportTest.standaloneJsonErrorBodyOnlyMarksUnambiguousRejectionInBothRequestModes",
     "me.rerere.ai.provider.providers.openai.InferenceRejectionTransportTest.actualSseRoutesDistinguishPureFirstRejectionFromAcceptedFrames",
-    "me.rerere.ai.provider.providers.openai.InferenceRejectionTransportTest.specialRejectionRequiresUnambiguousActualFinalRequestIdentity"
+    "me.rerere.ai.provider.providers.openai.InferenceRejectionTransportTest.specialRejectionRequiresUnambiguousActualFinalRequestIdentity",
+    "me.rerere.ai.agent.AgentLoopTest.queued input yields only after full response before a second request",
+    "me.rerere.ai.agent.AgentLoopTest.queued input waits for whole benign tool batch and keeps results on continuation",
+    "me.rerere.ai.agent.AgentLoopTest.queued input yields with original compression action after settled tools",
+    "me.rerere.ai.agent.AgentLoopTest.queued input cannot yield during approval or after the step cap",
+    "me.rerere.ai.agent.AgentLoopTest.resumed settled tool reply may yield without a new model step",
+    "me.rerere.ai.agent.AgentLoopTest.approval continuation with zero model allowance settles authorized fake tools only",
+    "me.rerere.ai.provider.providers.QueuedInputRequestOrderingTest.chatCompletionsKeepsTwoToolResultsBeforeRealUser",
+    "me.rerere.ai.provider.providers.QueuedInputRequestOrderingTest.responsesAndInteractionsKeepResultsBeforeNewUser",
+    "me.rerere.ai.provider.providers.QueuedInputRequestOrderingTest.claudeAndGoogleKeepToolOutputAndInsertedUserContentInOrder"
   ],
   "search": [
     "me.rerere.search.AnySearchServiceTest.anonymous search omits authorization and clamps result size",

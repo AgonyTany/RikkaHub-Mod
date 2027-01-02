@@ -126,7 +126,9 @@
     "me.rerere.rikkahub.ui.components.message.WorkspaceUriHandlerTest.showsSandboxImage",
     "me.rerere.rikkahub.ui.components.richtext.MathBlockSelectionTest.longPressCopiesFormulaSource",
     "me.rerere.rikkahub.ui.components.richtext.MathBlockSelectionTest.selectAllIncludesFormula",
-    "me.rerere.rikkahub.ui.components.richtext.MathBlockSelectionTest.wideFormulaScrollsAndCopies"
+    "me.rerere.rikkahub.ui.components.richtext.MathBlockSelectionTest.wideFormulaScrollsAndCopies",
+    "me.rerere.rikkahub.ui.components.ai.QueueSendMenuUiTest.choicesKeepCapturedTaskAndDisableStaleInsertion",
+    "me.rerere.rikkahub.ui.components.ai.QueueSendMenuUiTest.queueRowsDisplayWaitAndMatchingInsertionButStaleTargetReturnsToWait"
   ],
   "speech": [
     "me.rerere.tts.provider.providers.OrdinarySpeechConsumedResponseTest.callerCancellationReachesOriginalCall[tts/deepseek]",

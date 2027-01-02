@@ -1,5 +1,5 @@
 diff --git a/ai/src/main/java/me/rerere/ai/agent/AgentLoop.kt b/ai/src/main/java/me/rerere/ai/agent/AgentLoop.kt
-index 45cfe94079f1db897a6b7cfba6c5e4aa7d6b9a0f..17f1557a4e208f43b6f28e5548c6eaa4c3d57c70 100644
+index 45cfe94..9a0e2f7 100644
 --- a/ai/src/main/java/me/rerere/ai/agent/AgentLoop.kt
 +++ b/ai/src/main/java/me/rerere/ai/agent/AgentLoop.kt
 @@ -9,12 +9,15 @@ import kotlinx.serialization.json.put
@@ -18,7 +18,56 @@ index 45cfe94079f1db897a6b7cfba6c5e4aa7d6b9a0f..17f1557a4e208f43b6f28e5548c6eaa4
  import kotlin.time.Clock
  import kotlin.time.Duration
  import kotlin.time.TimeMark
-@@ -86,11 +89,15 @@ internal class AgentLoop(
+@@ -46,8 +49,12 @@ internal class AgentLoop(
+         }
+     }
+ 
++    private var steps = 0
++
+     suspend fun run() {
+-        var steps = 0
++        require(!request.settlePendingToolsOnly || message?.getTools()?.any { !it.isExecuted } == true) {
++            "Tool-only continuation requires an existing assistant with unsettled calls"
++        }
+         while (true) {
+             val current = message
+             var toolsExecuted = false
+@@ -57,16 +64,32 @@ internal class AgentLoop(
+                 executeTools()
+                 toolsExecuted = true
+             } else if (current != null && steps > 0) {
++                if (yieldForQueuedInput(QueuedInputBoundary.Completed)) return
+                 return finish(AgentFinishReason.Completed)
+             }
+-            if (steps == request.maxSteps) return finish(AgentFinishReason.StepLimitReached)
++            if (request.settlePendingToolsOnly || steps == request.maxSteps) return finish(AgentFinishReason.StepLimitReached)
+             // 只在刚执行完工具时问：接着一条已经执行完的消息继续时不问，否则暂停之后再运行又会立刻暂停
+-            if (toolsExecuted && hooks.shouldPause(checkNotNull(message))) return finish(AgentFinishReason.Paused)
++            if (toolsExecuted && hooks.shouldPause(checkNotNull(message))) {
++                if (yieldForQueuedInput(QueuedInputBoundary.Paused)) return
++                return finish(AgentFinishReason.Paused)
++            }
++            // A resumed, already settled tool reply is also a safe boundary. Do not
++            // interrupt a partial/ordinary assistant continuation or an unfinished call.
++            if (toolsExecuted || (steps == 0 && (current?.parts?.lastOrNull() as? UIMessagePart.Tool)?.isExecuted == true)) {
++                if (yieldForQueuedInput(QueuedInputBoundary.Continue)) return
++            }
+             generateStep()
+             steps++
+         }
+     }
+ 
++    private suspend fun yieldForQueuedInput(next: QueuedInputBoundary): Boolean {
++        if (steps >= request.maxSteps || request.settlePendingToolsOnly) return false
++        if (!hooks.shouldYieldForQueuedInput(checkNotNull(message), next, steps)) return false
++        finish(AgentFinishReason.YieldForQueuedInput(next))
++        return true
++    }
++
+     // 新的工具调用按定义判断是否需要审批，先交给 hooks 审核，没有放行的标为 Pending；返回仍在等待审批的调用
+     private suspend fun requestApprovals(current: UIMessage): Set<String> {
+         val undecided = current.getTools().filter { tool ->
+@@ -86,11 +109,15 @@ internal class AgentLoop(
                      parts = current.parts.map { part ->
                          if (part !is UIMessagePart.Tool || part !in undecided) return@map part
                          val review = reviews[part.toolCallId]?.takeIf { part in reviewable }
@@ -35,7 +84,7 @@ index 45cfe94079f1db897a6b7cfba6c5e4aa7d6b9a0f..17f1557a4e208f43b6f28e5548c6eaa4
                              }
                          )
                      }
-@@ -104,17 +111,24 @@ internal class AgentLoop(
+@@ -104,17 +131,24 @@ internal class AgentLoop(
          appendPendingParts()
          val current = message
          val step = hooks.prepareStep(if (current == null) history else history + current)
@@ -65,7 +114,7 @@ index 45cfe94079f1db897a6b7cfba6c5e4aa7d6b9a0f..17f1557a4e208f43b6f28e5548c6eaa4
          }
          update(hooks.finishStep(generated, newPartsFrom = base.parts.size).copy(finishedAt = now()))
      }
-@@ -129,6 +143,15 @@ internal class AgentLoop(
+@@ -129,6 +163,15 @@ internal class AgentLoop(
          update(base.copy(parts = base.parts + parts))
      }
  
@@ -81,7 +130,7 @@ index 45cfe94079f1db897a6b7cfba6c5e4aa7d6b9a0f..17f1557a4e208f43b6f28e5548c6eaa4
      private suspend fun stream(
          messages: List<UIMessage>,
          params: TextGenerationParams,
-@@ -138,23 +161,32 @@ internal class AgentLoop(
+@@ -138,23 +181,32 @@ internal class AgentLoop(
          // 本步从清空的统计开始（merge 只适合同一次请求内的快照），再与之前的步骤累加。
          val stepStart = base.copy(usage = null, generationTimeMs = null)
          return try {
@@ -125,7 +174,7 @@ index 45cfe94079f1db897a6b7cfba6c5e4aa7d6b9a0f..17f1557a4e208f43b6f28e5548c6eaa4
                  }
                  attempt.withStepStats(base, firstChunk?.elapsedNow() ?: Duration.ZERO)
              }
-@@ -170,7 +202,7 @@ internal class AgentLoop(
+@@ -170,7 +222,7 @@ internal class AgentLoop(
      ): UIMessage {
          // 非流式拿不到首 token 时间，只能统计最后一次尝试的整个请求耗时
          var requestMark = TimeSource.Monotonic.markNow()
@@ -134,7 +183,7 @@ index 45cfe94079f1db897a6b7cfba6c5e4aa7d6b9a0f..17f1557a4e208f43b6f28e5548c6eaa4
              requestMark = TimeSource.Monotonic.markNow()
              request.provider.generateText(request.providerSetting, messages, params)
          }
-@@ -228,6 +260,10 @@ internal class AgentLoop(
+@@ -228,6 +280,10 @@ internal class AgentLoop(
  
      private suspend fun runTool(tool: UIMessagePart.Tool): List<UIMessagePart> = try {
          val definition = findTool(tool.toolName) ?: error("Tool ${tool.toolName} not found")
@@ -145,6 +194,15 @@ index 45cfe94079f1db897a6b7cfba6c5e4aa7d6b9a0f..17f1557a4e208f43b6f28e5548c6eaa4
          val args = runCatching { json.parseToJsonElement(tool.input.ifBlank { "{}" }) }
              .getOrElse { error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}") }
          definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
+@@ -251,7 +307,7 @@ internal class AgentLoop(
+     }
+ 
+     private suspend fun finish(reason: AgentFinishReason) {
+-        events.emit(AgentEvent.Finished(checkNotNull(message), reason))
++        events.emit(AgentEvent.Finished(checkNotNull(message), reason, steps))
+     }
+ }
+ 
 diff --git a/ai/src/main/java/me/rerere/ai/agent/Retry.kt b/ai/src/main/java/me/rerere/ai/agent/Retry.kt
 index ee233baad2b14d4897bcd3b0c47e223f1dd24b7d..cbf56d6f5bf79beb056eb4dfa5c1b7ce2477f7ae 100644
 --- a/ai/src/main/java/me/rerere/ai/agent/Retry.kt
@@ -2858,7 +2916,7 @@ index adfb192086011faafbda282b70a1758f28a908d7..57235b6d284d7a74330f25764a681a94
          require(username.isNotBlank()) { "Username is required" }
          require(port in 1..65535) { "Invalid port: $port" }
 diff --git a/app/src/main/java/me/rerere/rikkahub/service/ConversationInbox.kt b/app/src/main/java/me/rerere/rikkahub/service/ConversationInbox.kt
-index ed66a8bed699968fa4fcb5be22acdd248b8edaec..3de3251baa628d7801ee9ee2cc3561df572f0f87 100644
+index ed66a8b..07533f7 100644
 --- a/app/src/main/java/me/rerere/rikkahub/service/ConversationInbox.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/service/ConversationInbox.kt
 @@ -1,8 +1,11 @@
@@ -2873,7 +2931,24 @@ index ed66a8bed699968fa4fcb5be22acdd248b8edaec..3de3251baa628d7801ee9ee2cc3561df
  import me.rerere.ai.ui.UIMessagePart
  import me.rerere.ai.ui.isEmptyInputMessage
  import me.rerere.rikkahub.data.model.Conversation
-@@ -37,6 +40,9 @@ data class QueuedNotice(
+@@ -14,7 +17,7 @@ sealed interface InboxItem {
+     val id: Uuid
+ }
+ 
+-/** 用户输入：等当前这一轮结束后各自开一轮 */
++/** 用户输入：默认等当前一轮结束；插队目标仅在对应运行窗口存活时有效。 */
+ data class QueuedMessage(
+     override val id: Uuid = Uuid.random(),
+     val parts: List<UIMessagePart>,
+@@ -22,6 +25,7 @@ data class QueuedMessage(
+     val isEditing: Boolean = false,
+     // Optional in-memory observer; null result means the queued message was withdrawn.
+     val reply: CompletableDeferred<String?>? = null,
++    val insertTurnId: Uuid? = null,
+ ) : InboxItem
+ 
+ /**
+@@ -37,6 +41,9 @@ data class QueuedNotice(
  data class InboxState(
      val items: List<InboxItem> = emptyList(),
      val paused: Boolean = false,
@@ -2883,7 +2958,7 @@ index ed66a8bed699968fa4fcb5be22acdd248b8edaec..3de3251baa628d7801ee9ee2cc3561df
  ) {
      val messages: List<QueuedMessage> get() = items.filterIsInstance<QueuedMessage>()
      val notices: List<QueuedNotice> get() = items.filterIsInstance<QueuedNotice>()
-@@ -62,6 +68,23 @@ internal fun unreferencedQueuedAttachmentUrls(
+@@ -62,6 +69,23 @@ internal fun unreferencedQueuedAttachmentUrls(
      return previous.parts.localFileUrls() - retainedParts.localFileUrls()
  }
  
@@ -2907,7 +2982,7 @@ index ed66a8bed699968fa4fcb5be22acdd248b8edaec..3de3251baa628d7801ee9ee2cc3561df
  /** Pending input is kept outside conversation history until dispatched. */
  class MessageQueuePausedException : IllegalStateException()
  
-@@ -70,77 +93,219 @@ class MessageQueuePausedException : IllegalStateException()
+@@ -70,77 +94,243 @@ class MessageQueuePausedException : IllegalStateException()
   *
   * 暂停只挡住开始新的一轮；正在进行的一轮仍然会在步骤之间取走通知。
   */
@@ -2923,7 +2998,7 @@ index ed66a8bed699968fa4fcb5be22acdd248b8edaec..3de3251baa628d7801ee9ee2cc3561df
 +    private var assistantId = lastSaved?.assistantId ?: initialAssistantId
 +    private var allItems: List<InboxItem> = lastSaved?.entries.orEmpty().map { item ->
 +        if (item.noticeKey != null) QueuedNotice(item.id, item.noticeKey, item.parts.single() as UIMessagePart.Notice)
-+        else QueuedMessage(id = item.id, parts = item.parts, answer = item.answer)
++        else QueuedMessage(id = item.id, parts = item.parts, answer = item.answer, insertTurnId = item.insertTurnId)
 +    }
 +    private var claimed: Set<Uuid> = lastSaved?.entries.orEmpty().filter { it.claimed }.mapTo(HashSet()) { it.id }
 +    // A claimed item restored from disk is undecided until actual history is loaded.
@@ -2953,7 +3028,7 @@ index ed66a8bed699968fa4fcb5be22acdd248b8edaec..3de3251baa628d7801ee9ee2cc3561df
 +            assistantId = owner, paused = paused,
 +            entries = items.map { item ->
 +                when (item) {
-+                    is QueuedMessage -> InboxJournalItem(item.id, item.parts, item.answer, claimed = item.id in claims)
++                    is QueuedMessage -> InboxJournalItem(item.id, item.parts, item.answer, claimed = item.id in claims, insertTurnId = item.insertTurnId)
 +                    is QueuedNotice -> InboxJournalItem(item.id, listOf(item.notice), noticeKey = item.key, claimed = item.id in claims)
 +                }
 +            },
@@ -3067,7 +3142,9 @@ index ed66a8bed699968fa4fcb5be22acdd248b8edaec..3de3251baa628d7801ee9ee2cc3561df
 +    }
 +
      @Synchronized
-     fun enqueue(parts: List<UIMessagePart>, answer: Boolean = true, reply: CompletableDeferred<String?>? = null) {
+-    fun enqueue(parts: List<UIMessagePart>, answer: Boolean = true, reply: CompletableDeferred<String?>? = null) {
++    fun enqueue(parts: List<UIMessagePart>, answer: Boolean = true, reply: CompletableDeferred<String?>? = null, insertTurnId: Uuid? = null) {
++        require(insertTurnId == null || (answer && reply == null))
          if (parts.isEmptyInputMessage()) {
              reply?.complete(null)
              return
@@ -3079,7 +3156,7 @@ index ed66a8bed699968fa4fcb5be22acdd248b8edaec..3de3251baa628d7801ee9ee2cc3561df
 -                reply = reply,
 -            ),
 -        )
-+        publish(allItems + QueuedMessage(parts = parts.toList(), answer = answer, reply = reply))
++        publish(allItems + QueuedMessage(parts = parts.toList(), answer = answer, reply = reply, insertTurnId = insertTurnId))
      }
  
 -    /** 放入一条通知；同一来源已有没发出的通知时原地替换 */
@@ -3134,6 +3211,29 @@ index ed66a8bed699968fa4fcb5be22acdd248b8edaec..3de3251baa628d7801ee9ee2cc3561df
      }
  
 -    /** 取出全部通知，按放入顺序；不受暂停影响 */
++    /** A caller must also prove the active logical turn and exact selected history. */
++    @Synchronized
++    internal fun peekInsertion(turnId: Uuid): Boolean = insertionHead(turnId) != null
++
++    @Synchronized
++    internal fun takeInsertion(turnId: Uuid): QueuedMessage? {
++        val head = insertionHead(turnId) ?: return null
++        publish(claims = claimed + head.id)
++        return head
++    }
++
++    @Synchronized
++    internal fun canAcceptInsertion(): Boolean = !state.value.paused && !recovering &&
++        readFailure == null && protectedClaims.isEmpty() &&
++        allItems.none { it is QueuedMessage && it.id in claimed }
++
++    // A matching edit locks that insertion's place. Ordinary waits and stale
++    // targets keep their original positions for normal idle dispatch.
++    private fun insertionHead(turnId: Uuid): QueuedMessage? {
++        if (!canAcceptInsertion()) return null
++        return state.value.messages.firstOrNull { it.insertTurnId == turnId }?.takeUnless { it.isEditing }
++    }
++
 +    /** Claimed notices remain durable until their stable receipts occur in history. */
      @Synchronized
      fun takeNotices(): List<UIMessagePart.Notice> {
@@ -3162,7 +3262,7 @@ index ed66a8bed699968fa4fcb5be22acdd248b8edaec..3de3251baa628d7801ee9ee2cc3561df
          (removed as? QueuedMessage)?.reply?.complete(null)
          return removed
      }
-@@ -148,35 +313,61 @@ class ConversationInbox {
+@@ -148,35 +338,61 @@ class ConversationInbox {
      @Synchronized
      fun beginEdit(id: Uuid): QueuedMessage? {
          val message = state.value.messages.find { it.id == id && !it.isEditing } ?: return null
@@ -3239,7 +3339,7 @@ index ed66a8bed699968fa4fcb5be22acdd248b8edaec..3de3251baa628d7801ee9ee2cc3561df
      fun failReplyWaiters(message: String) {
          state.value.messages.forEach {
              it.reply?.completeExceptionally(IllegalStateException(message))
-@@ -185,6 +376,6 @@ class ConversationInbox {
+@@ -185,6 +401,6 @@ class ConversationInbox {
  
      @Synchronized
      fun resume() {
@@ -3248,19 +3348,40 @@ index ed66a8bed699968fa4fcb5be22acdd248b8edaec..3de3251baa628d7801ee9ee2cc3561df
      }
  }
 diff --git a/app/src/main/java/me/rerere/rikkahub/service/ConversationSession.kt b/app/src/main/java/me/rerere/rikkahub/service/ConversationSession.kt
-index 4bbc5812149be3761f49f48b2a982bd73fdd8d3b..6d58c57b8cb5a7d84b3ffc07823e491d0a1afd50 100644
+index 4bbc581..3846001 100644
 --- a/app/src/main/java/me/rerere/rikkahub/service/ConversationSession.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/service/ConversationSession.kt
-@@ -13,6 +13,8 @@ import kotlinx.coroutines.launch
+@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Job
+ import kotlinx.coroutines.NonCancellable
+ import kotlinx.coroutines.delay
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.asStateFlow
+@@ -13,15 +15,20 @@ import kotlinx.coroutines.launch
  import kotlinx.coroutines.sync.Mutex
  import kotlinx.coroutines.sync.withLock
  import kotlinx.coroutines.withContext
 +import me.rerere.ai.core.MessageRole
 +import me.rerere.ai.ui.UIMessagePart
++import me.rerere.ai.ui.UIMessage
  import me.rerere.ai.ui.finishReasoning
  import me.rerere.rikkahub.data.model.Conversation
  import me.rerere.rikkahub.data.model.isAwaitingToolApproval
-@@ -33,6 +35,9 @@ interface ConversationStore {
++import me.rerere.rikkahub.data.model.toMessageNode
+ import java.time.Instant
+ import java.util.concurrent.atomic.AtomicInteger
+ import kotlin.uuid.Uuid
+ 
+ private const val TAG = "ConversationSession"
+ private const val IDLE_TIMEOUT_MS = 5_000L
++internal const val INSERTION_MODEL_STEP_LIMIT = 256
+ 
+ /** 会话的持久化，由 ChatService 实现 */
+ interface ConversationStore {
+@@ -33,6 +40,9 @@ interface ConversationStore {
  
      /** [previous] 是上次落库或加载时的状态，从未落库的新会话为 null */
      suspend fun write(previous: Conversation?, current: Conversation)
@@ -3270,7 +3391,7 @@ index 4bbc5812149be3761f49f48b2a982bd73fdd8d3b..6d58c57b8cb5a7d84b3ffc07823e491d
  }
  
  /**
-@@ -46,6 +51,7 @@ class ConversationSession(
+@@ -46,6 +56,7 @@ class ConversationSession(
      private val store: ConversationStore,
      private val onIdle: (Uuid) -> Unit,
      private val onGenerationFinished: (Uuid, Throwable?) -> Unit = { _, _ -> },
@@ -3278,7 +3399,7 @@ index 4bbc5812149be3761f49f48b2a982bd73fdd8d3b..6d58c57b8cb5a7d84b3ffc07823e491d
  ) {
      // 会话状态
      private val _state = MutableStateFlow(initial)
-@@ -59,6 +65,8 @@ class ConversationSession(
+@@ -59,6 +70,8 @@ class ConversationSession(
  
      // 上次落库、加载或新建时的状态，内存还是这个实例就说明没有要落库的修改；只在 writeMutex 内修改
      private var lastWritten: Conversation = initial
@@ -3287,7 +3408,7 @@ index 4bbc5812149be3761f49f48b2a982bd73fdd8d3b..6d58c57b8cb5a7d84b3ffc07823e491d
  
      @Volatile
      var existsInDatabase = false
-@@ -69,8 +77,6 @@ class ConversationSession(
+@@ -69,8 +82,6 @@ class ConversationSession(
      var incarnation = 0
          private set
  
@@ -3296,7 +3417,7 @@ index 4bbc5812149be3761f49f48b2a982bd73fdd8d3b..6d58c57b8cb5a7d84b3ffc07823e491d
      /**
       * 页面切换和 SSE 重连只加载一次。[load] 返回 null 表示数据库里没有这个会话，改用 [create] 新建。
       * 加载完成前会话不接受修改，所以不会出现加载结果覆盖新内容的情况。
-@@ -90,6 +96,14 @@ class ConversationSession(
+@@ -90,6 +101,14 @@ class ConversationSession(
              }
              synchronized(this) {
                  _state.value = conversation
@@ -3311,7 +3432,7 @@ index 4bbc5812149be3761f49f48b2a982bd73fdd8d3b..6d58c57b8cb5a7d84b3ffc07823e491d
                  isInitialized = true
              }
          }
-@@ -112,19 +126,88 @@ class ConversationSession(
+@@ -112,19 +131,88 @@ class ConversationSession(
       * 把内存此刻的状态落库。落库串行执行，每次都读取最新状态，后执行的一定带着更新的内容；
       * 和上次落库相比没有修改，或者是还没内容的新会话时不写。
       */
@@ -3405,15 +3526,18 @@ index 4bbc5812149be3761f49f48b2a982bd73fdd8d3b..6d58c57b8cb5a7d84b3ffc07823e491d
              current
          }
      }
-@@ -190,6 +273,7 @@ class ConversationSession(
+@@ -188,8 +276,10 @@ class ConversationSession(
+                     _state.value = conversation
+                     isInitialized = true
                      incarnation++
++                    clearInsertionWindow()
                  }
                  lastWritten = conversation
 +                uncertainInboxWrite = emptySet()
                  this.existsInDatabase = existsInDatabase
              }
          }
-@@ -243,8 +327,22 @@ class ConversationSession(
+@@ -243,8 +333,162 @@ class ConversationSession(
       * 能否自动开始下一轮（收件箱派发、自动压缩）：任务槽空着，且这一轮没有在等工具审批。
       * 压缩也占任务槽，所以压缩期间同样不会开始。
       */
@@ -3425,6 +3549,7 @@ index 4bbc5812149be3761f49f48b2a982bd73fdd8d3b..6d58c57b8cb5a7d84b3ffc07823e491d
 +    internal fun beginInboxDeletion(): Boolean {
 +        if (deletingInbox) return false
 +        deletingInbox = true
++        clearInsertionWindow()
 +        return true
 +    }
 +
@@ -3434,10 +3559,149 @@ index 4bbc5812149be3761f49f48b2a982bd73fdd8d3b..6d58c57b8cb5a7d84b3ffc07823e491d
      val canStartNextTurn: Boolean
 -        get() = _generationJob.value == null && !state.value.isAwaitingToolApproval
 +        get() = !deletingInbox && _generationJob.value == null && !state.value.isAwaitingToolApproval
++
++    // The window is not restored from disk: an old queued target then naturally waits FIFO.
++    private data class InsertionWindow(
++        val id: Uuid, val owner: Job, val incarnation: Int,
++        val spent: Int = 0, val enforceBudget: Boolean = false,
++        val parked: SelectedQueueHistory? = null,
++    )
++    private var insertionWindow: InsertionWindow? = null
++    private val _queueInsertion = MutableStateFlow(QueueInsertionState())
++    val queueInsertion: StateFlow<QueueInsertionState> = _queueInsertion.asStateFlow()
++
++    @Synchronized
++    internal fun openInsertionWindow(owner: Job, resumeApproval: Boolean = false): Uuid? {
++        if (getJob() !== owner) return null
++        if (!owner.isActive || deletingInbox || state.value.isAwaitingToolApproval || !inbox.canAcceptInsertion()) {
++            clearInsertionWindow()
++            return null
++        }
++        val previous = insertionWindow
++        val opened = if (resumeApproval) {
++            previous?.takeIf {
++                it.incarnation == incarnation && it.parked?.matches(state.value, approvalContinuation = true) == true
++            }?.copy(owner = owner, parked = null)
++        } else InsertionWindow(Uuid.random(), owner, incarnation)
++        insertionWindow = opened
++        publishInsertionWindow()
++        return opened?.id
++    }
++
++    private fun activeInsertion(owner: Job, turnId: Uuid): InsertionWindow? =
++        insertionWindow?.takeIf {
++            it.id == turnId && it.owner === owner && it.incarnation == incarnation && it.parked == null &&
++                getJob() === owner && owner.isActive && !deletingInbox
++        }
++
++    @Synchronized
++    internal fun acceptsInsertion(turnId: Uuid): Boolean {
++        val owner = insertionWindow?.owner ?: return false
++        return activeInsertion(owner, turnId)?.let { it.spent < INSERTION_MODEL_STEP_LIMIT } == true &&
++            activity.value == SessionActivity.Generating && !state.value.isAwaitingToolApproval && inbox.canAcceptInsertion()
++    }
++
++    @Synchronized
++    internal fun insertionRemaining(owner: Job, turnId: Uuid): Int =
++        activeInsertion(owner, turnId)?.let { INSERTION_MODEL_STEP_LIMIT - it.spent } ?: 0
++
++    /** Null means no insertion-induced change to the original segment budget. */
++    @Synchronized
++    internal fun insertionRequestLimit(owner: Job, turnId: Uuid): Int? =
++        activeInsertion(owner, turnId)?.takeIf { it.enforceBudget }?.let { INSERTION_MODEL_STEP_LIMIT - it.spent }
++
++    @Synchronized
++    internal fun recordInsertionSegment(owner: Job, turnId: Uuid, steps: Int, yielded: Boolean) {
++        require(steps >= 0)
++        // A queued approval successor may own the slot before this segment finishes.
++        val window = insertionWindow?.takeIf { it.id == turnId && it.owner === owner && it.incarnation == incarnation } ?: return
++        insertionWindow = window.copy(
++            spent = (window.spent + steps.coerceAtMost(INSERTION_MODEL_STEP_LIMIT)).coerceAtMost(INSERTION_MODEL_STEP_LIMIT),
++            enforceBudget = window.enforceBudget || yielded,
++        )
++        publishInsertionWindow()
++    }
++
++    @Synchronized
++    internal fun peekInsertion(owner: Job, turnId: Uuid, modelSteps: Int): Boolean =
++        acceptsInsertion(turnId) && modelSteps < insertionRemaining(owner, turnId) && inbox.peekInsertion(turnId)
++
++    @Synchronized
++    internal fun closeInsertionWindow(owner: Job, parked: SelectedQueueHistory? = null) {
++        val window = insertionWindow?.takeIf { it.owner === owner } ?: return
++        if (parked != null && owner.isActive && !deletingInbox && window.incarnation == incarnation &&
++            parked.matches(state.value) && state.value.isAwaitingToolApproval && !inbox.state.value.paused) {
++            insertionWindow = window.copy(parked = parked)
++            publishInsertionWindow()
++        } else clearInsertionWindow()
++    }
++
++    private fun publishInsertionWindow() {
++        val window = insertionWindow
++        _queueInsertion.value = if (window == null) QueueInsertionState()
++        else QueueInsertionState(window.id, acceptsInsertion(window.id))
++    }
++
++    private fun clearInsertionWindow() {
++        insertionWindow = null
++        _queueInsertion.value = QueueInsertionState()
++    }
++
++    /** Claim and append are one session critical section; disk acknowledgement is the existing flush protocol. */
++    internal suspend fun commitInsertion(
++        owner: Job, turnId: Uuid, expected: SelectedQueueHistory,
++        prepare: (QueuedMessage) -> List<UIMessagePart>,
++    ): CommittedQueueInsertion? {
++        currentCoroutineContext().ensureActive()
++        val accepted = synchronized(this) {
++            if (activeInsertion(owner, turnId) == null || !acceptsInsertion(turnId) ||
++                !expected.matches(state.value)) return@synchronized null
++            val queued = inbox.takeInsertion(turnId) ?: return@synchronized null
++            check(state.value.getMessageNodeByMessageId(queued.id) == null) { "Queued input already exists in history" }
++            submittingMessage = queued
++            try {
++                val parts = prepare(queued)
++                val notices = inbox.takeNotices()
++                val appended = update {
++                    it.copy(messageNodes = it.messageNodes +
++                        listOfNotNull(notices.takeIf { list -> list.isNotEmpty() }?.let { list ->
++                            UIMessage(role = MessageRole.USER, parts = list).toMessageNode()
++                        }) +
++                        UIMessage(id = queued.id, role = MessageRole.USER, parts = parts).toMessageNode())
++                }
++                CommittedQueueInsertion(queued.id, SelectedQueueHistory.of(appended))
++            } catch (e: Throwable) {
++                if (submittingMessage?.id == queued.id) submittingMessage = null
++                throw e
++            }
++        } ?: return null
++        // Once a claim has won, settle its durable receipt before cancellation can
++        // leave the task. Never invoke new model/tool work in NonCancellable.
++        withContext(NonCancellable) {
++            try {
++                val written = flush()
++                check(accepted.userId in written.inboxReceiptIds() &&
++                    !inbox.hasOutstandingClaim(setOf(accepted.userId))) { "Queued input receipt not committed" }
++            } finally {
++                synchronized(this@ConversationSession) {
++                    if (submittingMessage?.id == accepted.userId) submittingMessage = null
++                }
++            }
++        }
++        currentCoroutineContext().ensureActive()
++        return accepted
++    }
++
++    @Synchronized
++    internal fun isCommittedInsertionCurrent(owner: Job, turnId: Uuid, committed: CommittedQueueInsertion): Boolean =
++        activeInsertion(owner, turnId) != null && !inbox.state.value.paused &&
++            !inbox.hasOutstandingClaim(setOf(committed.userId)) &&
++            committed.history.messages.lastOrNull()?.id == committed.userId &&
++            committed.history.matches(state.value)
  
      // 自动压缩已经为哪条回复试过；压缩失败后不再为同一条回复反复重试
      @Volatile
-@@ -252,7 +350,7 @@ class ConversationSession(
+@@ -252,7 +496,7 @@ class ConversationSession(
  
      val isInUse: Boolean
          get() = refCount.get() > 0 || _generationJob.value != null ||
@@ -3446,7 +3710,41 @@ index 4bbc5812149be3761f49f48b2a982bd73fdd8d3b..6d58c57b8cb5a7d84b3ffc07823e491d
  
      // 空闲检查任务
      private var idleCheckJob: Job? = null
-@@ -338,6 +436,31 @@ class ConversationSession(
+@@ -268,15 +512,20 @@ class ConversationSession(
+     @Synchronized
+     fun setJob(job: Job?, cancelPrevious: Boolean = true, activity: SessionActivity = SessionActivity.Generating) {
+         val previous = _generationJob.value
++        if (cancelPrevious || job == null) clearInsertionWindow()
+         if (job != null) generationStartedAt.value = System.currentTimeMillis()
+         // 先于任务槽更新，界面看到新任务时类型已经对了
+         _activity.value = activity.takeIf { job != null }
+         _generationJob.value = job
++        publishInsertionWindow()
+         if (cancelPrevious) previous?.cancel()
+         if (job != null) activeJobs.add(job)
+         job?.invokeOnCompletion { cause ->
+             synchronized(this) {
+                 activeJobs.remove(job)
++                if ((insertionWindow?.owner === job && insertionWindow?.parked == null) ||
++                    (_generationJob.value === job && (cause != null || inbox.state.value.paused ||
++                        (insertionWindow?.parked != null && !state.value.isAwaitingToolApproval)))) clearInsertionWindow()
+                 // Also propagate cancellation when a queued coroutine never entered its body.
+                 if (!cancelPrevious && cause is CancellationException) previous?.cancel()
+                 // A replaced job must not clear or advance its successor.
+@@ -296,10 +545,12 @@ class ConversationSession(
+     @Synchronized
+     fun setActivity(activity: SessionActivity) {
+         if (_generationJob.value != null) _activity.value = activity
++        publishInsertionWindow()
+     }
+ 
+     @Synchronized
+     fun cancelJobs(): List<Job> = activeJobs.toList().also { jobs ->
++        clearInsertionWindow()
+         // Cancel waiters first so a predecessor finishing cannot start the next approval.
+         jobs.asReversed().forEach { it.cancel() }
+     }
+@@ -338,6 +589,31 @@ class ConversationSession(
      }
  }
  
@@ -3505,10 +3803,10 @@ index f1a3704e4faad5b62e03833d86fdc498f7ac3558..0689ae35839bcdb2a6889f8bb7e093ed
              onIdle = { removeIfIdle(session) },
 diff --git a/app/src/main/java/me/rerere/rikkahub/service/InboxJournal.kt b/app/src/main/java/me/rerere/rikkahub/service/InboxJournal.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..b0bc8fd45817d3a71a19e96c2b6a1daa3d41cd45
+index 0000000..ca15e68
 --- /dev/null
 +++ b/app/src/main/java/me/rerere/rikkahub/service/InboxJournal.kt
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,123 @@
 +package me.rerere.rikkahub.service
 +
 +import kotlinx.serialization.Required
@@ -3531,6 +3829,7 @@ index 0000000000000000000000000000000000000000..b0bc8fd45817d3a71a19e96c2b6a1daa
 +    val answer: Boolean = true,
 +    val noticeKey: String? = null,
 +    val claimed: Boolean = false,
++    val insertTurnId: Uuid? = null,
 +)
 +
 +@Serializable
@@ -3543,6 +3842,7 @@ index 0000000000000000000000000000000000000000..b0bc8fd45817d3a71a19e96c2b6a1daa
 +    fun checked(): InboxJournalSnapshot {
 +        require(schema == 1 && entries.map { it.id }.toSet().size == entries.size)
 +        require(entries.all {
++            if (it.insertTurnId != null && (!it.answer || it.noticeKey != null)) return@all false
 +            if (it.noticeKey != null) it.parts.singleOrNull() is UIMessagePart.Notice
 +            else !it.parts.isEmptyInputMessage()
 +        })
@@ -3631,7 +3931,7 @@ index 0000000000000000000000000000000000000000..b0bc8fd45817d3a71a19e96c2b6a1daa
 +        }
 +}
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/MessageQueuePanel.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/MessageQueuePanel.kt
-index 8c0c3beccc7cdbc972e1eb9100c0768e916e2195..3f1ce4c94db90d50f3c6d3bb673db7ff892dc66d 100644
+index 8c0c3be..4f9f757 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/MessageQueuePanel.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/MessageQueuePanel.kt
 @@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
@@ -3651,13 +3951,14 @@ index 8c0c3beccc7cdbc972e1eb9100c0768e916e2195..3f1ce4c94db90d50f3c6d3bb673db7ff
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.DisposableEffect
  import androidx.compose.runtime.getValue
-@@ -45,11 +46,11 @@ internal fun MessageQueuePanel(
+@@ -45,11 +46,12 @@ internal fun MessageQueuePanel(
      state: InboxState,
      onRemove: (Uuid) -> Unit,
      onBeginEdit: (Uuid) -> QueuedMessage?,
 -    onFinishEdit: (Uuid, List<UIMessagePart>?) -> Unit,
 +    onFinishEdit: (Uuid, List<UIMessagePart>?) -> Boolean,
      onResume: () -> Unit,
++    insertionTurnId: Uuid? = null,
  ) {
      var editing by remember { mutableStateOf<QueuedMessage?>(null) }
 -    if (state.items.isNotEmpty()) {
@@ -3665,7 +3966,7 @@ index 8c0c3beccc7cdbc972e1eb9100c0768e916e2195..3f1ce4c94db90d50f3c6d3bb673db7ff
          Surface(
              shape = MaterialTheme.shapes.large,
              color = MaterialTheme.colorScheme.surfaceContainer,
-@@ -60,7 +61,9 @@ internal fun MessageQueuePanel(
+@@ -60,7 +62,9 @@ internal fun MessageQueuePanel(
              Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                  Row(verticalAlignment = Alignment.CenterVertically) {
                      Text(
@@ -3676,15 +3977,58 @@ index 8c0c3beccc7cdbc972e1eb9100c0768e916e2195..3f1ce4c94db90d50f3c6d3bb673db7ff
                              if (state.paused) R.string.chat_page_queue_paused_count
                              else R.string.chat_page_queue_pending_count,
                              state.items.size,
-@@ -133,6 +136,7 @@ internal fun MessageQueuePanel(
+@@ -115,24 +119,34 @@ internal fun MessageQueuePanel(
+                                 stringResource(R.string.chat_page_queue_audio),
+                                 stringResource(R.string.chat_page_queue_video),
                              )
+-                            Text(
+-                                text = "${index + 1}. " + message.parts.joinToString(" ") {
+-                                    when (it) {
+-                                        is UIMessagePart.Text -> it.text
+-                                        is UIMessagePart.Image -> attachmentLabels[0]
+-                                        is UIMessagePart.Document -> attachmentLabels[1]
+-                                        is UIMessagePart.Audio -> attachmentLabels[2]
+-                                        is UIMessagePart.Video -> attachmentLabels[3]
+-                                        else -> ""
+-                                    }
+-                                },
+-                                modifier = Modifier.weight(1f),
+-                                style = MaterialTheme.typography.bodySmall,
+-                                maxLines = 2,
+-                                overflow = TextOverflow.Ellipsis,
+-                            )
++                            Column(modifier = Modifier.weight(1f)) {
++                                Text(
++                                    text = "${index + 1}. " + message.parts.joinToString(" ") {
++                                        when (it) {
++                                            is UIMessagePart.Text -> it.text
++                                            is UIMessagePart.Image -> attachmentLabels[0]
++                                            is UIMessagePart.Document -> attachmentLabels[1]
++                                            is UIMessagePart.Audio -> attachmentLabels[2]
++                                            is UIMessagePart.Video -> attachmentLabels[3]
++                                            else -> ""
++                                        }
++                                    },
++                                    style = MaterialTheme.typography.bodySmall,
++                                    maxLines = 2,
++                                    overflow = TextOverflow.Ellipsis,
++                                )
++                                Text(
++                                    text = stringResource(
++                                        if (insertionTurnId != null && message.insertTurnId == insertionTurnId)
++                                            R.string.chat_page_queue_insert_mode else R.string.chat_page_queue_wait_mode
++                                    ),
++                                    style = MaterialTheme.typography.labelSmall,
++                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                                )
++                            }
                              TextButton(
                                  enabled = !message.isEditing,
 +                                modifier = Modifier.testTag("chat_queue_edit_button"),
                                  onClick = { editing = onBeginEdit(message.id) },
                              ) { Text(if (message.isEditing) stringResource(R.string.chat_page_queue_editing) else stringResource(R.string.edit)) }
                              TextButton(
-@@ -153,10 +157,14 @@ internal fun MessageQueuePanel(
+@@ -153,10 +167,14 @@ internal fun MessageQueuePanel(
                  setContents(message.parts)
              }
          }
@@ -3701,7 +4045,7 @@ index 8c0c3beccc7cdbc972e1eb9100c0768e916e2195..3f1ce4c94db90d50f3c6d3bb673db7ff
          }
          AlertDialog(
              onDismissRequest = { editing = null },
-@@ -164,29 +172,58 @@ internal fun MessageQueuePanel(
+@@ -164,29 +182,58 @@ internal fun MessageQueuePanel(
              text = {
                  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                      if (input.messageContent.isNotEmpty()) MediaFileInputRow(input)
@@ -5376,10 +5720,10 @@ index 0000000000000000000000000000000000000000..19625dbc2cf052897c39a6382f8be10e
 +}
 diff --git a/app/src/test/java/me/rerere/rikkahub/service/DurableInboxTest.kt b/app/src/test/java/me/rerere/rikkahub/service/DurableInboxTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..2d3ae27888f831b978230bbfae5900b853292922
+index 0000000..cb8257a
 --- /dev/null
 +++ b/app/src/test/java/me/rerere/rikkahub/service/DurableInboxTest.kt
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,370 @@
 +package me.rerere.rikkahub.service
 +
 +import kotlinx.coroutines.CompletableDeferred
@@ -5399,6 +5743,108 @@ index 0000000000000000000000000000000000000000..2d3ae27888f831b978230bbfae5900b8
 +    private fun store() = InboxJournalStore(temp.root)
 +    private fun reopen() = ConversationInbox(store().forConversation(id), assistant)
 +    private fun claim(inbox: ConversationInbox) = (inbox.takeNext() as InboxTurn.Message).message
++
++    @Test fun insertionOvertakesOnlyWaitAndKeepsSameTokenSubmissionOrder() {
++        val queue = reopen()
++        val token = Uuid.random()
++        val oldToken = Uuid.random()
++        queue.enqueue(text("wait"))
++        queue.enqueue(text("stale"), insertTurnId = oldToken)
++        queue.enqueue(text("first insertion"), insertTurnId = token)
++        queue.enqueue(text("second insertion"), insertTurnId = token)
++        val ids = queue.state.value.messages.map { it.id }
++        assertTrue(queue.peekInsertion(token))
++        val first = queue.takeInsertion(token)!!
++        assertEquals(ids[2], first.id)
++        assertFalse(queue.peekInsertion(token))
++        assertNull(queue.takeInsertion(token))
++        assertNull(queue.takeNext())
++        queue.acknowledgeCommitted(setOf(first.id))
++        val second = queue.takeInsertion(token)!!
++        assertEquals(ids[3], second.id)
++        queue.acknowledgeCommitted(setOf(second.id))
++        assertFalse(queue.peekInsertion(token))
++        assertEquals(ids[0], claim(queue).id)
++        queue.acknowledgeCommitted(setOf(ids[0]))
++        assertEquals(ids[1], claim(queue).id)
++    }
++
++    @Test fun editingInsertionHeadBlocksLaterMatchingButNeverChangesTarget() {
++        val queue = reopen()
++        val token = Uuid.random()
++        queue.enqueue(text("wait"))
++        queue.enqueue(text("one"), insertTurnId = token)
++        queue.enqueue(text("two"), insertTurnId = token)
++        val ids = queue.state.value.messages.map { it.id }
++        queue.beginEdit(ids[0])
++        queue.beginEdit(ids[1])
++        assertFalse(queue.peekInsertion(token))
++        assertNull(queue.takeInsertion(token))
++        queue.finishEdit(ids[1], text("changed"))
++        val message = queue.takeInsertion(token)!!
++        assertEquals(ids[1], message.id)
++        assertEquals(token, message.insertTurnId)
++        assertEquals(text("changed"), message.parts)
++        queue.acknowledgeCommitted(setOf(message.id))
++        assertEquals(ids[2], queue.takeInsertion(token)!!.id)
++    }
++
++    @Test fun restoredInsertionRemainsPausedAndFallsBackToOrdinaryFifoForNewToken() {
++        val queue = reopen()
++        val token = Uuid.random()
++        queue.enqueue(text("wait"))
++        queue.enqueue(text("insert"), insertTurnId = token)
++        val original = queue.state.value.messages
++        val restored = reopen()
++        restored.reconcileLoaded(emptySet(), assistant)
++        assertTrue(restored.state.value.paused)
++        assertEquals(token, restored.state.value.messages.last().insertTurnId)
++        assertNull(restored.takeInsertion(token))
++        restored.resume()
++        assertNull(restored.takeInsertion(Uuid.random()))
++        assertEquals(original[0].id, claim(restored).id)
++        restored.acknowledgeCommitted(setOf(original[0].id))
++        assertEquals(original[1].id, claim(restored).id)
++    }
++
++    @Test fun insertionClaimAndModeArePersistedBeforeAcceptanceAndSurviveWriteFailure() {
++        val token = Uuid.random()
++        val file = store().forConversation(id)
++        val faulty = object : InboxPersistence {
++            var fail = false
++            override fun load() = file.load()
++            override fun save(snapshot: InboxJournalSnapshot) {
++                if (fail) throw IOException("synthetic write failure")
++                file.save(snapshot)
++            }
++        }
++        val queue = ConversationInbox(faulty, assistant)
++        queue.enqueue(text("insert"), insertTurnId = token)
++        val entry = queue.state.value.messages.single()
++        assertEquals(token, file.load()!!.entries.single().insertTurnId)
++        faulty.fail = true
++        assertTrue(runCatching { queue.takeInsertion(token) }.isFailure)
++        assertEquals(listOf(entry), queue.state.value.messages)
++        assertFalse(file.load()!!.entries.single().claimed)
++        faulty.fail = false
++        assertEquals(entry, queue.takeInsertion(token))
++        assertTrue(file.load()!!.entries.single().claimed)
++        assertNull(queue.takeInsertion(token))
++    }
++
++    @Test fun legacyJournalDefaultsToWaitAndInsertionRequiresOrdinaryReplyInput() {
++        val token = Uuid.random()
++        val queue = reopen()
++        queue.enqueue(text("legacy"))
++        assertNull(reopen().state.value.messages.single().insertTurnId)
++        assertTrue(runCatching { queue.enqueue(text("no answer"), answer = false, insertTurnId = token) }.isFailure)
++        assertTrue(runCatching { queue.enqueue(text("observer"), reply = CompletableDeferred(), insertTurnId = token) }.isFailure)
++        assertTrue(runCatching {
++            InboxJournalSnapshot(entries = listOf(InboxJournalItem(Uuid.random(),
++                listOf(UIMessagePart.Notice("notice", "message")), noticeKey = "source", insertTurnId = token))).checked()
++        }.isFailure)
++        assertEquals(1, queue.state.value.messages.size)
++    }
 +
 +    @Test fun pendingEditsAndSendWithoutAnswerRecoverInOriginalOrderWithoutObserver() {
 +        val first = reopen()

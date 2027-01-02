@@ -19,10 +19,67 @@ index 0c8bdf4..ee22a67 100644
      }
  }
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
-index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef6ab55c77 100644
+index a70deab..e7f188d 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
-@@ -130,6 +130,8 @@ fun ChatInput(
+@@ -43,6 +43,7 @@ import androidx.compose.material3.Badge
+ import androidx.compose.material3.BadgedBox
+ import androidx.compose.material3.BasicAlertDialog
+ import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
+ import androidx.compose.material3.Icon
+ import androidx.compose.material3.IconButton
+ import androidx.compose.material3.MaterialTheme
+@@ -104,6 +105,8 @@ import me.rerere.rikkahub.data.model.Assistant
+ import me.rerere.rikkahub.data.model.QuickMessage
+ import me.rerere.rikkahub.service.InboxState
+ import me.rerere.rikkahub.service.QueuedMessage
++import me.rerere.rikkahub.service.QueueInsertionState
++import me.rerere.rikkahub.service.QueueSendMode
+ import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionContext
+ import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionItem
+ import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionList
+@@ -123,6 +126,39 @@ import me.rerere.rikkahub.ui.pages.chat.VoicePhase
+ import me.rerere.rikkahub.ui.pages.chat.VoiceSessionState
+ import kotlin.uuid.Uuid
+ 
++/** A native, scrollable popup anchored at the existing send control. */
++@Composable
++internal fun QueueSendMenu(
++    captured: Uuid?,
++    available: Uuid?,
++    onDismiss: () -> Unit,
++    onSelect: (QueueSendMode) -> Unit,
++) {
++    DropdownMenu(expanded = captured != null, onDismissRequest = onDismiss) {
++        DropdownMenuItem(
++            text = {
++                Column {
++                    Text(stringResource(R.string.chat_page_queue_wait_mode))
++                    Text(stringResource(R.string.chat_page_queue_wait_detail), style = MaterialTheme.typography.bodySmall)
++                }
++            },
++            onClick = { onSelect(QueueSendMode.Wait) },
++            modifier = Modifier.testTag("chat_queue_wait_choice"),
++        )
++        DropdownMenuItem(
++            text = {
++                Column {
++                    Text(stringResource(R.string.chat_page_queue_insert_mode))
++                    Text(stringResource(R.string.chat_page_queue_insert_detail), style = MaterialTheme.typography.bodySmall)
++                }
++            },
++            enabled = captured != null && captured == available,
++            onClick = { captured?.takeIf { it == available }?.let { onSelect(QueueSendMode.Insert(it)) } },
++            modifier = Modifier.testTag("chat_queue_insert_choice"),
++        )
++    }
++}
++
+ @Composable
+ fun ChatInput(
+     state: ChatInputState,
+@@ -130,6 +166,8 @@ fun ChatInput(
      settings: Settings,
      // 会话视角下的助手和模型：会话开始后以会话上固定的配置为准
      assistant: Assistant,
@@ -31,8 +88,16 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef
      chatModel: Model?,
      hazeState: HazeState,
      modifier: Modifier = Modifier,
-@@ -143,7 +145,7 @@ fun ChatInput(
+@@ -138,12 +176,13 @@ fun ChatInput(
+     onUpdateAssistant: (Assistant) -> Unit,
+     onMoreClick: () -> Unit,
+     onCancelClick: () -> Unit,
+-    onSendClick: () -> Unit,
+-    onLongSendClick: () -> Unit,
++    onSendClick: (QueueSendMode) -> Boolean,
++    onLongSendClick: () -> Boolean,
      messageQueue: InboxState = InboxState(),
++    queueInsertion: QueueInsertionState = QueueInsertionState(),
      onRemoveQueuedMessage: (Uuid) -> Unit = {},
      onBeginEditQueuedMessage: (Uuid) -> QueuedMessage? = { null },
 -    onFinishEditQueuedMessage: (Uuid, List<UIMessagePart>?) -> Unit = { _, _ -> },
@@ -40,7 +105,61 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef
      onResumeMessageQueue: () -> Unit = {},
      runningBackgroundTasks: Int = 0,
      onShowBackgroundTasks: () -> Unit = {},
-@@ -278,6 +280,8 @@ fun ChatInput(
+@@ -170,16 +209,40 @@ fun ChatInput(
+         type = ModelType.CHAT,
+     )
+ 
+-    fun sendMessage() {
++    var choosingSendFor by remember(state) { mutableStateOf<Uuid?>(null) }
++    val insertToken = queueInsertion.turnId?.takeIf {
++        loading && queueInsertion.acceptsInsertion && !messageQueue.paused &&
++            messageQueue.waitingHistoryCount == 0 && voiceState.phase == VoicePhase.Off
++    }
++    val insertionUnavailable = stringResource(R.string.chat_page_queue_insert_unavailable)
++
++    fun hideInputFocus() {
+         focusManager.clearFocus(force = true)
+         keyboardController?.hide()
+-        if (loading && state.isEmpty()) onCancelClick() else onSendClick()
++    }
++
++    fun submit(mode: QueueSendMode) {
++        if (onSendClick(mode)) hideInputFocus()
++        else if (mode is QueueSendMode.Insert) toaster.show(insertionUnavailable, type = ToastType.Error)
++    }
++
++    fun sendMessage() {
++        if (loading && state.isEmpty()) {
++            choosingSendFor = null
++            hideInputFocus()
++            onCancelClick()
++        } else if (insertToken != null && !state.isEmpty() && !state.isEditing()) {
++            // Capture this task, not whichever one might run when the menu is clicked.
++            choosingSendFor = insertToken
++        } else submit(QueueSendMode.Wait)
+     }
+ 
+     fun sendMessageWithoutAnswer() {
+-        focusManager.clearFocus(force = true)
+-        keyboardController?.hide()
+-        if (loading && state.isEmpty()) onCancelClick() else onLongSendClick()
++        choosingSendFor = null
++        if (loading && state.isEmpty()) {
++            hideInputFocus()
++            onCancelClick()
++        } else if (onLongSendClick()) hideInputFocus()
+     }
+ 
+     val asr = LocalASRState.current
+@@ -237,6 +300,7 @@ fun ChatInput(
+         ) {
+             MessageQueuePanel(
+                 state = messageQueue,
++                insertionTurnId = queueInsertion.turnId,
+                 onRemove = onRemoveQueuedMessage,
+                 onBeginEdit = onBeginEditQueuedMessage,
+                 onFinishEdit = onFinishEditQueuedMessage,
+@@ -278,6 +342,8 @@ fun ChatInput(
                      TextInputRow(
                          state = state,
                          assistant = assistant,
@@ -49,7 +168,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef
                          completionProviders = completionProviders,
                          onSendMessage = { sendMessage() },
                      )
-@@ -350,7 +354,7 @@ fun ChatInput(
+@@ -350,7 +416,7 @@ fun ChatInput(
                                                  asr.start { transcript ->
                                                      val spacer =
                                                          if (asrBaseText.isBlank() || transcript.isBlank()) "" else " "
@@ -58,7 +177,37 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef
                                                  }
                                              }
                                          }
-@@ -484,6 +488,8 @@ private fun ActionIconButton(
+@@ -371,12 +437,23 @@ fun ChatInput(
+                             enter = fadeIn() + scaleIn(),
+                             exit = fadeOut() + scaleOut(),
+                         ) {
+-                            SendButton(
+-                                loading = loading,
+-                                empty = state.isEmpty(),
+-                                onClick = { sendMessage() },
+-                                onLongClick = { sendMessageWithoutAnswer() },
+-                            )
++                            Box {
++                                SendButton(
++                                    loading = loading,
++                                    empty = state.isEmpty(),
++                                    onClick = { sendMessage() },
++                                    onLongClick = { sendMessageWithoutAnswer() },
++                                )
++                                QueueSendMenu(
++                                    captured = choosingSendFor,
++                                    available = insertToken.takeIf { !state.isEmpty() && !state.isEditing() },
++                                    onDismiss = { choosingSendFor = null },
++                                    onSelect = { mode ->
++                                        choosingSendFor = null
++                                        submit(mode)
++                                    },
++                                )
++                            }
+                         }
+                     }
+                 }
+@@ -484,6 +561,8 @@ private fun ActionIconButton(
  private fun TextInputRow(
      state: ChatInputState,
      assistant: Assistant,
@@ -67,7 +216,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef
      completionProviders: List<ChatCompletionProvider>,
      onSendMessage: () -> Unit,
  ) {
-@@ -533,6 +539,9 @@ private fun TextInputRow(
+@@ -533,6 +612,9 @@ private fun TextInputRow(
          var isFocused by remember { mutableStateOf(false) }
          var isFullScreen by remember { mutableStateOf(false) }
          var completionList by remember { mutableStateOf<ChatCompletionList?>(null) }
@@ -77,7 +226,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef
          val receiveContentListener = remember(
              settings.displaySetting.pasteLongTextAsFile, settings.displaySetting.pasteLongTextThreshold
          ) {
-@@ -571,8 +580,9 @@ private fun TextInputRow(
+@@ -571,8 +653,9 @@ private fun TextInputRow(
          }
  
          LaunchedEffect(completionProviders, isFocused) {
@@ -88,7 +237,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef
                  return@LaunchedEffect
              }
  
-@@ -597,30 +607,53 @@ private fun TextInputRow(
+@@ -597,30 +680,53 @@ private fun TextInputRow(
                      val mergedItems = lists
                          .filter { it.replacementRange == list.replacementRange }
                          .flatMap { it.items }
@@ -147,7 +296,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef
              modifier = Modifier
                  .fillMaxWidth()
                  .testTag("chat_input")
-@@ -673,6 +706,7 @@ private fun TextInputRow(
+@@ -673,6 +779,7 @@ private fun TextInputRow(
          if (isFullScreen) {
              FullScreenEditor(
                  textState = state.textContent,
@@ -155,7 +304,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef
                  placeholder = stringResource(R.string.chat_input_placeholder),
              ) {
                  isFullScreen = false
-@@ -749,44 +783,49 @@ private fun CompletionPopup(
+@@ -749,44 +856,49 @@ private fun CompletionPopup(
          ) {
              items(
                  items = completionList.items,
@@ -237,7 +386,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef
                              }
                          }
                      }
-@@ -800,6 +839,10 @@ private fun ChatInputState.applyCompletion(
+@@ -800,6 +912,10 @@ private fun ChatInputState.applyCompletion(
      replacementRange: TextRange,
      item: ChatCompletionItem,
  ) {
@@ -248,7 +397,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef
      val textLength = textContent.text.length
      val start = replacementRange.min.coerceIn(0, textLength)
      val end = replacementRange.max.coerceIn(start, textLength)
-@@ -870,6 +913,7 @@ private fun QuickMessageButton(
+@@ -870,6 +986,7 @@ private fun QuickMessageButton(
  @Composable
  private fun FullScreenEditor(
      textState: TextFieldState,
@@ -256,7 +405,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef
      placeholder: String,
      onDone: () -> Unit
  ) {
-@@ -909,8 +953,9 @@ private fun FullScreenEditor(
+@@ -909,8 +1026,9 @@ private fun FullScreenEditor(
                              Text(stringResource(R.string.chat_page_save))
                          }
                      }

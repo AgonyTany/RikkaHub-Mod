@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
-index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd0105a346 100644
+index 114fbfa..2a943d9 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 @@ -2,6 +2,16 @@ package me.rerere.rikkahub.data.ai
@@ -19,7 +19,15 @@ index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd
  import kotlinx.coroutines.CoroutineScope
  import kotlinx.coroutines.Dispatchers
  import kotlinx.coroutines.async
-@@ -22,6 +32,7 @@ import me.rerere.ai.provider.Model
+@@ -9,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import me.rerere.ai.agent.AgentHooks
+ import me.rerere.ai.agent.AgentRequest
++import me.rerere.ai.agent.QueuedInputBoundary
+ import me.rerere.ai.agent.ApprovalReview
+ import me.rerere.ai.agent.RetryAttempt
+ import me.rerere.ai.agent.RetryPolicy
+@@ -22,6 +33,7 @@ import me.rerere.ai.provider.Model
  import me.rerere.ai.provider.ProviderManager
  import me.rerere.ai.provider.ProviderSetting
  import me.rerere.ai.provider.TextGenerationParams
@@ -27,7 +35,7 @@ index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd
  import me.rerere.ai.ui.StreamChunk
  import me.rerere.ai.ui.StreamChunkHandler
  import me.rerere.ai.ui.UIMessage
-@@ -63,6 +74,14 @@ import java.io.IOException
+@@ -63,6 +75,14 @@ import java.io.IOException
  import kotlin.time.Clock
  import kotlin.uuid.Uuid
  
@@ -42,7 +50,7 @@ index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd
  private const val TAG = "ChatRequestFactory"
  
  /**
-@@ -81,6 +100,8 @@ class ChatTurnContext(
+@@ -81,6 +101,8 @@ class ChatTurnContext(
      val workspaceCwd: String?,
      val memories: List<MemoryFile>,
      val tools: List<Tool>,
@@ -51,7 +59,7 @@ index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd
  )
  
  /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
-@@ -91,7 +112,7 @@ class ChatRequestFactory(
+@@ -91,7 +113,7 @@ class ChatRequestFactory(
      private val chatToolFactory: ChatToolFactory,
      private val memoryRepository: MemoryRepository,
      templateTransformer: TemplateTransformer,
@@ -60,13 +68,14 @@ index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd
      documentReader: DocumentReader,
  ) {
      private val inputTransformers: List<InputMessageTransformer> = listOf(
-@@ -120,12 +141,47 @@ class ChatRequestFactory(
+@@ -120,12 +142,59 @@ class ChatRequestFactory(
          settings: Settings,
          conversation: Conversation,
          history: List<UIMessage>,
 +        activeTurn: Boolean = false,
 +        freshInput: Boolean = false,
 +        resumeDirectResults: Boolean = false,
++        verifyInput: () -> Unit = {},
      ): ChatTurnContext {
          // 模型、思考级别、搜索、工具等以会话上固定的配置为准
          val assistant = settings.getAssistantOf(conversation)
@@ -74,7 +83,11 @@ index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd
              ?: throw IllegalStateException("No chat model selected")
          val provider = model.findProvider(settings.providers) ?: error("Provider not found")
 +        val tags = if (activeTurn) TurnTags.read(history) else TurnTags.EMPTY
-+        if (activeTurn) PluginHost.ready(context)
++        if (activeTurn) {
++            verifyInput()
++            PluginHost.ready(context)
++            verifyInput()
++        }
 +        val dispatch = TurnDispatch.resolve(tags, UsageMode.read(assistant.skillMode), UsageMode.read(assistant.pluginMode),
 +            assistant.enabledSkills, PluginHost.availableToolOwners())
 +        val extensions = planChatPlugins(activeTurn, assistant.pluginMode) {
@@ -84,7 +97,9 @@ index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd
 +            )
 +        }
 +        val route = if (extensions != null && dispatch.plugins.isNotEmpty() && assistant.workspaceId != null) {
++            verifyInput()
 +            val ready = workspaceRepository.readyWorkspacesOf(assistant, conversation.workspaceCwd)
++            verifyInput()
 +            ready.singleOrNull { it.id == assistant.workspaceId.toString() }?.takeIf { primary ->
 +                ready.count { it.label == primary.label } == 1
 +            }?.let { primary ->
@@ -98,38 +113,68 @@ index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd
 +                }
 +            }
 +        } else null
++        // Queue insertion rechecks the committed selected path after any suspending
++        // catalogue/workspace preparation and before a fresh selected action can start.
++        verifyInput()
 +        val payload = if (activeTurn) dispatch.prepare(
 +            extensions,
 +            freshInput,
 +            sourceUserMessageId = TurnPayload.inputMessageId(history),
 +            previousReceipt = if (resumeDirectResults && !freshInput) TurnPayload.resumableReceipt(history) else null,
++            verifyInput = verifyInput,
 +            load = chatToolFactory::loadSelectedSkill,
 +        ) else null
++        verifyInput()
          return ChatTurnContext(
              settings = settings,
              assistant = assistant,
-@@ -135,14 +191,17 @@ class ChatRequestFactory(
+@@ -134,16 +203,25 @@ class ChatRequestFactory(
+             conversationId = conversation.id,
              conversationSystemPrompt = conversation.customSystemPrompt,
              workspaceCwd = conversation.workspaceCwd,
-             memories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList(),
+-            memories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList(),
 -            tools = chatToolFactory.createTools(
+-                settings = settings,
+-                assistant = assistant,
+-                model = model,
+-                conversationId = conversation.id,
+-                workspaceCwd = conversation.workspaceCwd,
+-                documents = history.attachedDocuments(),
+-            ),
+-        )
++            memories = if (assistant.enableMemory) {
++                verifyInput()
++                memoryRepository.getFiles(assistant.memoryId).also { verifyInput() }
++            } else emptyList(),
 +            extensions = extensions,
 +            payload = payload,
-+            tools = ChatExtensions.appendTools(extensions, chatToolFactory.createTools(
-                 settings = settings,
--                assistant = assistant,
-+                assistant = assistant.copy(enabledSkills = dispatch.skills),
-+                allowMcpSkills = dispatch.allowMcpSkills,
-                 model = model,
-                 conversationId = conversation.id,
-                 workspaceCwd = conversation.workspaceCwd,
-                 documents = history.attachedDocuments(),
--            ),
-+            ), payload?.completed.orEmpty(), route),
-         )
++            tools = ChatExtensions.appendTools(extensions, run {
++                verifyInput()
++                chatToolFactory.createTools(
++                    settings = settings,
++                    assistant = assistant.copy(enabledSkills = dispatch.skills),
++                    allowMcpSkills = dispatch.allowMcpSkills,
++                    model = model,
++                    conversationId = conversation.id,
++                    workspaceCwd = conversation.workspaceCwd,
++                    documents = history.attachedDocuments(),
++                ).also { verifyInput() }
++            }, payload?.completed.orEmpty(), route),
++        ).also { verifyInput() }
      }
  
-@@ -167,15 +226,18 @@ class ChatRequestFactory(
+     /**
+@@ -160,6 +238,9 @@ class ChatRequestFactory(
+         pauseAfterTools: (UIMessage) -> Boolean = { false },
+         reviewApprovals: suspend (UIMessage, List<UIMessagePart.Tool>) -> Map<String, ApprovalReview> =
+             { _, _ -> emptyMap() },
++        maxSteps: Int = 256,
++        settlePendingToolsOnly: Boolean = false,
++        yieldForQueuedInput: (UIMessage, QueuedInputBoundary, Int) -> Boolean = { _, _, _ -> false },
+     ): Pair<AgentRequest, AgentHooks> {
+         val request = AgentRequest(
+             provider = usageRecorder.wrap(
+@@ -167,15 +248,20 @@ class ChatRequestFactory(
                  UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
              ),
              providerSetting = turn.providerSetting,
@@ -138,6 +183,8 @@ index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd
              tools = turn.tools,
              stream = turn.assistant.streamOutput,
 -            retry = turn.settings.retryPolicy(),
++            maxSteps = maxSteps,
++            settlePendingToolsOnly = settlePendingToolsOnly,
 +            retry = turn.settings.retryPolicy().copy(
 +                retryInferenceRateLimit = turn.providerSetting is ProviderSetting.OpenAI,
 +            ),
@@ -151,7 +198,7 @@ index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd
              }
  
              override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
-@@ -185,7 +247,8 @@ class ChatRequestFactory(
+@@ -185,7 +271,8 @@ class ChatRequestFactory(
  
              override suspend fun finishStep(message: UIMessage, newPartsFrom: Int) =
                  message.transformNewParts(newPartsFrom) {
@@ -161,7 +208,17 @@ index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd
                          .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                          .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                  }
-@@ -354,16 +417,16 @@ internal suspend fun Flow<StreamChunk>.collectCompressionReply(
+@@ -196,6 +283,9 @@ class ChatRequestFactory(
+                 reviewApprovals.invoke(message, calls)
+ 
+             override suspend fun shouldPause(message: UIMessage) = pauseAfterTools(message)
++
++            override suspend fun shouldYieldForQueuedInput(message: UIMessage, next: QueuedInputBoundary, modelSteps: Int) =
++                yieldForQueuedInput(message, next, modelSteps)
+         }
+         return request to hooks
+     }
+@@ -354,16 +444,16 @@ internal suspend fun Flow<StreamChunk>.collectCompressionReply(
      val handler = StreamChunkHandler(model)
      var reply = UIMessage(role = MessageRole.ASSISTANT, parts = emptyList(), modelId = model.id)
      var receiving = false

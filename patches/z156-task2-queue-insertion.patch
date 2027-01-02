@@ -1,0 +1,816 @@
+diff --git a/ai/src/main/java/me/rerere/ai/agent/Agent.kt b/ai/src/main/java/me/rerere/ai/agent/Agent.kt
+index ab2df05..9a2ede3 100644
+--- a/ai/src/main/java/me/rerere/ai/agent/Agent.kt
++++ b/ai/src/main/java/me/rerere/ai/agent/Agent.kt
+@@ -24,6 +24,8 @@ data class AgentRequest(
+     /** 最多请求模型的次数 */
+     val maxSteps: Int = 256,
+     val retry: RetryPolicy = RetryPolicy.NONE,
++    /** Settle a genuine approval continuation without starting a model request. */
++    val settlePendingToolsOnly: Boolean = false,
+ )
+ 
+ /** 调用方在循环各个节点上的介入点 */
+@@ -74,6 +76,9 @@ interface AgentHooks {
+      * 这时 [message] 上的工具调用都已经有结果，调用方可以在这里改写历史（比如压缩上下文）再开始下一次运行。
+      */
+     suspend fun shouldPause(message: UIMessage): Boolean = false
++
++    /** Inspect eligibility only; the caller may claim an input after all events have been collected. */
++    suspend fun shouldYieldForQueuedInput(message: UIMessage, next: QueuedInputBoundary, modelSteps: Int): Boolean = false
+ }
+ 
+ /** 一个工具调用的审核结果，[reason] 会随审批状态保存下来给用户看 */
+@@ -95,10 +100,15 @@ sealed interface AgentEvent {
+     data object ReviewingApprovals : AgentEvent
+ 
+     /** 运行结束，总是最后一个事件；出错时直接抛出异常，不会发出这个事件 */
+-    data class Finished(val message: UIMessage, val reason: AgentFinishReason) : AgentEvent
++    data class Finished(val message: UIMessage, val reason: AgentFinishReason, val modelSteps: Int = 0) : AgentEvent
+ }
+ 
++/** The action that would have happened if no queued input were eligible. */
++enum class QueuedInputBoundary { Completed, Continue, Paused }
++
+ sealed interface AgentFinishReason {
++    data class YieldForQueuedInput(val next: QueuedInputBoundary) : AgentFinishReason
++
+     /** 模型最后一步没有再调用工具 */
+     data object Completed : AgentFinishReason
+ 
+diff --git a/ai/src/test/java/me/rerere/ai/agent/AgentLoopTest.kt b/ai/src/test/java/me/rerere/ai/agent/AgentLoopTest.kt
+index f92a206..f97db06 100644
+--- a/ai/src/test/java/me/rerere/ai/agent/AgentLoopTest.kt
++++ b/ai/src/test/java/me/rerere/ai/agent/AgentLoopTest.kt
+@@ -599,6 +599,130 @@ class AgentLoopTest {
+         assertEquals(listOf("before!", "after!"), message.texts())
+     }
+ 
++    @Test
++    fun `queued input yields only after full response before a second request`() = runTest {
++        val boundaries = mutableListOf<QueuedInputBoundary>()
++        val queueHooks = object : AgentHooks by hooks {
++            override suspend fun shouldYieldForQueuedInput(message: UIMessage, next: QueuedInputBoundary, modelSteps: Int): Boolean {
++                assertEquals(listOf("ready"), message.texts())
++                assertEquals(1, modelSteps)
++                assertNotNull(message.finishedAt)
++                boundaries += next
++                return true
++            }
++        }
++        provider.stream { text("ready"); finish() }
++        val events = runToEnd(hooks = queueHooks)
++        val completed = events.finished()
++        assertEquals(AgentFinishReason.YieldForQueuedInput(QueuedInputBoundary.Completed), completed.reason)
++        assertEquals(1, completed.modelSteps)
++        assertEquals(listOf(QueuedInputBoundary.Completed), boundaries)
++        assertEquals(1, provider.requests.size)
++        assertEquals(completed.message, events.filterIsInstance<AgentEvent.MessageUpdated>().last().message)
++    }
++
++    @Test
++    fun `queued input waits for whole benign tool batch and keeps results on continuation`() = runTest {
++        val done = mutableListOf<String>()
++        val tools = listOf(tool("count") { done += "count"; ok() }, tool("format") { done += "format"; ok() })
++        val queueHooks = object : AgentHooks by hooks {
++            override suspend fun shouldYieldForQueuedInput(message: UIMessage, next: QueuedInputBoundary, modelSteps: Int): Boolean {
++                assertEquals(listOf("count", "format"), done)
++                assertTrue(message.getTools().all { it.isExecuted })
++                assertEquals(1, modelSteps)
++                return true
++            }
++        }
++        val input = UIMessage.user("first")
++        provider.stream { toolCall("a", "count"); toolCall("b", "format"); finish() }
++        provider.stream { text("continued"); finish() }
++        val first = runToEnd(request(messages = listOf(input), tools = tools), queueHooks).finished()
++        assertEquals(AgentFinishReason.YieldForQueuedInput(QueuedInputBoundary.Continue), first.reason)
++        assertEquals(1, provider.requests.size)
++        val second = runToEnd(request(messages = listOf(input, first.message), tools = tools)).finished()
++        assertEquals(AgentFinishReason.Completed, second.reason)
++        assertEquals(first.message.id, second.message.id)
++        assertEquals(listOf("count", "format"), done)
++        assertEquals(1, second.modelSteps)
++        assertEquals("ok", second.message.tool("a").outputText())
++        assertEquals("ok", second.message.tool("b").outputText())
++    }
++
++    @Test
++    fun `queued input yields with original compression action after settled tools`() = runTest {
++        val queueHooks = object : AgentHooks by hooks {
++            override suspend fun shouldPause(message: UIMessage) = true
++            override suspend fun shouldYieldForQueuedInput(message: UIMessage, next: QueuedInputBoundary, modelSteps: Int): Boolean {
++                assertEquals(QueuedInputBoundary.Paused, next)
++                assertTrue(message.getTools().all { it.isExecuted })
++                return true
++            }
++        }
++        provider.stream { toolCall("a", "count"); finish() }
++        val result = runToEnd(request(tools = listOf(tool("count"))), queueHooks).finished()
++        assertEquals(AgentFinishReason.YieldForQueuedInput(QueuedInputBoundary.Paused), result.reason)
++        assertEquals(1, result.modelSteps)
++        assertEquals(1, provider.requests.size)
++    }
++
++    @Test
++    fun `queued input cannot yield during approval or after the step cap`() = runTest {
++        var peeks = 0
++        val queueHooks = object : AgentHooks by hooks {
++            override suspend fun shouldYieldForQueuedInput(message: UIMessage, next: QueuedInputBoundary, modelSteps: Int): Boolean {
++                peeks++
++                return true
++            }
++        }
++        provider.stream { toolCall("a", "count"); finish() }
++        val waiting = runToEnd(request(tools = listOf(tool("count", needsApproval = true))), queueHooks).finished()
++        assertEquals(AgentFinishReason.AwaitingApproval(setOf("a")), waiting.reason)
++        assertEquals(1, waiting.modelSteps)
++        provider.stream { text("done"); finish() }
++        val capped = runToEnd(request(maxSteps = 1), queueHooks).finished()
++        assertEquals(AgentFinishReason.Completed, capped.reason)
++        assertEquals(1, capped.modelSteps)
++        provider.stream { toolCall("b", "count"); finish() }
++        val toolCap = runToEnd(request(tools = listOf(tool("count")), maxSteps = 1), queueHooks).finished()
++        assertEquals(AgentFinishReason.StepLimitReached, toolCap.reason)
++        assertEquals(1, toolCap.modelSteps)
++        assertTrue(toolCap.message.tool("b").isExecuted)
++        assertEquals(0, peeks)
++    }
++
++    @Test
++    fun `resumed settled tool reply may yield without a new model step`() = runTest {
++        val prior = assistant(UIMessagePart.Tool("a", "count", "{}").copy(output = ok()))
++        val queueHooks = object : AgentHooks by hooks {
++            override suspend fun shouldYieldForQueuedInput(message: UIMessage, next: QueuedInputBoundary, modelSteps: Int): Boolean {
++                assertEquals(0, modelSteps)
++                assertEquals(prior, message)
++                return true
++            }
++        }
++        provider.stream { text("not yet"); finish() }
++        val result = runToEnd(request(messages = listOf(UIMessage.user("first"), prior)), queueHooks).finished()
++        assertEquals(AgentFinishReason.YieldForQueuedInput(QueuedInputBoundary.Continue), result.reason)
++        assertEquals(0, result.modelSteps)
++        assertTrue(provider.requests.isEmpty())
++    }
++
++    @Test
++    fun `approval continuation with zero model allowance settles authorized fake tools only`() = runTest {
++        var calls = 0
++        val input = UIMessage.user("first")
++        val prior = assistant(UIMessagePart.Tool("a", "count", "{}").copy(approvalState = ToolApprovalState.Approved))
++        provider.stream { text("not permitted in this budget"); finish() }
++        val result = runToEnd(request(messages = listOf(input, prior), tools = listOf(tool("count") { calls++; ok() }))
++            .copy(settlePendingToolsOnly = true), hooks).finished()
++        assertEquals(AgentFinishReason.StepLimitReached, result.reason)
++        assertEquals(0, result.modelSteps)
++        assertEquals(prior.id, result.message.id)
++        assertEquals(1, calls)
++        assertEquals("ok", result.message.tool("a").outputText())
++        assertTrue(provider.requests.isEmpty())
++    }
++
+     @Test
+     fun `pending parts start a new turn and go out with the first request`() = runTest {
+         val noticeHooks = PendingHooks(hooks, listOf(notice("a")))
+diff --git a/ai/src/test/java/me/rerere/ai/provider/providers/QueuedInputRequestOrderingTest.kt b/ai/src/test/java/me/rerere/ai/provider/providers/QueuedInputRequestOrderingTest.kt
+new file mode 100644
+index 0000000..cbdc45e
+--- /dev/null
++++ b/ai/src/test/java/me/rerere/ai/provider/providers/QueuedInputRequestOrderingTest.kt
+@@ -0,0 +1,99 @@
++package me.rerere.ai.provider.providers
++
++import kotlinx.serialization.json.JsonArray
++import kotlinx.serialization.json.jsonArray
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.jsonPrimitive
++import me.rerere.ai.core.MessageRole
++import me.rerere.ai.provider.ClaudePromptCacheTtl
++import me.rerere.ai.provider.Modality
++import me.rerere.ai.provider.providers.claude.ClaudeProvider
++import me.rerere.ai.provider.providers.google.GoogleProvider
++import me.rerere.ai.provider.providers.google.InteractionsAPI
++import me.rerere.ai.provider.providers.openai.ChatCompletionsAPI
++import me.rerere.ai.provider.providers.openai.ReasoningReplayFormat
++import me.rerere.ai.provider.providers.openai.ResponseAPI
++import me.rerere.ai.ui.UIMessage
++import me.rerere.ai.ui.UIMessagePart
++import me.rerere.ai.util.KeyRoulette
++import okhttp3.OkHttpClient
++import org.junit.Assert.*
++import org.junit.Test
++
++/** The real request builders preserve a settled tool batch followed by the newly inserted USER.
++ * All data is literal local metadata; the client rejects any hypothetical network invocation. */
++class QueuedInputRequestOrderingTest {
++    private val client = OkHttpClient.Builder().addInterceptor { error("Request builders must not contact a service") }.build()
++    private val history = listOf(
++        UIMessage.user("first input"),
++        UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
++            UIMessagePart.Tool("count-1", "count", "{}").copy(output = listOf(UIMessagePart.Text("result-one"))),
++            UIMessagePart.Tool("format-2", "format", "{}").copy(output = listOf(UIMessagePart.Text("result-two"))),
++        )),
++        UIMessage.user("new queued input"),
++    )
++
++    @Test fun chatCompletionsKeepsTwoToolResultsBeforeRealUser() {
++        val api = ChatCompletionsAPI(client, KeyRoulette.default())
++        val method = ChatCompletionsAPI::class.java.getDeclaredMethod("buildMessages", List::class.java,
++            Boolean::class.javaPrimitiveType, ReasoningReplayFormat::class.java, List::class.java)
++        method.isAccessible = true
++        val result = method.invoke(api, history, true, ReasoningReplayFormat.REASONING_CONTENT,
++            listOf(Modality.TEXT, Modality.IMAGE)) as JsonArray
++        assertEquals(listOf("user", "assistant", "tool", "tool", "user"), result.map { it.jsonObject["role"]!!.jsonPrimitive.content })
++        assertEquals("count-1", result[2].jsonObject["tool_call_id"]!!.jsonPrimitive.content)
++        assertEquals("format-2", result[3].jsonObject["tool_call_id"]!!.jsonPrimitive.content)
++        assertTrue(result[2].toString().contains("result-one"))
++        assertTrue(result[3].toString().contains("result-two"))
++        assertTrue(result.last().toString().contains("new queued input"))
++    }
++
++    @Test fun responsesAndInteractionsKeepResultsBeforeNewUser() {
++        val responses = ResponseAPI(client).buildMessages(history)
++        val kinds = responses.map { obj -> obj.jsonObject["type"]?.jsonPrimitive?.content
++            ?: obj.jsonObject["role"]!!.jsonPrimitive.content }
++        val outputIndices = kinds.indices.filter { kinds[it] == "function_call_output" }
++        assertEquals(2, outputIndices.size)
++        assertTrue(outputIndices.all { it < responses.lastIndex })
++        assertTrue(responses[outputIndices[0]].toString().contains("count-1"))
++        assertTrue(responses[outputIndices[1]].toString().contains("format-2"))
++        assertEquals("user", responses.last().jsonObject["role"]!!.jsonPrimitive.content)
++        assertTrue(responses.last().toString().contains("new queued input"))
++
++        val interactions = InteractionsAPI(client).buildInput(history)
++        val types = interactions.map { it.jsonObject["type"]!!.jsonPrimitive.content }
++        assertEquals(listOf("user_input", "function_call", "function_call", "function_result", "function_result", "user_input"), types)
++        assertEquals("count-1", interactions[3].jsonObject["call_id"]!!.jsonPrimitive.content)
++        assertEquals("format-2", interactions[4].jsonObject["call_id"]!!.jsonPrimitive.content)
++        assertTrue(interactions.last().toString().contains("new queued input"))
++    }
++
++    @Test fun claudeAndGoogleKeepToolOutputAndInsertedUserContentInOrder() {
++        val claude = ClaudeProvider(client)
++        val claudeMethod = ClaudeProvider::class.java.getDeclaredMethod("buildMessages", List::class.java,
++            Boolean::class.javaPrimitiveType, ClaudePromptCacheTtl::class.java)
++        claudeMethod.isAccessible = true
++        val anthropic = claudeMethod.invoke(claude, history, false, ClaudePromptCacheTtl.FIVE_MINUTES) as JsonArray
++        val claudeBlocks = anthropic.flatMap { message -> message.jsonObject["content"]!!.jsonArray }
++        val resultBlocks = claudeBlocks.filter { it.jsonObject["type"]?.jsonPrimitive?.content == "tool_result" }
++        assertEquals(2, resultBlocks.size)
++        assertEquals("count-1", resultBlocks[0].jsonObject["tool_use_id"]!!.jsonPrimitive.content)
++        assertEquals("format-2", resultBlocks[1].jsonObject["tool_use_id"]!!.jsonPrimitive.content)
++        assertEquals("user", anthropic.last().jsonObject["role"]!!.jsonPrimitive.content)
++        assertTrue(claudeBlocks.last().toString().contains("new queued input"))
++        assertTrue(claudeBlocks.indexOf(resultBlocks.last()) < claudeBlocks.lastIndex)
++
++        val google = GoogleProvider(client)
++        val googleMethod = GoogleProvider::class.java.getDeclaredMethod("buildContents", List::class.java)
++        googleMethod.isAccessible = true
++        val gemini = googleMethod.invoke(google, history) as JsonArray
++        val parts = gemini.flatMap { message -> message.jsonObject["parts"]!!.jsonArray }
++        val resultParts = parts.filter { "functionResponse" in it.jsonObject }
++        assertEquals(2, resultParts.size)
++        assertEquals("count", resultParts[0].jsonObject["functionResponse"]!!.jsonObject["name"]!!.jsonPrimitive.content)
++        assertEquals("format", resultParts[1].jsonObject["functionResponse"]!!.jsonObject["name"]!!.jsonPrimitive.content)
++        assertEquals("user", gemini.last().jsonObject["role"]!!.jsonPrimitive.content)
++        assertTrue(parts.last().toString().contains("new queued input"))
++        assertTrue(parts.indexOf(resultParts.last()) < parts.lastIndex)
++    }
++}
+diff --git a/app/src/androidTest/java/me/rerere/rikkahub/ui/components/ai/QueueSendMenuUiTest.kt b/app/src/androidTest/java/me/rerere/rikkahub/ui/components/ai/QueueSendMenuUiTest.kt
+new file mode 100644
+index 0000000..57c475a
+--- /dev/null
++++ b/app/src/androidTest/java/me/rerere/rikkahub/ui/components/ai/QueueSendMenuUiTest.kt
+@@ -0,0 +1,93 @@
++package me.rerere.rikkahub.ui.components.ai
++
++import android.content.Context
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.width
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.runtime.CompositionLocalProvider
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.test.*
++import androidx.compose.ui.test.junit4.createComposeRule
++import androidx.compose.ui.unit.Density
++import androidx.compose.ui.unit.dp
++import androidx.test.core.app.ApplicationProvider
++import me.rerere.ai.ui.UIMessagePart
++import me.rerere.rikkahub.R
++import me.rerere.rikkahub.service.InboxState
++import me.rerere.rikkahub.service.QueuedMessage
++import me.rerere.rikkahub.service.QueueSendMode
++import org.junit.Assert.*
++import org.junit.Rule
++import org.junit.Test
++import kotlin.uuid.Uuid
++
++/** Real menu controls with only inert mode receipts, no model or tools. */
++class QueueSendMenuUiTest {
++    @get:Rule val ui = createComposeRule()
++
++    @Test fun choicesKeepCapturedTaskAndDisableStaleInsertion() {
++        val first = Uuid.random()
++        val second = Uuid.random()
++        val captured = mutableStateOf<Uuid?>(first)
++        val available = mutableStateOf<Uuid?>(first)
++        val modes = mutableListOf<QueueSendMode>()
++        ui.setContent {
++            MaterialTheme {
++                val density = LocalDensity.current
++                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
++                    Box(Modifier.width(240.dp).height(48.dp)) {
++                        QueueSendMenu(captured.value, available.value,
++                            onDismiss = { captured.value = null },
++                            onSelect = { modes += it; captured.value = null })
++                    }
++                }
++            }
++        }
++        ui.onNodeWithTag("chat_queue_wait_choice").assertIsEnabled()
++        ui.onNodeWithTag("chat_queue_insert_choice").assertIsEnabled().performScrollTo().assertIsDisplayed().performClick()
++        ui.runOnIdle {
++            assertEquals(listOf(QueueSendMode.Insert(first)), modes)
++            captured.value = first
++            available.value = second
++        }
++        ui.onNodeWithTag("chat_queue_insert_choice").assertIsNotEnabled()
++        ui.onNodeWithTag("chat_queue_wait_choice").assertIsEnabled().performClick()
++        ui.runOnIdle {
++            assertEquals(listOf(QueueSendMode.Insert(first), QueueSendMode.Wait), modes)
++            captured.value = second
++        }
++        ui.onNodeWithTag("chat_queue_insert_choice").assertIsEnabled()
++        ui.runOnIdle { captured.value = null } // closing without accepting does not invoke submission
++        ui.onNodeWithTag("chat_queue_insert_choice").assertDoesNotExist()
++        ui.runOnIdle { assertEquals(2, modes.size) }
++    }
++
++    @Test fun queueRowsDisplayWaitAndMatchingInsertionButStaleTargetReturnsToWait() {
++        val token = Uuid.random()
++        val active = mutableStateOf<Uuid?>(token)
++        val state = InboxState(items = listOf(
++            QueuedMessage(parts = listOf(UIMessagePart.Text("ordinary"))),
++            QueuedMessage(parts = listOf(UIMessagePart.Text("next safe")), insertTurnId = token),
++        ))
++        val context = ApplicationProvider.getApplicationContext<Context>()
++        val wait = context.getString(R.string.chat_page_queue_wait_mode)
++        val insert = context.getString(R.string.chat_page_queue_insert_mode)
++        ui.setContent {
++            MaterialTheme {
++                Box(Modifier.width(320.dp)) {
++                    MessageQueuePanel(state, onRemove = {}, onBeginEdit = { null },
++                        onFinishEdit = { _, _ -> false }, onResume = {}, insertionTurnId = active.value)
++                }
++            }
++        }
++        ui.onNodeWithText(wait).assertIsDisplayed()
++        ui.onNodeWithText(insert).assertIsDisplayed()
++        ui.runOnIdle { active.value = Uuid.random() }
++        ui.onNodeWithText(insert).assertDoesNotExist()
++        ui.onAllNodesWithText(wait).assertCountEquals(2)
++    }
++
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/service/QueueInsertion.kt b/app/src/main/java/me/rerere/rikkahub/service/QueueInsertion.kt
+new file mode 100644
+index 0000000..7c1f1ba
+--- /dev/null
++++ b/app/src/main/java/me/rerere/rikkahub/service/QueueInsertion.kt
+@@ -0,0 +1,95 @@
++package me.rerere.rikkahub.service
++
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
++import me.rerere.ai.ui.UIMessage
++import me.rerere.ai.ui.UIMessagePart
++import me.rerere.ai.ui.ToolApprovalState
++import me.rerere.rikkahub.data.model.Conversation
++import kotlin.uuid.Uuid
++
++/** Default callers retain ordinary FIFO behavior. An explicit insertion is tied to one live task. */
++sealed interface QueueSendMode {
++    data object Wait : QueueSendMode
++    data class Insert(val turnId: Uuid) : QueueSendMode
++}
++
++data class QueueInsertionState(val turnId: Uuid? = null, val acceptsInsertion: Boolean = false)
++
++/** The entire selected path, not just the tail, identifies the history used by a model segment. */
++internal data class SelectedQueueHistory(val nodeIds: List<Uuid>, val messages: List<UIMessage>) {
++    init { require(nodeIds.size == messages.size) }
++
++    fun withReply(nodeId: Uuid, reply: UIMessage): SelectedQueueHistory =
++        if (nodeIds.lastOrNull() == nodeId) copy(messages = messages.dropLast(1) + reply)
++        else SelectedQueueHistory(nodeIds + nodeId, messages + reply)
++
++    fun matches(conversation: Conversation, approvalContinuation: Boolean = false): Boolean {
++        if (nodeIds != conversation.messageNodes.map { it.id }) return false
++        return messages.zip(conversation.currentMessages).withIndex().all { (index, pair) ->
++            val (expected, actual) = pair
++            val partsMatch = expected.parts.size == actual.parts.size &&
++                expected.parts.zip(actual.parts).all { (old, now) ->
++                    old == now ||
++                        (old is UIMessagePart.Reasoning && now is UIMessagePart.Reasoning &&
++                            old == now.copy(finishedAt = old.finishedAt)) ||
++                        (approvalContinuation && index == messages.lastIndex &&
++                            old is UIMessagePart.Tool && now is UIMessagePart.Tool &&
++                            old.approvalState is ToolApprovalState.Pending &&
++                            (now.approvalState == ToolApprovalState.Approved ||
++                                now.approvalState is ToolApprovalState.Denied ||
++                                now.approvalState is ToolApprovalState.Answered) &&
++                            old == now.copy(approvalState = old.approvalState))
++                }
++            expected.id == actual.id && expected.role == actual.role && partsMatch &&
++                expected.modelId == actual.modelId && expected.annotations == actual.annotations &&
++                expected.isContextCheckpoint == actual.isContextCheckpoint &&
++                expected.isSynthetic == actual.isSynthetic && expected.directPluginReceipt == actual.directPluginReceipt
++        }
++    }
++
++    /** Mid-turn compression may append exactly one new checkpoint, not replace prior selections. */
++    fun afterCheckpoint(conversation: Conversation): SelectedQueueHistory? {
++        if (conversation.messageNodes.size != nodeIds.size + 1 ||
++            conversation.currentMessages.lastOrNull()?.isContextCheckpoint != true ||
++            !matches(conversation.copy(messageNodes = conversation.messageNodes.dropLast(1)))) return null
++        return of(conversation)
++    }
++
++    companion object {
++        fun of(conversation: Conversation) = SelectedQueueHistory(
++            conversation.messageNodes.map { it.id }, conversation.currentMessages
++        )
++    }
++}
++
++internal data class CommittedQueueInsertion(
++    val userId: Uuid,
++    val history: SelectedQueueHistory,
++)
++
++
++/** Only the durable accepted USER can prepare a new context. A callback also
++ * rechecks the selected history immediately before fresh actions are admitted.
++ * No retry or fallback is possible after preparation has begun. */
++internal suspend fun <T> ConversationSession.prepareCommittedQueueInput(
++    owner: Job,
++    turnId: Uuid,
++    expected: SelectedQueueHistory,
++    prepareParts: (QueuedMessage) -> List<UIMessagePart>,
++    invalidMessage: () -> String,
++    prepareNext: suspend (CommittedQueueInsertion, verifyInput: () -> Unit) -> T,
++): Pair<CommittedQueueInsertion, T>? {
++    val committed = commitInsertion(owner, turnId, expected, prepareParts) ?: return null
++    fun verifyInput() {
++        owner.ensureActive()
++        check(isCommittedInsertionCurrent(owner, turnId, committed), invalidMessage)
++    }
++    currentCoroutineContext().ensureActive()
++    verifyInput()
++    val next = prepareNext(committed, ::verifyInput)
++    currentCoroutineContext().ensureActive()
++    verifyInput()
++    return committed to next
++}
+diff --git a/app/src/test/java/me/rerere/rikkahub/service/QueueInsertionSessionTest.kt b/app/src/test/java/me/rerere/rikkahub/service/QueueInsertionSessionTest.kt
+new file mode 100644
+index 0000000..49adda8
+--- /dev/null
++++ b/app/src/test/java/me/rerere/rikkahub/service/QueueInsertionSessionTest.kt
+@@ -0,0 +1,330 @@
++package me.rerere.rikkahub.service
++
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.runBlocking
++import me.rerere.ai.ui.UIMessage
++import me.rerere.ai.ui.UIMessagePart
++import me.rerere.ai.ui.ToolApprovalState
++import me.rerere.rikkahub.data.model.Conversation
++import me.rerere.rikkahub.data.model.toMessageNode
++import org.junit.Assert.*
++import org.junit.Test
++import java.io.IOException
++import kotlin.uuid.Uuid
++
++/** Real session/journal ownership with only inert local history and synthetic stores. */
++class QueueInsertionSessionTest {
++    private fun text(value: String) = listOf(UIMessagePart.Text(value))
++    private class Store(var history: Conversation) : ConversationStore {
++        var beforeCommit: suspend () -> Unit = {}
++        var writes = 0
++        override suspend fun prepareWrite(): (Conversation) -> Conversation = { it }
++        override suspend fun write(previous: Conversation?, current: Conversation) {
++            beforeCommit()
++            history = current
++            writes++
++        }
++        override suspend fun read(id: Uuid) = history.takeIf { it.id == id }
++    }
++    private fun history(): Conversation = Conversation.ofId(Uuid.random(), messages = listOf(
++        UIMessage.user("first").toMessageNode(),
++        UIMessage.assistant("done").copy(parts = listOf(
++            UIMessagePart.Tool("completed", "count", "{}").copy(output = text("completed count")),
++            UIMessagePart.Text("done"),
++        )).toMessageNode(),
++    ))
++
++    @Test fun oneActiveOwnerDurablyInsertsNewUserAfterCompletedReplyWithoutTakingWait() = runBlocking {
++        val store = Store(history())
++        val session = ConversationSession(store.history.id, store.history, this, store, {})
++        session.initialize({ store.history })
++        val owner = Job()
++        session.setJob(owner)
++        try {
++            val token = session.openInsertionWindow(owner)!!
++            val old = SelectedQueueHistory.of(store.history)
++            session.inbox.enqueue(text("wait"))
++            session.inbox.enqueue(text("insert"), insertTurnId = token)
++            val queued = session.inbox.state.value.messages.last()
++            assertTrue(session.acceptsInsertion(token))
++            assertTrue(session.peekInsertion(owner, token, 1))
++            val committed = session.commitInsertion(owner, token, old) { it.parts }!!
++            assertEquals(queued.id, committed.userId)
++            assertEquals(old.messages + store.history.currentMessages.last(), store.history.currentMessages)
++            assertEquals(queued.id, store.history.currentMessages.last().id)
++            assertEquals(1, store.writes)
++            assertEquals(text("wait"), session.inbox.state.value.messages.single().parts)
++            assertTrue(session.isCommittedInsertionCurrent(owner, token, committed))
++            assertSame(owner, session.getJob())
++        } finally { session.cleanup() }
++    }
++
++    @Test fun changedEarlierSelectedMessagePreventsClaimEvenWithSameReplyTail() = runBlocking {
++        val store = Store(history())
++        val session = ConversationSession(store.history.id, store.history, this, store, {})
++        session.initialize({ store.history })
++        val owner = Job()
++        session.setJob(owner)
++        try {
++            val token = session.openInsertionWindow(owner)!!
++            val old = SelectedQueueHistory.of(store.history)
++            session.inbox.enqueue(text("insert"), insertTurnId = token)
++            session.update { it.copy(messageNodes = it.messageNodes.mapIndexed { i, node ->
++                if (i == 0) node.copy(messages = node.messages + UIMessage.user("other branch"), selectIndex = 1)
++                else node
++            }) }
++            assertFalse(old.matches(session.state.value))
++            assertNull(session.commitInsertion(owner, token, old) { error("must not prepare other history") })
++            assertEquals(1, session.inbox.state.value.messages.size)
++            assertEquals(0, store.writes)
++        } finally { session.cleanup() }
++    }
++
++    @Test fun historyChangeDuringWriteKeepsAcceptedReceiptButCannotStartFreshContext() = runBlocking {
++        val store = Store(history())
++        val session = ConversationSession(store.history.id, store.history, this, store, {})
++        session.initialize({ store.history })
++        val owner = Job()
++        session.setJob(owner)
++        try {
++            val token = session.openInsertionWindow(owner)!!
++            val old = SelectedQueueHistory.of(store.history)
++            session.inbox.enqueue(text("insert"), insertTurnId = token)
++            val queued = session.inbox.state.value.messages.single()
++            store.beforeCommit = {
++                session.update { it.copy(messageNodes = it.messageNodes.mapIndexed { i, node ->
++                    if (i == 0) node.copy(messages = node.messages + UIMessage.user("different"), selectIndex = 1) else node
++                }) }
++            }
++            val committed = session.commitInsertion(owner, token, old) { it.parts }!!
++            assertEquals(queued.id, store.history.currentMessages.last().id)
++            assertEquals(1, store.writes)
++            assertFalse(session.isCommittedInsertionCurrent(owner, token, committed))
++            assertTrue(session.inbox.state.value.messages.isEmpty())
++        } finally { session.cleanup() }
++    }
++
++    @Test fun precommitFailurePreservesCompletedHistoryAndUnwrittenInputForExplicitRecovery() = runBlocking {
++        val store = Store(history())
++        val session = ConversationSession(store.history.id, store.history, this, store, {})
++        session.initialize({ store.history })
++        val owner = Job()
++        session.setJob(owner)
++        try {
++            val token = session.openInsertionWindow(owner)!!
++            val old = SelectedQueueHistory.of(store.history)
++            session.inbox.enqueue(text("insert"), insertTurnId = token)
++            val queued = session.inbox.state.value.messages.single()
++            store.beforeCommit = { throw IOException("synthetic commit failure") }
++            assertTrue(runCatching { session.commitInsertion(owner, token, old) { it.parts } }.isFailure)
++            assertEquals(old.messages, session.state.value.currentMessages)
++            assertEquals(old.messages, store.history.currentMessages)
++            session.inbox.releaseUncommitted()
++            assertTrue(session.inbox.state.value.paused)
++            assertEquals(queued.id, session.inbox.state.value.messages.single().id)
++        } finally { session.cleanup() }
++    }
++
++    @Test fun actualPreparationStartsOnceOnlyAfterDurableNewUserAndChecksLiveHistory() = runBlocking {
++        val store = Store(history())
++        val session = ConversationSession(store.history.id, store.history, this, store, {})
++        session.initialize({ store.history })
++        val owner = Job()
++        session.setJob(owner)
++        try {
++            val token = session.openInsertionWindow(owner)!!
++            val original = SelectedQueueHistory.of(store.history)
++            session.inbox.enqueue(text("new input"), insertTurnId = token)
++            val id = session.inbox.state.value.messages.single().id
++            var prepared = 0
++            val result = session.prepareCommittedQueueInput(owner, token, original, { it.parts }, { "changed" }) { commit, verify ->
++                assertEquals(id, store.history.currentMessages.last().id)
++                assertEquals(original.messages, commit.history.messages.dropLast(1))
++                assertFalse(session.inbox.hasOutstandingClaim(setOf(id)))
++                verify()
++                prepared++
++                commit.history.messages.last().parts
++            }!!
++            assertEquals(text("new input"), result.second)
++            assertEquals(1, prepared)
++            assertEquals(1, store.writes)
++            assertSame(owner, session.getJob())
++            assertNull(session.prepareCommittedQueueInput(owner, token, original, { it.parts }, { "changed" }) { _, _ ->
++                error("The already acknowledged input must not be prepared again")
++            })
++        } finally { session.cleanup() }
++    }
++
++    @Test fun actualPreparationRejectsBranchChangeBeforeNewActionWithoutRetryingInput() = runBlocking {
++        val store = Store(history())
++        val session = ConversationSession(store.history.id, store.history, this, store, {})
++        session.initialize({ store.history })
++        val owner = Job()
++        session.setJob(owner)
++        try {
++            val token = session.openInsertionWindow(owner)!!
++            val original = SelectedQueueHistory.of(store.history)
++            session.inbox.enqueue(text("insert"), insertTurnId = token)
++            val id = session.inbox.state.value.messages.single().id
++            var preparations = 0
++            val result = runCatching {
++                session.prepareCommittedQueueInput(owner, token, original, { it.parts }, { "changed" }) { _, verify ->
++                    preparations++
++                    session.update { it.copy(messageNodes = it.messageNodes.mapIndexed { i, node ->
++                        if (i == 0) node.copy(messages = node.messages + UIMessage.user("changed"), selectIndex = 1) else node
++                    }) }
++                    verify()
++                    error("Fresh action must not start for a changed branch")
++                }
++            }
++            assertEquals("changed", result.exceptionOrNull()?.message)
++            assertEquals(1, preparations)
++            assertEquals(id, store.history.currentMessages.last().id)
++            assertTrue(session.inbox.state.value.messages.isEmpty())
++        } finally { session.cleanup() }
++    }
++
++    @Test fun exactCompressionCheckpointKeepsOldResultsOutsideFreshUserInput() = runBlocking {
++        val store = Store(history())
++        val session = ConversationSession(store.history.id, store.history, this, store, {})
++        session.initialize({ store.history })
++        val owner = Job()
++        session.setJob(owner)
++        try {
++            val token = session.openInsertionWindow(owner)!!
++            val old = SelectedQueueHistory.of(store.history)
++            val checkpoint = UIMessage.user("summary").copy(isContextCheckpoint = true)
++            session.update { it.copy(messageNodes = it.messageNodes + checkpoint.toMessageNode()) }
++            val compressed = old.afterCheckpoint(session.state.value)!!
++            session.inbox.enqueue(text("fresh"), insertTurnId = token)
++            val accepted = session.commitInsertion(owner, token, compressed) { it.parts }!!
++            assertEquals(old.messages, accepted.history.messages.take(old.messages.size))
++            assertEquals(checkpoint.id, accepted.history.messages[accepted.history.messages.lastIndex - 1].id)
++            assertFalse(accepted.history.messages.last().isContextCheckpoint)
++            assertEquals(text("fresh"), accepted.history.messages.last().parts)
++            assertEquals(text("completed count"), accepted.history.messages[1].getTools().single().output)
++            assertNull(old.afterCheckpoint(session.state.value)) // a second appended node is not a compression proof
++        } finally { session.cleanup() }
++    }
++
++    @Test fun committedInsertionWithAckFailureNeverExposesEditableCopyOrNewRequest() = runBlocking {
++        val store = Store(history())
++        val persistence = object : InboxPersistence {
++            var snapshot: InboxJournalSnapshot? = null
++            var failAck = false
++            override fun load() = snapshot
++            override fun save(snapshot: InboxJournalSnapshot) {
++                if (failAck && snapshot.entries.isEmpty()) throw IOException("synthetic acknowledgement failure")
++                this.snapshot = snapshot
++            }
++        }
++        val session = ConversationSession(store.history.id, store.history, this, store, {},
++            inbox = ConversationInbox(persistence, store.history.assistantId))
++        session.initialize({ store.history })
++        val owner = Job()
++        session.setJob(owner)
++        try {
++            val token = session.openInsertionWindow(owner)!!
++            val old = SelectedQueueHistory.of(store.history)
++            session.inbox.enqueue(text("insert"), insertTurnId = token)
++            val queued = session.inbox.state.value.messages.single()
++            persistence.failAck = true
++            assertTrue(runCatching { session.commitInsertion(owner, token, old) { it.parts } }.isFailure)
++            assertEquals(queued.id, store.history.currentMessages.last().id)
++            assertEquals(1, store.writes)
++            assertTrue(session.inbox.state.value.paused)
++            assertEquals(1, session.inbox.state.value.waitingHistoryCount)
++            assertTrue(session.inbox.state.value.messages.isEmpty())
++            assertNull(session.inbox.beginEdit(queued.id))
++            assertNull(session.inbox.remove(queued.id))
++            assertFalse(session.acceptsInsertion(token))
++        } finally { session.cleanup() }
++    }
++
++    @Test fun parkedApprovalKeepsTokenAndBudgetAcrossActualSuccessorOnly() = runBlocking {
++        val store = Store(history())
++        val session = ConversationSession(store.history.id, store.history, this, store, {})
++        session.initialize({ store.history })
++        val owner = Job()
++        session.setJob(owner)
++        try {
++            val token = session.openInsertionWindow(owner)!!
++            session.inbox.enqueue(text("insert"), insertTurnId = token)
++            session.recordInsertionSegment(owner, token, 3, true)
++            val pending = store.history.currentMessages.last().copy(parts = listOf(
++                UIMessagePart.Tool("call", "count", "{}").copy(approvalState = ToolApprovalState.Pending())
++            ))
++            session.update { it.upsertMessage(it.messageNodes.last().id, pending) }
++            val successor = Job()
++            session.setJob(successor, cancelPrevious = false)
++            session.closeInsertionWindow(owner, SelectedQueueHistory.of(session.state.value))
++            assertEquals(token, session.queueInsertion.value.turnId)
++            assertFalse(session.queueInsertion.value.acceptsInsertion)
++            owner.complete()
++            val approved = pending.copy(parts = listOf(
++                pending.getTools().single().copy(approvalState = ToolApprovalState.Approved)))
++            session.update { it.upsertMessage(it.messageNodes.last().id, approved) }
++            session.flush()
++            assertEquals(token, session.openInsertionWindow(successor, resumeApproval = true))
++            assertEquals(253, session.insertionRequestLimit(successor, token))
++            assertTrue(session.peekInsertion(successor, token, 0))
++            assertFalse(session.acceptsInsertion(Uuid.random()))
++        } finally { session.cleanup() }
++    }
++
++    @Test fun stoppingAfterClaimNeverStartsAnotherRequestButSettlesOneReceipt() = runBlocking {
++        val store = Store(history())
++        val session = ConversationSession(store.history.id, store.history, this, store, {})
++        session.initialize({ store.history })
++        val owner = Job()
++        session.setJob(owner)
++        try {
++            val token = session.openInsertionWindow(owner)!!
++            val old = SelectedQueueHistory.of(store.history)
++            session.inbox.enqueue(text("insert"), insertTurnId = token)
++            val queued = session.inbox.state.value.messages.single()
++            store.beforeCommit = {
++                session.inbox.pause()
++                session.cancelJobs()
++            }
++            val outcome = runCatching {
++                session.prepareCommittedQueueInput(owner, token, old, { it.parts }, { "changed" }) { _, _ ->
++                    error("Stopped owner must not prepare another input")
++                }
++            }
++            assertTrue(outcome.exceptionOrNull() is CancellationException)
++            assertEquals(queued.id, store.history.currentMessages.last().id)
++            assertFalse(session.acceptsInsertion(token))
++            assertTrue(session.inbox.state.value.messages.isEmpty())
++            assertTrue(session.inbox.state.value.paused)
++            assertEquals(1, store.writes)
++            assertNull(session.queueInsertion.value.turnId)
++        } finally { session.cleanup() }
++    }
++
++    @Test fun budgetAndOldTokenCannotBeReusedByReplacement() = runBlocking {
++        val store = Store(history())
++        val session = ConversationSession(store.history.id, store.history, this, store, {})
++        session.initialize({ store.history })
++        val owner = Job()
++        session.setJob(owner)
++        try {
++            val token = session.openInsertionWindow(owner)!!
++            session.recordInsertionSegment(owner, token, 250, false)
++            assertEquals(6, session.insertionRemaining(owner, token))
++            assertNull(session.insertionRequestLimit(owner, token)) // baseline before a yield
++            session.recordInsertionSegment(owner, token, 5, true)
++            assertEquals(1, session.insertionRequestLimit(owner, token))
++            session.inbox.enqueue(text("insert"), insertTurnId = token)
++            assertFalse(session.peekInsertion(owner, token, 1))
++            val replacement = Job()
++            session.setJob(replacement)
++            val next = session.openInsertionWindow(replacement)!!
++            assertNotEquals(token, next)
++            assertFalse(session.acceptsInsertion(token))
++            assertFalse(session.peekInsertion(replacement, next, 0))
++            assertNull(session.commitInsertion(owner, token, SelectedQueueHistory.of(store.history)) { it.parts })
++        } finally { session.cleanup() }
++    }
++}

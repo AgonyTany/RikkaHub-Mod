@@ -319,10 +319,22 @@ diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/home/ProfileVM.kt b/a
      fun updateDisplaySetting(transform: (DisplaySetting) -> DisplaySetting) {
          viewModelScope.launch {
 diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
-index 7c849a984cd8eb442f965787fdc00d2953b2fafa..852242c3f772f7c71855ed442a3eb79423670882 100644
+index 7c849a9..414be40 100644
 --- a/app/src/main/res/values-ar/strings.xml
 +++ b/app/src/main/res/values-ar/strings.xml
-@@ -771,6 +771,7 @@
+@@ -330,6 +330,11 @@
+   <string name="chat_page_queue_file">[ملف]</string>
+   <string name="chat_page_queue_image">[صورة]</string>
+   <string name="chat_page_queue_paused_count">قائمة الانتظار متوقفة مؤقتًا · %1$d</string>
++  <string name="chat_page_queue_wait_mode">انتظار الإرسال</string>
++  <string name="chat_page_queue_wait_detail">الإرسال بعد انتهاء المهمة الحالية.</string>
++  <string name="chat_page_queue_insert_mode">إدراج عند أول نقطة آمنة</string>
++  <string name="chat_page_queue_insert_detail">إضافة هذه الرسالة إلى المهمة الحالية عند النقطة الآمنة التالية. إذا انتهت المهمة أولاً، تُرسل حسب ترتيب الانتظار.</string>
++  <string name="chat_page_queue_insert_unavailable">الإدراج غير متاح الآن. تم الاحتفاظ بالمسودة.</string>
+   <string name="chat_page_queue_pending_count">في قائمة الانتظار · %1$d</string>
+   <string name="chat_page_queue_remove">إزالة</string>
+   <string name="chat_page_queue_resume">استئناف الإرسال</string>
+@@ -771,6 +776,7 @@
    <string name="setting_display_page_custom_font_import_failed">فشل استيراد الخط: %1$s</string>
    <string name="setting_display_page_custom_font_import_success">تم استيراد الخط المخصص</string>
    <string name="setting_display_page_custom_font_not_imported">لم يتم استيراد أي خط مخصص. يدعم ملفات .ttf و.otf و.ttc.</string>
@@ -330,7 +342,7 @@ index 7c849a984cd8eb442f965787fdc00d2953b2fafa..852242c3f772f7c71855ed442a3eb794
    <string name="setting_display_page_custom_font_remove">إزالة الخط المخصص</string>
    <string name="setting_display_page_custom_font_title">خط مخصص</string>
    <string name="setting_display_page_enable_blur_effect_desc">تفعيل تأثير الضبابية على شريط إدخال الدردشة</string>
-@@ -1282,6 +1283,7 @@
+@@ -1282,6 +1288,7 @@
    <string name="unpin_chat">إلغاء تثبيت الدردشة</string>
    <string name="update_card_check_failed">فشل التحقق من التحديث</string>
    <string name="update_card_close">إغلاق</string>
@@ -338,7 +350,7 @@ index 7c849a984cd8eb442f965787fdc00d2953b2fafa..852242c3f772f7c71855ed442a3eb794
    <string name="update_card_downloading">جارٍ التنزيل، يرجى التحقق من شريط الحالة لمتابعة التقدم</string>
    <string name="update_card_new_version_found">تم العثور على إصدار جديد %s</string>
    <string name="update_card_unknown_error">خطأ غير معروف</string>
-@@ -1986,6 +1988,7 @@
+@@ -1986,6 +1993,7 @@
    <string name="workspace_detail_exit_selection">إنهاء التحديد</string>
    <string name="workspace_detail_name_exists">يوجد ملف أو مجلد بهذا الاسم بالفعل</string>
    <string name="chat_generation_provider_busy">المزوّد مشغول مؤقتًا</string>
@@ -347,7 +359,7 @@ index 7c849a984cd8eb442f965787fdc00d2953b2fafa..852242c3f772f7c71855ed442a3eb794
    <string name="setting_provider_page_chatgpt_other_account">استخدام حساب ChatGPT آخر</string>
    <string name="setting_provider_page_chatgpt_manage_usage">إدارة الاستخدام</string>
 diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
-index f9a1f69ffd44fbb5479d9dc7cb9a41df3503df79..9a39e50abaa7f10e9fcb11da61c7d1fab2c7798f 100644
+index f9a1f69..92654b3 100644
 --- a/app/src/main/res/values-de/strings.xml
 +++ b/app/src/main/res/values-de/strings.xml
 @@ -660,6 +660,7 @@
@@ -366,7 +378,19 @@ index f9a1f69ffd44fbb5479d9dc7cb9a41df3503df79..9a39e50abaa7f10e9fcb11da61c7d1fa
    <string name="update_card_downloading">Wird heruntergeladen, den Fortschritt findest du in der Statusleiste</string>
    <string name="update_card_new_version_found">Neue Version gefunden: %s</string>
    <string name="update_card_unknown_error">Unbekannter Fehler</string>
-@@ -1986,6 +1988,7 @@
+@@ -1295,6 +1297,11 @@
+   <string name="tool_ui_shell_timeout">Zeitüberschreitung</string>
+   <string name="tool_ui_shell_exit">Exit %s</string>
+   <string name="chat_page_queue_paused_count">Warteschlange pausiert · %1$d</string>
++  <string name="chat_page_queue_wait_mode">Auf Senden warten</string>
++  <string name="chat_page_queue_wait_detail">Nach Ende der aktuellen Aufgabe senden.</string>
++  <string name="chat_page_queue_insert_mode">Am nächsten sicheren Punkt einschieben</string>
++  <string name="chat_page_queue_insert_detail">Die Nachricht am nächsten sicheren Punkt in die laufende Aufgabe einfügen. Endet sie vorher, bleibt die Nachricht in der Warteschlange.</string>
++  <string name="chat_page_queue_insert_unavailable">Einschieben ist derzeit nicht möglich. Der Entwurf bleibt erhalten.</string>
+   <string name="chat_page_queue_pending_count">In Warteschlange · %1$d</string>
+   <string name="assistant_page_time_reminder_interval">Intervall für Zeiterinnerung</string>
+   <string name="assistant_page_time_reminder_interval_label">Intervall (Minuten)</string>
+@@ -1986,6 +1993,7 @@
    <string name="workspace_detail_exit_selection">Auswahl beenden</string>
    <string name="workspace_detail_name_exists">Eine Datei oder ein Ordner mit diesem Namen existiert bereits</string>
    <string name="chat_generation_provider_busy">Anbieter ist vorübergehend ausgelastet</string>
@@ -375,7 +399,7 @@ index f9a1f69ffd44fbb5479d9dc7cb9a41df3503df79..9a39e50abaa7f10e9fcb11da61c7d1fa
    <string name="setting_provider_page_chatgpt_other_account">Ein anderes ChatGPT-Konto verwenden</string>
    <string name="setting_provider_page_chatgpt_manage_usage">Nutzung verwalten</string>
 diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
-index 31dd21e33225403fddcb973b72d79c4dcd88daee..b62879dcba61922829ae4bcf89d80ecfbf2db7d2 100644
+index 31dd21e..03a60fb 100644
 --- a/app/src/main/res/values-ja/strings.xml
 +++ b/app/src/main/res/values-ja/strings.xml
 @@ -1051,6 +1051,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
@@ -394,7 +418,19 @@ index 31dd21e33225403fddcb973b72d79c4dcd88daee..b62879dcba61922829ae4bcf89d80ecf
    <string name="setting_display_page_custom_font_remove">カスタムフォントを削除</string>
    <string name="setting_display_page_custom_font_title">カスタムフォント</string>
    <string name="setting_page_preferences">設定</string>
-@@ -1988,6 +1990,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
+@@ -1316,6 +1318,11 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
+   <string name="chat_page_queue_remove">削除</string>
+   <string name="chat_page_queue_edit_title">送信待ちメッセージを編集</string>
+   <string name="chat_page_queue_paused_count">送信一時停止中 · %1$d</string>
++  <string name="chat_page_queue_wait_mode">送信を待つ</string>
++  <string name="chat_page_queue_wait_detail">現在の処理が終了してから送信します。</string>
++  <string name="chat_page_queue_insert_mode">次の安全な時点で割り込む</string>
++  <string name="chat_page_queue_insert_detail">現在の処理の次の安全な時点でこの入力を追加します。先に処理が終了した場合は順番に送信します。</string>
++  <string name="chat_page_queue_insert_unavailable">現在は割り込めません。下書きは保持されています。</string>
+   <string name="chat_page_queue_pending_count">送信待ち · %1$d</string>
+   <string name="chat_page_voice_select_model">最初にチャットモデルを選択してください</string>
+   <string name="chat_page_voice_finish_dictation">先に現在の音声入力を終了してください</string>
+@@ -1988,6 +1995,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
    <string name="workspace_detail_exit_selection">選択を終了</string>
    <string name="workspace_detail_name_exists">この名前のファイルまたはフォルダは既に存在します</string>
    <string name="chat_generation_provider_busy">プロバイダーが一時的に混雑しています</string>
@@ -403,7 +439,7 @@ index 31dd21e33225403fddcb973b72d79c4dcd88daee..b62879dcba61922829ae4bcf89d80ecf
    <string name="setting_provider_page_chatgpt_other_account">別のChatGPTアカウントを使用する</string>
    <string name="setting_provider_page_chatgpt_manage_usage">使用量を管理</string>
 diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
-index 35a387a234d5f7d186b80f1b6e7b723cea52d951..88290258a9013cf956dfb841c89a7ba0a900c8ff 100644
+index 35a387a..b9c1a8d 100644
 --- a/app/src/main/res/values-ko-rKR/strings.xml
 +++ b/app/src/main/res/values-ko-rKR/strings.xml
 @@ -1051,6 +1051,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
@@ -422,7 +458,19 @@ index 35a387a234d5f7d186b80f1b6e7b723cea52d951..88290258a9013cf956dfb841c89a7ba0
    <string name="setting_display_page_custom_font_remove">사용자 지정 글꼴 제거</string>
    <string name="setting_display_page_custom_font_title">사용자 지정 글꼴</string>
    <string name="setting_page_preferences">기본 설정</string>
-@@ -1988,6 +1990,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
+@@ -1323,6 +1325,11 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
+   <string name="chat_page_queue_remove">삭제</string>
+   <string name="chat_page_queue_edit_title">대기 중인 메시지 편집</string>
+   <string name="chat_page_queue_paused_count">대기열 일시 중지 · %1$d</string>
++  <string name="chat_page_queue_wait_mode">전송 대기</string>
++  <string name="chat_page_queue_wait_detail">현재 작업이 끝난 후 전송합니다.</string>
++  <string name="chat_page_queue_insert_mode">다음 안전 시점에 끼워 넣기</string>
++  <string name="chat_page_queue_insert_detail">현재 작업의 다음 안전 시점에 이 입력을 추가합니다. 작업이 먼저 끝나면 대기 순서대로 전송합니다.</string>
++  <string name="chat_page_queue_insert_unavailable">지금은 끼워 넣을 수 없습니다. 초안은 유지됩니다.</string>
+   <string name="chat_page_queue_pending_count">대기 중 · %1$d</string>
+   <string name="chat_page_voice_tool_approval">도구 사용 승인이 필요합니다. 승인을 처리한 다음 음성 모드를 다시 시작하세요.</string>
+   <string name="chat_page_voice_empty">인식된 음성이 없습니다.</string>
+@@ -1988,6 +1995,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
    <string name="workspace_detail_exit_selection">선택 종료</string>
    <string name="workspace_detail_name_exists">이 이름의 파일 또는 폴더가 이미 존재합니다</string>
    <string name="chat_generation_provider_busy">제공자가 일시적으로 혼잡합니다</string>
@@ -431,7 +479,7 @@ index 35a387a234d5f7d186b80f1b6e7b723cea52d951..88290258a9013cf956dfb841c89a7ba0
    <string name="setting_provider_page_chatgpt_other_account">다른 ChatGPT 계정 사용</string>
    <string name="setting_provider_page_chatgpt_manage_usage">사용량 관리</string>
 diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
-index fa690fc8d8d1f5b565144b5a796c5d453b742dd1..a65ad019fd6a669db64e9163bdac979f9d37695f 100644
+index fa690fc..31dacae 100644
 --- a/app/src/main/res/values-ru/strings.xml
 +++ b/app/src/main/res/values-ru/strings.xml
 @@ -1051,6 +1051,7 @@
@@ -450,7 +498,19 @@ index fa690fc8d8d1f5b565144b5a796c5d453b742dd1..a65ad019fd6a669db64e9163bdac979f
    <string name="setting_display_page_custom_font_remove">Удалить пользовательский шрифт</string>
    <string name="setting_display_page_custom_font_title">Пользовательский шрифт</string>
    <string name="setting_page_preferences">Настройки</string>
-@@ -1988,6 +1990,7 @@
+@@ -1313,6 +1315,11 @@
+   <string name="chat_page_queue_remove">Удалить</string>
+   <string name="chat_page_queue_edit_title">Редактировать сообщение в очереди</string>
+   <string name="chat_page_queue_paused_count">Очередь приостановлена · %1$d</string>
++  <string name="chat_page_queue_wait_mode">Ожидать отправки</string>
++  <string name="chat_page_queue_wait_detail">Отправить после завершения текущей задачи.</string>
++  <string name="chat_page_queue_insert_mode">Вставить в ближайший безопасный момент</string>
++  <string name="chat_page_queue_insert_detail">Добавить сообщение в текущую задачу в ближайший безопасный момент. Если задача завершится раньше, сообщение останется в очереди.</string>
++  <string name="chat_page_queue_insert_unavailable">Вставка сейчас недоступна. Черновик сохранён.</string>
+   <string name="chat_page_queue_pending_count">В очереди · %1$d</string>
+   <string name="chat_page_voice_connecting">Подключение…</string>
+   <string name="chat_page_voice_listening_queued">Слушаю; новые фразы будут поставлены в очередь</string>
+@@ -1988,6 +1995,7 @@
    <string name="workspace_detail_exit_selection">Выйти из режима выбора</string>
    <string name="workspace_detail_name_exists">Файл или папка с таким именем уже существует</string>
    <string name="chat_generation_provider_busy">Провайдер временно перегружен</string>
@@ -459,7 +519,7 @@ index fa690fc8d8d1f5b565144b5a796c5d453b742dd1..a65ad019fd6a669db64e9163bdac979f
    <string name="setting_provider_page_chatgpt_other_account">Использовать другой аккаунт ChatGPT</string>
    <string name="setting_provider_page_chatgpt_manage_usage">Управление использованием</string>
 diff --git a/app/src/main/res/values-th/strings.xml b/app/src/main/res/values-th/strings.xml
-index d4a9f5e81764292fce0cc354ac345233028e14b1..4bb3b5775615f6ad1a48f4b54f2f40a1c9052831 100644
+index d4a9f5e..efcc2d5 100644
 --- a/app/src/main/res/values-th/strings.xml
 +++ b/app/src/main/res/values-th/strings.xml
 @@ -621,6 +621,7 @@
@@ -478,7 +538,19 @@ index d4a9f5e81764292fce0cc354ac345233028e14b1..4bb3b5775615f6ad1a48f4b54f2f40a1
    <string name="update_card_downloading">กำลังดาวน์โหลด โปรดดูความคืบหน้าที่แถบสถานะ</string>
    <string name="update_card_new_version_found">พบเวอร์ชันใหม่ %s</string>
    <string name="update_card_unknown_error">เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ</string>
-@@ -1988,6 +1990,7 @@
+@@ -1306,6 +1308,11 @@
+   <string name="chat_page_queue_remove">ลบออก</string>
+   <string name="chat_page_queue_edit_title">แก้ไขข้อความในคิว</string>
+   <string name="chat_page_queue_paused_count">คิวหยุดชั่วคราว · %1$d</string>
++  <string name="chat_page_queue_wait_mode">รอส่ง</string>
++  <string name="chat_page_queue_wait_detail">ส่งหลังจากงานปัจจุบันเสร็จสิ้น</string>
++  <string name="chat_page_queue_insert_mode">แทรกในจังหวะที่ปลอดภัยถัดไป</string>
++  <string name="chat_page_queue_insert_detail">เพิ่มข้อความนี้ในงานปัจจุบันเมื่อถึงจังหวะที่ปลอดภัยถัดไป หากงานจบก่อน ให้รอส่งตามลำดับ</string>
++  <string name="chat_page_queue_insert_unavailable">ไม่สามารถแทรกได้ในขณะนี้ แบบร่างยังคงอยู่</string>
+   <string name="chat_page_queue_pending_count">อยู่ในคิว · %1$d</string>
+   <string name="chat_page_voice_paused">หยุดชั่วคราว</string>
+   <string name="chat_page_voice_retry">ลองอีกครั้ง</string>
+@@ -1988,6 +1995,7 @@
    <string name="workspace_detail_exit_selection">ออกจากการเลือก</string>
    <string name="workspace_detail_name_exists">มีไฟล์หรือโฟลเดอร์ชื่อนี้อยู่แล้ว</string>
    <string name="chat_generation_provider_busy">ผู้ให้บริการไม่ว่างชั่วคราว</string>
@@ -487,7 +559,7 @@ index d4a9f5e81764292fce0cc354ac345233028e14b1..4bb3b5775615f6ad1a48f4b54f2f40a1
    <string name="setting_provider_page_chatgpt_other_account">ใช้บัญชี ChatGPT อื่น</string>
    <string name="setting_provider_page_chatgpt_manage_usage">จัดการการใช้งาน</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index e0a61c44051593094dd98fcbf6d219e612c2ead5..e6a9e0e17cd14d0821fe6dd326a59509029d3a79 100644
+index e0a61c4..7ea3b39 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
 @@ -1049,6 +1049,7 @@
@@ -506,7 +578,19 @@ index e0a61c44051593094dd98fcbf6d219e612c2ead5..e6a9e0e17cd14d0821fe6dd326a59509
    <string name="setting_display_page_custom_font_remove">移除自訂字型</string>
    <string name="setting_display_page_custom_font_title">自訂字型</string>
    <string name="setting_page_preferences">偏好設定</string>
-@@ -1986,6 +1988,7 @@
+@@ -1319,6 +1321,11 @@
+   <string name="chat_page_queue_remove">移除</string>
+   <string name="chat_page_queue_edit_title">編輯佇列中的訊息</string>
+   <string name="chat_page_queue_paused_count">佇列已暫停 · %1$d</string>
++  <string name="chat_page_queue_wait_mode">等待傳送</string>
++  <string name="chat_page_queue_wait_detail">目前任務結束後傳送。</string>
++  <string name="chat_page_queue_insert_mode">插隊傳送</string>
++  <string name="chat_page_queue_insert_detail">在目前任務的下一安全點加入此訊息。若任務先結束，則依佇列順序等待傳送。</string>
++  <string name="chat_page_queue_insert_unavailable">目前無法插隊，已保留草稿。</string>
+   <string name="chat_page_queue_pending_count">佇列中 · %1$d</string>
+   <string name="chat_page_voice_connecting">連線中…</string>
+   <string name="chat_page_voice_listening_queued">聆聽中；新的語音將排入佇列</string>
+@@ -1986,6 +1993,7 @@
    <string name="workspace_detail_exit_selection">退出選取</string>
    <string name="workspace_detail_name_exists">已有相同名稱的檔案或資料夾</string>
    <string name="chat_generation_provider_busy">提供商暫時忙碌</string>
@@ -884,7 +968,7 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +
 +}
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
-index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..ad1545519a73e52f9c908abf8cafbe856aac697a 100644
+index de6f7de..011d1de 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
 @@ -38,6 +38,7 @@ import androidx.compose.material3.adaptive.currentWindowDpSize
@@ -895,7 +979,16 @@ index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..ad1545519a73e52f9c908abf8cafbe85
  import androidx.compose.runtime.LaunchedEffect
  import androidx.compose.runtime.derivedStateOf
  import androidx.compose.runtime.getValue
-@@ -223,7 +224,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
+@@ -86,6 +87,8 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
+ import me.rerere.rikkahub.service.BackgroundShellStatus
+ import me.rerere.rikkahub.service.ChatError
+ import me.rerere.rikkahub.service.SessionActivity
++import me.rerere.rikkahub.service.QueueSendMode
++import me.rerere.rikkahub.data.model.isAwaitingToolApproval
+ import me.rerere.rikkahub.ui.components.ai.BackgroundTasksSheet
+ import me.rerere.rikkahub.ui.components.ai.ChatAttachmentPickerActions
+ import me.rerere.rikkahub.ui.components.ai.ChatInput
+@@ -223,7 +226,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
                          navController = navController,
                          current = conversation,
                          vm = vm,
@@ -905,7 +998,7 @@ index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..ad1545519a73e52f9c908abf8cafbe85
                      )
                  }
              ) {
-@@ -256,7 +258,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
+@@ -256,7 +260,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
                          navController = navController,
                          current = conversation,
                          vm = vm,
@@ -915,7 +1008,7 @@ index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..ad1545519a73e52f9c908abf8cafbe85
                      )
                  }
              ) {
-@@ -332,7 +335,10 @@ private fun ChatPageContent(
+@@ -332,7 +337,10 @@ private fun ChatPageContent(
      val allowAudioVideoAttachments =
          currentChatModel?.findProvider(setting.providers) is ProviderSetting.Google
  
@@ -927,7 +1020,7 @@ index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..ad1545519a73e52f9c908abf8cafbe85
          assistant.workspaceId?.let { workspaceId ->
              listOf(
                  WorkspaceCompletionProvider(
-@@ -341,7 +347,7 @@ private fun ChatPageContent(
+@@ -341,7 +349,7 @@ private fun ChatPageContent(
                      currentCwd = conversation.workspaceCwd,
                  )
              )
@@ -936,7 +1029,15 @@ index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..ad1545519a73e52f9c908abf8cafbe85
      }
  
      // 列表滚到标题栏下面时才显示胶囊背景，空页面或在顶部时按钮直接浮在背景上
-@@ -411,61 +417,65 @@ private fun ChatPageContent(
+@@ -401,6 +409,7 @@ private fun ChatPageContent(
+             },
+             bottomBar = {
+                 val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
++                val queueInsertion by vm.queueInsertion.collectAsStateWithLifecycle()
+                 val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
+                 val backgroundTasks by vm.backgroundTasks.collectAsStateWithLifecycle()
+                 var showBackgroundTasks by remember { mutableStateOf(false) }
+@@ -411,61 +420,74 @@ private fun ChatPageContent(
                          onDismiss = { showBackgroundTasks = false },
                      )
                  }
@@ -1002,6 +1103,8 @@ index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..ad1545519a73e52f9c908abf8cafbe85
 +                        onStopVoiceMode = vm.voiceSession::stop,
 +                        state = inputState,
 +                        messageQueue = messageQueue,
++                        queueInsertion = queueInsertion.copy(acceptsInsertion = queueInsertion.acceptsInsertion &&
++                            !conversation.isAwaitingToolApproval && sessionActivity == SessionActivity.Generating),
 +                        onRemoveQueuedMessage = vm::removeQueuedMessage,
 +                        onBeginEditQueuedMessage = vm::beginEditQueuedMessage,
 +                        onFinishEditQueuedMessage = vm::finishEditQueuedMessage,
@@ -1019,33 +1122,40 @@ index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..ad1545519a73e52f9c908abf8cafbe85
 +                        onCancelClick = {
 +                            vm.stopGeneration()
 +                        },
-+                        onSendClick = {
++                        onSendClick = { mode ->
 +                            if (currentChatModel == null) {
 +                                toaster.show("请先选择模型", type = ToastType.Error)
-+                                return@ChatInput
-+                            }
-+                            if (inputState.isEditing()) {
-+                                vm.handleMessageEdit(
-+                                    parts = inputState.getContents(),
-+                                    messageId = inputState.editingMessage!!,
-+                                )
++                                false
++                            } else if (inputState.isEditing()) {
++                                if (mode == QueueSendMode.Wait) {
++                                    vm.handleMessageEdit(parts = inputState.getContents(), messageId = inputState.editingMessage!!)
++                                    inputState.clearInput()
++                                    true
++                                } else false
 +                            } else {
-+                                chatScrollAnchor.anchorNextUserMessage(conversation.messageNodes)
-+                                if (!vm.handleMessageSend(inputState.getContents())) return@ChatInput
++                                val before = conversation.messageNodes
++                                val accepted = vm.handleMessageSend(inputState.getContents(), mode = mode)
++                                if (accepted) {
++                                    chatScrollAnchor.anchorNextUserMessage(before)
++                                    inputState.clearInput()
++                                }
++                                accepted
 +                            }
-+                            inputState.clearInput()
 +                        },
 +                        onLongSendClick = {
 +                            if (inputState.isEditing()) {
-+                                vm.handleMessageEdit(
-+                                    parts = inputState.getContents(),
-+                                    messageId = inputState.editingMessage!!,
-+                                )
++                                vm.handleMessageEdit(parts = inputState.getContents(), messageId = inputState.editingMessage!!)
++                                inputState.clearInput()
++                                true
 +                            } else {
-+                                chatScrollAnchor.anchorNextUserMessage(conversation.messageNodes)
-+                                if (!vm.handleMessageSend(content = inputState.getContents(), answer = false)) return@ChatInput
++                                val before = conversation.messageNodes
++                                val accepted = vm.handleMessageSend(content = inputState.getContents(), answer = false)
++                                if (accepted) {
++                                    chatScrollAnchor.anchorNextUserMessage(before)
++                                    inputState.clearInput()
++                                }
++                                accepted
 +                            }
-+                            inputState.clearInput()
 +                        },
 +                        onUpdateChatModel = vm::setChatModel,
 +                        onUpdateAssistant = vm::updateAssistant,
@@ -1058,10 +1168,16 @@ index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..ad1545519a73e52f9c908abf8cafbe85
              containerColor = Color.Transparent,
          ) { innerPadding ->
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
-index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..27c40e36452dc32c011c381298bfaaaa0f6debb8 100644
+index df32dd6..6c349e3 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
-@@ -58,7 +58,6 @@ import me.rerere.rikkahub.ui.hooks.ChatInputState
+@@ -53,12 +53,12 @@ import me.rerere.rikkahub.service.BackgroundShellTask
+ import me.rerere.rikkahub.service.ChatError
+ import me.rerere.rikkahub.service.ChatService
+ import me.rerere.rikkahub.service.SessionActivity
++import me.rerere.rikkahub.service.QueueSendMode
+ import me.rerere.rikkahub.IM_MODE_PREFERENCE
+ import me.rerere.rikkahub.ui.hooks.ChatInputState
  import me.rerere.rikkahub.ui.hooks.readBooleanPreference
  import me.rerere.rikkahub.ui.hooks.readStringPreference
  import me.rerere.rikkahub.ui.hooks.writeStringPreference
@@ -1069,7 +1185,7 @@ index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..27c40e36452dc32c011c381298bfaaaa
  import me.rerere.rikkahub.utils.UpdateChecker
  import me.rerere.rikkahub.web.ApiException
  import java.util.Locale
-@@ -75,7 +74,7 @@ class ChatVM(
+@@ -75,7 +75,7 @@ class ChatVM(
      private val settingsStore: SettingsStore,
      private val chatService: ChatService,
      val updateChecker: UpdateChecker,
@@ -1078,7 +1194,13 @@ index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..27c40e36452dc32c011c381298bfaaaa
      private val filesManager: FilesManager,
      private val favoriteRepository: FavoriteRepository,
      private val backgroundShellManager: BackgroundShellManager,
-@@ -260,7 +259,7 @@ class ChatVM(
+@@ -255,12 +255,13 @@ class ChatVM(
+     fun clearAllErrors() = chatService.clearErrors(_conversationId)
+ 
+     val messageQueue = chatService.getInboxFlow(_conversationId)
++    val queueInsertion = chatService.getQueueInsertionFlow(_conversationId)
+ 
+     fun removeQueuedMessage(id: Uuid) = chatService.removeInboxItem(_conversationId, id)
  
      fun beginEditQueuedMessage(id: Uuid) = chatService.beginEditQueuedMessage(_conversationId, id)
  
@@ -1087,7 +1209,7 @@ index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..27c40e36452dc32c011c381298bfaaaa
          chatService.finishEditQueuedMessage(_conversationId, id, parts)
  
      fun resumeMessageQueue() = chatService.resumeInbox(_conversationId)
-@@ -330,13 +329,8 @@ class ChatVM(
+@@ -330,13 +331,8 @@ class ChatVM(
          }
      }
  
@@ -1102,19 +1224,19 @@ index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..27c40e36452dc32c011c381298bfaaaa
  
      /**
       * 处理消息发送
-@@ -344,16 +338,16 @@ class ChatVM(
+@@ -344,16 +340,16 @@ class ChatVM(
       * @param content 消息内容
       * @param answer 是否触发消息生成，如果为false，则仅添加消息到消息列表中
       */
 -    fun handleMessageSend(content: List<UIMessagePart>,answer: Boolean = true) {
 -        if (content.isEmptyInputMessage()) return
 -        analytics.logEvent("ai_send_message", null)
-+    fun handleMessageSend(content: List<UIMessagePart>,answer: Boolean = true): Boolean {
++    fun handleMessageSend(content: List<UIMessagePart>, answer: Boolean = true, mode: QueueSendMode = QueueSendMode.Wait): Boolean {
 +        if (content.isEmptyInputMessage()) return false
 +        analytics?.logEvent("ai_send_message", null)
  
 -        chatService.sendMessage(_conversationId, content, answer)
-+        return chatService.sendMessage(_conversationId, content, answer)
++        return chatService.sendMessage(_conversationId, content, answer, mode)
      }
  
      fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid) {
@@ -1124,7 +1246,7 @@ index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..27c40e36452dc32c011c381298bfaaaa
  
          viewModelScope.launch {
              chatService.editMessage(_conversationId, messageId, parts)
-@@ -391,7 +385,7 @@ class ChatVM(
+@@ -391,7 +387,7 @@ class ChatVM(
      }
  
      fun regenerateAtMessage(message: UIMessage) {
@@ -1133,7 +1255,7 @@ index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..27c40e36452dc32c011c381298bfaaaa
          chatService.regenerateAtMessage(_conversationId, message.id)
      }
  
-@@ -400,7 +394,7 @@ class ChatVM(
+@@ -400,7 +396,7 @@ class ChatVM(
          approved: Boolean,
          reason: String = ""
      ) {
@@ -1142,7 +1264,7 @@ index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..27c40e36452dc32c011c381298bfaaaa
          chatService.handleToolApproval(_conversationId, toolCallId, approved, reason)
      }
  
-@@ -408,7 +402,7 @@ class ChatVM(
+@@ -408,7 +404,7 @@ class ChatVM(
          toolCallId: String,
          answer: String,
      ) {
@@ -1152,7 +1274,7 @@ index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..27c40e36452dc32c011c381298bfaaaa
      }
  
 diff --git a/app/src/main/res/values-zh/strings.xml b/app/src/main/res/values-zh/strings.xml
-index f3aaaab92da2f27f797ceba879233209622cf032..3e3c0974866e1bd8b0c9a9cb212d9c9551a5cc19 100644
+index f3aaaab..298030d 100644
 --- a/app/src/main/res/values-zh/strings.xml
 +++ b/app/src/main/res/values-zh/strings.xml
 @@ -664,6 +664,7 @@
@@ -1171,7 +1293,19 @@ index f3aaaab92da2f27f797ceba879233209622cf032..3e3c0974866e1bd8b0c9a9cb212d9c95
    <string name="update_card_downloading">正在下载，请在状态栏查看进度</string>
    <string name="update_card_new_version_found">发现新版本 %s</string>
    <string name="update_card_unknown_error">未知错误</string>
-@@ -1990,6 +1992,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+@@ -1315,6 +1317,11 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+   <string name="chat_page_queue_remove">撤销</string>
+   <string name="chat_page_queue_edit_title">编辑待发送消息</string>
+   <string name="chat_page_queue_paused_count">队列已暂停 · %1$d</string>
++  <string name="chat_page_queue_wait_mode">等待发送</string>
++  <string name="chat_page_queue_wait_detail">当前任务结束后发送。</string>
++  <string name="chat_page_queue_insert_mode">插队发送</string>
++  <string name="chat_page_queue_insert_detail">在当前任务的下一安全点加入此消息。若任务先结束，则按队列顺序等待发送。</string>
++  <string name="chat_page_queue_insert_unavailable">当前无法插队，已保留草稿。</string>
+   <string name="chat_page_queue_pending_count">待发送 · %1$d</string>
+   <string name="chat_page_voice_select_model">请先选择聊天模型</string>
+   <string name="chat_page_voice_finish_dictation">请先完成当前语音输入</string>
+@@ -1990,6 +1997,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
    <string name="workspace_detail_exit_selection">退出选择</string>
    <string name="workspace_detail_name_exists">已存在同名的文件或文件夹</string>
    <string name="chat_generation_provider_busy">提供商暂时繁忙</string>
@@ -1179,7 +1313,7 @@ index f3aaaab92da2f27f797ceba879233209622cf032..3e3c0974866e1bd8b0c9a9cb212d9c95
    <string name="setting_provider_page_continue_with_chatgpt">使用 ChatGPT 继续</string>
    <string name="setting_provider_page_chatgpt_other_account">使用其他 ChatGPT 账号</string>
    <string name="setting_provider_page_chatgpt_manage_usage">管理用量</string>
-@@ -2072,4 +2075,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+@@ -2072,4 +2080,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
    <string name="chat_message_link_opening">正在打开文件…</string>
    <string name="chat_message_link_open_failed">无法打开链接：%1$s</string>
    <string name="chat_message_link_no_workspace">当前会话没有绑定工作区，无法打开该文件</string>
@@ -1188,7 +1322,7 @@ index f3aaaab92da2f27f797ceba879233209622cf032..3e3c0974866e1bd8b0c9a9cb212d9c95
 +    <string name="chat_page_queue_edit_save_failed">无法保存此次修改。当前草稿已保留，请重试或取消。</string>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 124dce08eac3aefbc23cb5cb0aea1e740258c20b..74930b237073179ad2408adf9bbf33d51252a23b 100644
+index 124dce0..f033398 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -671,6 +671,7 @@
@@ -1207,7 +1341,19 @@ index 124dce08eac3aefbc23cb5cb0aea1e740258c20b..74930b237073179ad2408adf9bbf33d5
    <string name="update_card_downloading">Downloading, please check status bar for progress</string>
    <string name="update_card_new_version_found">New version found %s</string>
    <string name="update_card_unknown_error">Unknown error</string>
-@@ -1988,6 +1990,7 @@
+@@ -1346,6 +1348,11 @@
+   <string name="chat_page_queue_remove">Remove</string>
+   <string name="chat_page_queue_edit_title">Edit queued message</string>
+   <string name="chat_page_queue_paused_count">Queue paused · %1$d</string>
++  <string name="chat_page_queue_wait_mode">Wait to send</string>
++  <string name="chat_page_queue_wait_detail">Send after the current task ends.</string>
++  <string name="chat_page_queue_insert_mode">Insert at next safe point</string>
++  <string name="chat_page_queue_insert_detail">Continue the current task with this input at its next safe point. If it ends first, wait in order.</string>
++  <string name="chat_page_queue_insert_unavailable">Insertion is unavailable now. Your draft is kept.</string>
+   <string name="chat_page_queue_pending_count">Queued · %1$d</string>
+   <string name="assistant_page_time_reminder_interval">Time reminder interval</string>
+   <string name="assistant_page_time_reminder_interval_label">Interval (minutes)</string>
+@@ -1988,6 +1995,7 @@
    <string name="workspace_detail_exit_selection">Exit selection</string>
    <string name="workspace_detail_name_exists">A file or folder with this name already exists</string>
    <string name="chat_generation_provider_busy">Provider is temporarily busy</string>
@@ -1215,7 +1361,7 @@ index 124dce08eac3aefbc23cb5cb0aea1e740258c20b..74930b237073179ad2408adf9bbf33d5
    <string name="setting_provider_page_continue_with_chatgpt">Continue with ChatGPT</string>
    <string name="setting_provider_page_chatgpt_other_account">Use a different ChatGPT account</string>
    <string name="setting_provider_page_chatgpt_manage_usage">Manage usage</string>
-@@ -2070,4 +2073,7 @@
+@@ -2070,4 +2078,7 @@
    <string name="chat_message_link_opening">Opening file…</string>
    <string name="chat_message_link_open_failed">Couldn’t open link: %1$s</string>
    <string name="chat_message_link_no_workspace">This conversation has no workspace, so the file cannot be opened</string>

@@ -58,8 +58,12 @@ class TurnDispatch private constructor(
         runDirect: Boolean,
         sourceUserMessageId: Uuid? = null,
         previousReceipt: DirectPluginReceipt? = null,
+        // A queued input supplies its existing committed-history/owner guard.
+        // Ordinary callers keep their original preparation behavior.
+        verifyInput: () -> Unit = {},
         load: suspend (String) -> String,
     ): TurnPayload {
+        verifyInput()
         val entries=plan?.entries(Kind.CHAT_TOOL).orEmpty().filter { it.owner in forcedPlugins }
         val missing=forcedPlugins-entries.map { it.owner }.toSet()
         require(missing.isEmpty()) { "Plugin unavailable: ${missing.joinToString()}" }
@@ -80,7 +84,12 @@ class TurnDispatch private constructor(
             require(remaining>=0) { "Selected extensions exceed context allowance" }
             notes.add(buildJsonObject { put("type",type);put("id",id);put("content",text) })
         }
-        for (id in forcedSkills) add("skill",id,load(id))
+        for (id in forcedSkills) {
+            verifyInput()
+            val text = load(id)
+            verifyInput()
+            add("skill",id,text)
+        }
         val completed=mutableSetOf<String>()
         val directResults=mutableListOf<DirectPluginResult>()
         val previous = previousReceipt?.takeIf {
@@ -107,6 +116,10 @@ class TurnDispatch private constructor(
             if (entry.spec.invocation==Invocation.LOAD) continue
             require(input.isNotBlank()) { "Input required: $owner" }
             val arg=buildJsonObject { put("input",input) }
+            // A preceding skill/action may have suspended. Admit the next action
+            // only while the same committed input is still current. A previously
+            // admitted operation retains its existing outcome/exception semantics.
+            verifyInput()
             val result=checkNotNull(plan).run(entry,arg.toString())
             check(result is Outcome.Success) { "Plugin $owner: ${(result as Outcome.Failure).reason}" }
             val parsed=Json.parseToJsonElement(result.json)
@@ -114,7 +127,9 @@ class TurnDispatch private constructor(
             check(parsed!=JsonNull) { "Plugin returned no result: $owner" }
             add("result",owner,result.json);completed.add(entry.id)
             directResults.add(DirectPluginResult(owner,entry.id,result.json))
+            verifyInput()
         }
+        verifyInput()
         val requested=plan?.tools(emptySet()).orEmpty().filter { it.entry.owner in forcedPlugins && it.entry.id !in completed }
         requested.forEach { add("tool",it.entry.owner,it.wireName) }
         val initial=if(runDirect) forcedPlugins.mapNotNull { owner ->
@@ -129,6 +144,7 @@ class TurnDispatch private constructor(
         } else emptyList()
         val receipt = sourceUserMessageId?.takeIf { directResults.isNotEmpty() }
             ?.let { DirectPluginReceipt(it, directResults.toList()) }
+        verifyInput()
         return TurnPayload(notes.toList(),completed.toSet(),initial,receipt)
     }
 }

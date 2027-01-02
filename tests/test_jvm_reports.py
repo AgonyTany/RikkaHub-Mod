@@ -23,6 +23,37 @@ def split_identity(identity):
     match=re.fullmatch(r'([a-z]\w*(?:\.[a-z]\w*)*\.[A-Z]\w*Test)\.(.+)',identity)
     if match is None: raise ValueError(identity)
     return match.groups()
+TASK2_QUEUE_IDENTITIES = {
+    'me.rerere.ai.agent.AgentLoopTest.approval continuation with zero model allowance settles authorized fake tools only',
+    'me.rerere.ai.agent.AgentLoopTest.queued input cannot yield during approval or after the step cap',
+    'me.rerere.ai.agent.AgentLoopTest.queued input waits for whole benign tool batch and keeps results on continuation',
+    'me.rerere.ai.agent.AgentLoopTest.queued input yields only after full response before a second request',
+    'me.rerere.ai.agent.AgentLoopTest.queued input yields with original compression action after settled tools',
+    'me.rerere.ai.agent.AgentLoopTest.resumed settled tool reply may yield without a new model step',
+    'me.rerere.ai.provider.providers.QueuedInputRequestOrderingTest.chatCompletionsKeepsTwoToolResultsBeforeRealUser',
+    'me.rerere.ai.provider.providers.QueuedInputRequestOrderingTest.claudeAndGoogleKeepToolOutputAndInsertedUserContentInOrder',
+    'me.rerere.ai.provider.providers.QueuedInputRequestOrderingTest.responsesAndInteractionsKeepResultsBeforeNewUser',
+    'me.rerere.mod.GuardedTurnPreparationTest.changedInputDuringFirstAdmittedInertCallbackStopsBeforeNextBoundary',
+    'me.rerere.mod.GuardedTurnPreparationTest.changedInputDuringSuspendedLocalFixtureStopsBeforeSecondPreparation',
+    'me.rerere.mod.GuardedTurnPreparationTest.unchangedPreparationPreservesLiteralResultsAndDefaultOrdinaryCall',
+    'me.rerere.rikkahub.service.DurableInboxTest.editingInsertionHeadBlocksLaterMatchingButNeverChangesTarget',
+    'me.rerere.rikkahub.service.DurableInboxTest.insertionClaimAndModeArePersistedBeforeAcceptanceAndSurviveWriteFailure',
+    'me.rerere.rikkahub.service.DurableInboxTest.insertionOvertakesOnlyWaitAndKeepsSameTokenSubmissionOrder',
+    'me.rerere.rikkahub.service.DurableInboxTest.legacyJournalDefaultsToWaitAndInsertionRequiresOrdinaryReplyInput',
+    'me.rerere.rikkahub.service.DurableInboxTest.restoredInsertionRemainsPausedAndFallsBackToOrdinaryFifoForNewToken',
+    'me.rerere.rikkahub.service.QueueInsertionSessionTest.actualPreparationRejectsBranchChangeBeforeNewActionWithoutRetryingInput',
+    'me.rerere.rikkahub.service.QueueInsertionSessionTest.actualPreparationStartsOnceOnlyAfterDurableNewUserAndChecksLiveHistory',
+    'me.rerere.rikkahub.service.QueueInsertionSessionTest.budgetAndOldTokenCannotBeReusedByReplacement',
+    'me.rerere.rikkahub.service.QueueInsertionSessionTest.changedEarlierSelectedMessagePreventsClaimEvenWithSameReplyTail',
+    'me.rerere.rikkahub.service.QueueInsertionSessionTest.committedInsertionWithAckFailureNeverExposesEditableCopyOrNewRequest',
+    'me.rerere.rikkahub.service.QueueInsertionSessionTest.exactCompressionCheckpointKeepsOldResultsOutsideFreshUserInput',
+    'me.rerere.rikkahub.service.QueueInsertionSessionTest.historyChangeDuringWriteKeepsAcceptedReceiptButCannotStartFreshContext',
+    'me.rerere.rikkahub.service.QueueInsertionSessionTest.oneActiveOwnerDurablyInsertsNewUserAfterCompletedReplyWithoutTakingWait',
+    'me.rerere.rikkahub.service.QueueInsertionSessionTest.parkedApprovalKeepsTokenAndBudgetAcrossActualSuccessorOnly',
+    'me.rerere.rikkahub.service.QueueInsertionSessionTest.precommitFailurePreservesCompletedHistoryAndUnwrittenInputForExplicitRecovery',
+    'me.rerere.rikkahub.service.QueueInsertionSessionTest.stoppingAfterClaimNeverStartsAnotherRequestButSettlesOneReceipt',
+}
+
 class JvmReportsTest(unittest.TestCase):
     def fixture(self, root):
         for module,folder in FOLDERS.items():
@@ -39,8 +70,10 @@ class JvmReportsTest(unittest.TestCase):
         return subprocess.run([sys.executable,str(GATE),str(root)],capture_output=True,text=True)
 
     def test_exact_original_and_new_regression_counts(self):
-        self.assertEqual({k:len(v) for k,v in REQUIRED.items()}, {'plugin-api': 2, 'plugin-core': 9, 'plugin-runtime': 33, 'host': 122, 'restore-journal': 731, 'common': 15, 'speech': 55, 'ai': 391, 'search': 115, 'oauth': 27, 'mediagen': 55, 'ui': 7, 'terminal': 144, 'document': 12, 'workspace': 82})
-        self.assertEqual(sum(map(len,REQUIRED.values())), 1800)
+        self.assertEqual({k:len(v) for k,v in REQUIRED.items()}, {'plugin-api': 2, 'plugin-core': 9, 'plugin-runtime': 33, 'host': 125, 'restore-journal': 747, 'common': 15, 'speech': 55, 'ai': 400, 'search': 115, 'oauth': 27, 'mediagen': 55, 'ui': 7, 'terminal': 144, 'document': 12, 'workspace': 82})
+        self.assertEqual(sum(map(len,REQUIRED.values())), 1828)
+        self.assertEqual(len(TASK2_QUEUE_IDENTITIES), 28)
+        self.assertTrue(TASK2_QUEUE_IDENTITIES <= set(i for group in REQUIRED.values() for i in group))
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);self.fixture(root)
             result=self.checked(root)
@@ -383,6 +416,7 @@ class JvmReportsTest(unittest.TestCase):
                     'me.rerere.rikkahub.service.DurableInboxRevisionTest',
                     'me.rerere.rikkahub.service.DurableInboxSessionTest',
                     'me.rerere.rikkahub.service.DurableInboxTest',
+                    'me.rerere.rikkahub.service.QueueInsertionSessionTest',
                     'me.rerere.rikkahub.service.QueuedAttachmentCleanupTest',
                     'me.rerere.rikkahub.service.QueuedEditSaveTest',
                     'me.rerere.rikkahub.ui.floating.FloatingChatUiStateTest',
@@ -757,7 +791,9 @@ class ExampleParameterizedTest {
             "me.rerere.workspace.ssh.SshOrdinaryDirectoryRoundTripTest": 1,
             "me.rerere.workspace.ssh.SshWorkspaceBackendTest": 20
         }
-        added = sorted(i for group in REQUIRED.values() for i in group if split_identity(i)[0] in added_owners)
+        # Preserve the exact historical B5 cohort; later ordinary methods are separately required above.
+        added = sorted(i for group in REQUIRED.values() for i in group
+                       if split_identity(i)[0] in added_owners and i not in TASK2_QUEUE_IDENTITIES)
         self.assertEqual(added_owners,{owner:sum(split_identity(i)[0]==owner for i in added) for owner in added_owners})
         self.assertEqual(306,len(added))
         self.assertEqual('439baa49946fe7f31eda3ba3b3abce3997392e0912ca31b1c211ac48d4722017',hashlib.sha256(('\n'.join(added)+'\n').encode()).hexdigest())
