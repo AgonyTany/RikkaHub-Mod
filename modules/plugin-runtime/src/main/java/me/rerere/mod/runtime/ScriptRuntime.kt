@@ -23,6 +23,7 @@ class ScriptRuntime internal constructor(
     )
     private class Session(val spec: PluginManifest,val who: Identity,val scripts: Map<String,String>) : Binding {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val nativeEnd = Job()
         @Volatile var failures = 0
     }
     private val live = ConcurrentHashMap<String,Session>()
@@ -77,7 +78,11 @@ class ScriptRuntime internal constructor(
                 override fun start(context: PluginContext) {
                     val entries=load()
                     val session = Session(spec, who, entries)
-                    context.onDispose { live.remove(spec.id,session);session.scope.cancel() }
+                    context.onDispose {
+                        live.remove(spec.id,session)
+                        session.nativeEnd.cancel()
+                        session.scope.cancel()
+                    }
                     check(live.putIfAbsent(spec.id,session) == null)
                     entries.keys.forEach { context.register(it,session) }
                 }
@@ -87,6 +92,12 @@ class ScriptRuntime internal constructor(
     }
 
     internal fun identity(entry: Registration): Identity? = live[entry.owner]?.takeIf { registry.owns(entry,it) }?.who
+
+    internal fun nativeLifetime(entry:Registration,caller:Identity,revision:Long):NativeLifetime? {
+        val session = live[entry.owner]?.takeIf { registry.owns(entry,it) && it.who==caller } ?: return null
+        val policy = permissions.lifetime(revision) ?: return null
+        return NativeLifetime(session.nativeEnd,policy)
+    }
 
     /** Read the exact declaration identity of this registered contribution without executing it. */
     fun approvalVersion(entry: Registration): ApprovalVersion? =

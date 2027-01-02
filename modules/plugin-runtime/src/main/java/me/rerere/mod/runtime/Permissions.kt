@@ -1,6 +1,7 @@
 package me.rerere.mod.runtime
 
 import android.util.AtomicFile
+import kotlinx.coroutines.Job
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.*
@@ -157,20 +158,28 @@ class PermissionEngine(private val store: PolicyStore) {
         closed()
     }
     private var epoch = 0L
+    private var epochEnd = Job()
     private fun encode(p: Policy) = storedJson.encodeToString(Policy.serializer(),p)
     @Synchronized fun snapshot() = parse(encode(rules))
     @Synchronized fun isHealthy()=healthy
-    @Synchronized private fun persist(next:Policy) {
+    /** Called under the engine monitor. A failed persistence never ends an epoch. */
+    private fun persist(next:Policy):Job {
         val text=encode(next)
         val copy=parse(text)
         store.save(text)
         rules=copy
         healthy=true
+        val previous=epochEnd
+        epochEnd=Job()
         epoch++
+        return previous
     }
-    @Synchronized fun replace(next: Policy) {
-        check(healthy) { "Recover unavailable plugin policy explicitly" }
-        persist(next)
+    fun replace(next: Policy) {
+        val ended=synchronized(this) {
+            check(healthy) { "Recover unavailable plugin policy explicitly" }
+            persist(next)
+        }
+        ended.cancel()
     }
     @Synchronized fun beginEdit(subject: Identity?): PermissionEdit {
         check(healthy) { "Recover unavailable plugin policy explicitly" }
@@ -178,19 +187,26 @@ class PermissionEngine(private val store: PolicyStore) {
         val rule=if(subject==null) Rule(current.mode,current.defaults) else current.plugins[subject.key] ?: Rule()
         return PermissionEdit(this,epoch,subject,rule)
     }
-    @Synchronized fun applyEdit(edit:PermissionEdit,rule:Rule) {
-        if(!healthy || edit.engine!==this || edit.revision!=epoch) throw PermissionEditConflict()
-        val subject=edit.subject
-        val next=if(subject==null) rules.copy(mode=checkNotNull(rule.mode),defaults=rule.choices)
-            else rules.copy(plugins=rules.plugins+(subject.key to rule))
-        persist(next)
+    fun applyEdit(edit:PermissionEdit,rule:Rule) {
+        val ended=synchronized(this) {
+            if(!healthy || edit.engine!==this || edit.revision!=epoch) throw PermissionEditConflict()
+            val subject=edit.subject
+            val next=if(subject==null) rules.copy(mode=checkNotNull(rule.mode),defaults=rule.choices)
+                else rules.copy(plugins=rules.plugins+(subject.key to rule))
+            persist(next)
+        }
+        ended.cancel()
     }
     /** Explicit recovery never restores old grants or automatically approves script execution. */
-    @Synchronized fun recover() {
-        check(!healthy)
-        persist(Policy(defaults=mapOf(Access.RUN.key to Choice.ASK,Access.STORE.key to Choice.ASK)))
+    fun recover() {
+        val ended=synchronized(this) {
+            check(!healthy)
+            persist(Policy(defaults=mapOf(Access.RUN.key to Choice.ASK,Access.STORE.key to Choice.ASK)))
+        }
+        ended.cancel()
     }
     @Synchronized internal fun revision() = epoch
+    @Synchronized internal fun lifetime(revision:Long):Job? = epochEnd.takeIf { revision==epoch }
     @Synchronized fun decide(subject: Identity, manifest: PluginManifest, key: String): Choice {
         if (!healthy || subject.id != manifest.id || key !in manifest.permissions) return Choice.DENY
         val access = Access.entries.singleOrNull { it.key == key } ?: return Choice.DENY

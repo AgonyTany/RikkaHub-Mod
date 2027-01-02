@@ -1,11 +1,11 @@
 package me.rerere.mod.runtime
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import me.rerere.mod.plugins.*
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** Narrow, typed ports. A script never supplies its identity, workspace or approval callback. */
 enum class Port(val access: Access) {
@@ -39,6 +39,42 @@ data class CallScope(val assistant: String, val conversation: String, val worksp
 data class NativeCall(val caller: Identity, val scope: CallScope, val body: String, val valid:()->Boolean = {false})
 fun interface NativeAdapter { suspend fun call(request: NativeCall): String }
 
+/** The exact session and policy epoch own this operation in addition to its caller. */
+internal class NativeLifetime(private val session:Job, private val policy:Job) {
+    val active: Boolean get() = session.isActive && policy.isActive
+    private class Ended : CancellationException("Native operation lifetime ended")
+
+    suspend fun run(block:suspend ()->Outcome):Outcome = supervisorScope {
+        val cause = Ended()
+        // Keep the original caller context. Do not start until both end signals
+        // are attached; neither signal is a permission or an approval.
+        val task = async(start=CoroutineStart.LAZY) {
+            if (active) block() else failure(Fault.INACTIVE)
+        }
+        val links = mutableListOf<DisposableHandle>()
+        fun bind(signal:Job) = signal.invokeOnCompletion {
+            // A lifecycle callback can run inside registry/library transactions.
+            // Marking the signal inactive is synchronous, but adapter cancellation
+            // and its cleanup must never execute inline under those locks.
+            Dispatchers.Default.dispatch(EmptyCoroutineContext,Runnable { task.cancel(cause) })
+        }
+        try {
+            links += bind(session)
+            links += bind(policy)
+            if (active) task.await() else failure(Fault.INACTIVE)
+        } catch (e:CancellationException) {
+            currentCoroutineContext().ensureActive()
+            // Only this lifetime's own cancellation changes the result. Preserve
+            // caller/adapter cancellations and the original timeout/worker paths.
+            if (generateSequence<Throwable>(e) { it.cause }.take(16).any { it === cause })
+                failure(Fault.INACTIVE) else throw e
+        } finally {
+            links.forEach { it.dispose() }
+            withContext(NonCancellable) { task.cancelAndJoin() }
+        }
+    }
+}
+
 /** One bridge per host operation. Expose only explicitly bound ports to this run. */
 class NativeBridge(
     private val runtime: ScriptRuntime,
@@ -62,15 +98,21 @@ class NativeBridge(
         return try {
             val rev = runtime.permissions.revision()
             val required = requiredNativeAccess(port, body)
-            if (!runtime.allowed(entry,required,approval)) return failure(Fault.DENIED)
-            if (runtime.identity(entry) != caller || runtime.permissions.revision() != rev) return failure(Fault.INACTIVE)
-            val limit=if(port in setOf(Port.TERMINAL,Port.FILE_WRITE,Port.FILE_READ)) 75000L else 15000L
-            val value = withTimeoutOrNull(limit) { adapter.call(NativeCall(caller,scope,body) {
-                runtime.identity(entry)==caller && runtime.permissions.revision()==rev
-            }) }
-                ?: return failure(Fault.TIMEOUT)
-            if (runtime.identity(entry) != caller || runtime.permissions.revision() != rev) return failure(Fault.INACTIVE)
-            if (value.length > MAX_OUTPUT) failure(Fault.TOO_LARGE) else Outcome.Success(value)
+            val lifetime = runtime.nativeLifetime(entry,caller,rev) ?: return failure(Fault.INACTIVE)
+            fun current() = lifetime.active && runtime.identity(entry)==caller && runtime.permissions.revision()==rev
+            val result = lifetime.run {
+                if (!runtime.allowed(entry,required,approval)) return@run failure(Fault.DENIED)
+                if (!current()) return@run failure(Fault.INACTIVE)
+                val limit=if(port in setOf(Port.TERMINAL,Port.FILE_WRITE,Port.FILE_READ)) 75000L else 15000L
+                withTimeoutOrNull(limit) {
+                    if (!current()) return@withTimeoutOrNull failure(Fault.INACTIVE)
+                    val value = adapter.call(NativeCall(caller,scope,body) { current() })
+                    if (!current()) failure(Fault.INACTIVE)
+                    else if (value.length > MAX_OUTPUT) failure(Fault.TOO_LARGE) else Outcome.Success(value)
+                } ?: failure(Fault.TIMEOUT)
+            }
+            // A completion can race with lifecycle changes before the caller resumes.
+            if (result is Outcome.Success && !current()) failure(Fault.INACTIVE) else result
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failure(Fault.WORKER) }
         finally { executing.remove(key) }

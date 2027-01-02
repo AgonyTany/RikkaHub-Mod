@@ -43,7 +43,11 @@
     "me.rerere.mod.runtime.NativeSkillMetadataClassificationTest.ordinaryOriginMetadataPreservesLocalAbsenceAndConfiguredServerLabel",
     "me.rerere.mod.runtime.StoredScriptRuntimeTest.ordinaryDisablePreservesUnrelatedWorkAndDrainsOwnSession",
     "me.rerere.mod.runtime.StoredScriptRuntimeTest.ordinaryReloadFailureLeavesUnrelatedGenerationAndCanRetry",
-    "me.rerere.mod.runtime.StoredScriptRuntimeTest.storedDefinitionReloadsOnlyForNewActiveGeneration"
+    "me.rerere.mod.runtime.StoredScriptRuntimeTest.storedDefinitionReloadsOnlyForNewActiveGeneration",
+    "me.rerere.mod.runtime.NativeLifetimeTest.callerAndLocalAdapterCancellationStayDistinctAndOriginalContextSurvives",
+    "me.rerere.mod.runtime.NativeLifetimeTest.ordinaryTimeoutAndWorkerFailureRetainTheirOriginalCategories",
+    "me.rerere.mod.runtime.NativeLifetimeTest.ownerDisposeCancelsOnlyItsAdmittedWaitAndDrainsOffManagementThread",
+    "me.rerere.mod.runtime.NativeLifetimeTest.successfulMetadataRevisionEndsAdmittedWaitButFailedPersistenceDoesNot"
   ],
   "host": [
     "me.rerere.mod.ArchiveImportTest.recoveryAndOrdinaryAgree",
