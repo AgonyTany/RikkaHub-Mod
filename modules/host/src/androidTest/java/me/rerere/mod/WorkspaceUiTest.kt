@@ -37,18 +37,35 @@ class WorkspaceUiTest {
                 writes.incrementAndGet();listOf(UIMessagePart.Text("ok"))
             })
             val tool=ChatExtensions.appendTools(plan,listOf(writer),route=route).last()
-            fun execute(accept:Boolean, before:()->Unit={}) : Boolean {
+            fun startApproval(): Deferred<Boolean> {
                 val task=work.async { runCatching { tool.execute(buildJsonObject { put("input","example") }) }.isSuccess }
                 ui.waitUntil(12000) { PluginApprovals.open.value?.operation!=null }
                 assertTrue(PluginApprovals.open.value!!.operation!!.contains(route.label))
+                return task
+            }
+            fun finish(task:Deferred<Boolean>) = runBlocking { withTimeout(5000L) { task.await() } }
+            fun execute(accept:Boolean, before:()->Unit={}) : Boolean {
+                val task=startApproval()
                 before()
                 ui.onNodeWithText(app.getString(if(accept) R.string.mod_once else R.string.mod_cancel)).performClick()
-                return runBlocking { withTimeout(5000L) { task.await() } }
+                return finish(task)
             }
             assertFalse(execute(false));assertEquals(0,writes.get())
             assertTrue(execute(true));assertEquals(1,writes.get())
             assertFalse(execute(true){ ready.set(false) });ready.set(true)
-            assertFalse(execute(true){PluginHost.registry.disable(who.id)})
+            // An already displayed approval belongs to the current plugin lifetime.
+            // Disabling the owner must terminate it without requiring a stale click.
+            val pending=startApproval()
+            val question=checkNotNull(PluginApprovals.open.value)
+            ui.onNodeWithText(app.getString(R.string.mod_once)).assertIsDisplayed()
+            assertFalse(question.answer.isCompleted)
+            PluginHost.registry.disable(who.id)
+            assertFalse(finish(pending))
+            assertNull(PluginApprovals.open.value)
+            assertFalse(question.answer.isCompleted)
+            ui.waitForIdle()
+            ui.onNodeWithText(app.getString(R.string.mod_once)).assertDoesNotExist()
+            ui.onNodeWithText(app.getString(R.string.mod_cancel)).assertDoesNotExist()
             assertEquals(1,writes.get())
         } finally {
             work.cancel();PluginHost.registry.uninstall(who.id);rt.permissions.replace(saved)

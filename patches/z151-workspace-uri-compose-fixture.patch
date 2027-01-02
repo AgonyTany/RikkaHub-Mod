@@ -1,0 +1,31 @@
+diff --git a/app/src/androidTest/java/me/rerere/rikkahub/ui/components/message/WorkspaceUriHandlerTest.kt b/app/src/androidTest/java/me/rerere/rikkahub/ui/components/message/WorkspaceUriHandlerTest.kt
+index 06672eddd9ba5f4d672b7cc75717ebdf93937b07..6d5d97209a666d990099bd7e282b9d633e40184c 100644
+--- a/app/src/androidTest/java/me/rerere/rikkahub/ui/components/message/WorkspaceUriHandlerTest.kt
++++ b/app/src/androidTest/java/me/rerere/rikkahub/ui/components/message/WorkspaceUriHandlerTest.kt
+@@ -15,7 +15,7 @@ import androidx.compose.ui.platform.UriHandler
+ import androidx.compose.ui.test.ExperimentalTestApi
+ import androidx.compose.ui.test.captureToImage
+ import androidx.compose.ui.test.hasText
+-import androidx.compose.ui.test.junit4.createComposeRule
++import androidx.compose.ui.test.junit4.v2.createComposeRule
+ import androidx.compose.ui.test.onNodeWithContentDescription
+ import androidx.compose.ui.test.onNodeWithText
+ import androidx.compose.ui.test.performClick
+@@ -45,6 +45,7 @@ import org.junit.runner.RunWith
+ import org.koin.core.context.GlobalContext
+ import java.io.ByteArrayOutputStream
+ import java.util.concurrent.CopyOnWriteArrayList
++import kotlin.coroutines.EmptyCoroutineContext
+ import kotlin.uuid.Uuid
+ import androidx.compose.ui.graphics.Color as ComposeColor
+
+@@ -53,7 +54,8 @@ import androidx.compose.ui.graphics.Color as ComposeColor
+ @RunWith(AndroidJUnit4::class)
+ class WorkspaceUriHandlerTest {
+     @get:Rule
+-    val compose = createComposeRule()
++    // Queue composition effects on the test UI owner after asynchronous file IO.
++    val compose = createComposeRule(effectContext = EmptyCoroutineContext)
+
+     private val repository: WorkspaceRepository = GlobalContext.get().get()
+     private val targetContext: Context = InstrumentationRegistry.getInstrumentation().targetContext
