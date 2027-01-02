@@ -186,7 +186,11 @@
     "ai/src/test/java/me/rerere/ai/provider/providers/claude/ClaudeSyntheticProtocolInvariantTest.kt",
     "ai/src/test/java/me/rerere/ai/provider/providers/google/GoogleSyntheticProtocolInvariantTest.kt",
     "ai/src/test/java/me/rerere/ai/provider/providers/openai/ChatCompletionsSyntheticProtocolInvariantTest.kt",
-    "ai/src/test/java/me/rerere/ai/provider/providers/openai/ResponseSyntheticProtocolInvariantTest.kt"
+    "ai/src/test/java/me/rerere/ai/provider/providers/openai/ResponseSyntheticProtocolInvariantTest.kt",
+    "ai/src/test/java/me/rerere/ai/agent/InferenceRateLimitAgentTest.kt",
+    "ai/src/test/java/me/rerere/ai/agent/InferenceRateLimitRetryTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/openai/InferenceAdmissionDecoderTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/openai/InferenceRejectionTransportTest.kt"
   ],
   "search": [
     "search/src/test/java/me/rerere/search/AnySearchServiceTest.kt",

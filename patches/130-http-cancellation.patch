@@ -811,7 +811,7 @@ index deb359467afbb220cc4b42b09e88addf09f8ac23..c1f26ae9137308bf4e65f1be5e73a747
          }
  
 diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt b/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt
-index 7d198a26cccb4f5ba33cab16c1d215e981818742..349e6dc862af44fc5e15b432c82461b33be1d36b 100644
+index 7d198a26cccb4f5ba33cab16c1d215e981818742..467848d2afc391307a8d280f668875d59e64a540 100644
 --- a/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt
 +++ b/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt
 @@ -39,6 +39,7 @@ import me.rerere.ai.provider.TextGenerationResult
@@ -822,8 +822,15 @@ index 7d198a26cccb4f5ba33cab16c1d215e981818742..349e6dc862af44fc5e15b432c82461b3
  import me.rerere.ai.registry.ModelRegistry
  import me.rerere.ai.ui.OpenRouterReasoningMetadata
  import me.rerere.ai.ui.StreamChunk
-@@ -59,7 +60,7 @@ import me.rerere.ai.util.mergeCustomHeaders
+@@ -57,9 +58,14 @@ import me.rerere.ai.util.logResponseContent
+ import me.rerere.ai.util.mergeCustomBody
+ import me.rerere.ai.util.mergeCustomHeaders
  import me.rerere.ai.util.sseFailure
++import me.rerere.ai.util.standaloneJsonInferenceError
++import me.rerere.ai.util.isStandaloneJsonResponse
++import me.rerere.ai.util.InferenceAdmissionTracker
++import me.rerere.ai.util.InferenceErrorProtocol
++import me.rerere.ai.util.nextTextKey
  import me.rerere.ai.util.toHttpException
  import me.rerere.ai.util.toJsonRequestBody
 -import me.rerere.common.http.await
@@ -831,7 +838,24 @@ index 7d198a26cccb4f5ba33cab16c1d215e981818742..349e6dc862af44fc5e15b432c82461b3
  import me.rerere.common.http.jsonArrayOrNull
  import me.rerere.common.http.jsonObjectOrNull
  import me.rerere.common.http.jsonPrimitiveOrNull
-@@ -104,13 +105,13 @@ class ChatCompletionsAPI(
+@@ -90,13 +96,14 @@ class ChatCompletionsAPI(
+                 providerSetting = providerSetting
+             )
+ 
++        val route = "${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}"
+         val request = Request.Builder()
+-            .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
++            .url(route)
+             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
+             .post(requestBody.toJsonRequestBody())
+             .addHeader(
+                 "Authorization",
+-                "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}"
++                "Bearer ${keyRoulette.nextTextKey(providerSetting.apiKey, providerSetting.id.toString(), route, params.retryCredentialAffinity)}"
+             )
+             .configureReferHeaders(providerSetting.baseUrl)
+             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
+@@ -104,14 +111,19 @@ class ChatCompletionsAPI(
  
          logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
  
@@ -839,19 +863,79 @@ index 7d198a26cccb4f5ba33cab16c1d215e981818742..349e6dc862af44fc5e15b432c82461b3
 -        if (!response.isSuccessful) {
 -            val body = response.body.string()
 -            throw response.toHttpException(body, "Failed to get response: ${response.code} $body")
-+        val bodyStr = client.newCall(request).awaitConsumed { response ->
++        val (bodyStr, checkJsonRejection) = client.newCall(request).awaitConsumed { response ->
++            val verifiedIdentity = params.retryCredentialAffinity?.matchesResponse(request, response) == true
 +            if (!response.isSuccessful) {
 +                val body = response.body.string()
-+                throw response.toHttpException(body, "Failed to get response: ${response.code} $body")
++                throw response.toHttpException(body, "Failed to get response: ${response.code} $body").also {
++                    if (!verifiedIdentity) it.clearInferenceLimitRejection()
++                }
 +            }
-+            response.body?.string() ?: ""
++            val body = response.body?.string() ?: ""
++            body to (verifiedIdentity && response.isStandaloneJsonResponse())
          }
 -
 -        val bodyStr = response.body?.string() ?: ""
          val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
++        if (checkJsonRejection) standaloneJsonInferenceError(bodyJson)?.let { throw it }
  
          // 从 JsonObject 中提取必要的信息
-@@ -201,8 +202,12 @@ class ChatCompletionsAPI(
+         val id = bodyJson["id"]?.jsonPrimitive?.contentOrNull ?: ""
+@@ -146,13 +158,14 @@ class ChatCompletionsAPI(
+             stream = true,
+         )
+ 
++        val route = "${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}"
+         val request = Request.Builder()
+-            .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
++            .url(route)
+             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
+             .post(requestBody.toJsonRequestBody())
+             .addHeader(
+                 "Authorization",
+-                "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}"
++                "Bearer ${keyRoulette.nextTextKey(providerSetting.apiKey, providerSetting.id.toString(), route, params.retryCredentialAffinity)}"
+             )
+             .addHeader("Content-Type", "application/json")
+             .configureReferHeaders(providerSetting.baseUrl)
+@@ -165,6 +178,7 @@ class ChatCompletionsAPI(
+         // println(client.newCall(request).await().body?.string())
+ 
+         val decoder = ChatCompletionsStreamDecoder()
++        val admission = InferenceAdmissionTracker(InferenceErrorProtocol.CHAT_COMPLETIONS, request, params.retryCredentialAffinity)
+ 
+         fun sendChunks(chunks: Iterable<StreamChunk>) {
+             chunks.forEach { chunk ->
+@@ -175,6 +189,10 @@ class ChatCompletionsAPI(
+         }
+ 
+         val listener = object : EventSourceListener() {
++            override fun onOpen(eventSource: EventSource, response: Response) {
++                admission.onOpen(response)
++            }
++
+             override fun onEvent(
+                 eventSource: EventSource,
+                 id: String?,
+@@ -183,7 +201,9 @@ class ChatCompletionsAPI(
+             ) {
+                 logResponseContent(TAG) { "onEvent: $data" }
+                 try {
+-                    val result = decoder.accept(SseEvent(id = id, event = type, data = data))
++                    val result = admission.decodeFrame(data, type, id) {
++                        decoder.accept(SseEvent(id = id, event = type, data = data))
++                    }
+                     sendChunks(result.chunks)
+                     if (result.completed) close()
+                 } catch (e: Throwable) {
+@@ -195,14 +215,18 @@ class ChatCompletionsAPI(
+                 t?.printStackTrace()
+                 println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
+ 
+-                val exception = sseFailure(t, response)
++                val exception = sseFailure(t, response, admission)
+                 logResponseContent(TAG) { "onFailure: $exception" }
+                 close(exception)
              }
  
              override fun onClosed(eventSource: EventSource) {
@@ -867,7 +951,7 @@ index 7d198a26cccb4f5ba33cab16c1d215e981818742..349e6dc862af44fc5e15b432c82461b3
          }
  
 diff --git a/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt b/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt
-index 2262068258de95c8e1d2252eded1a0d398697fb9..2b1c4f205d077e8269dbc8622d5884cf091ae103 100644
+index 2262068258de95c8e1d2252eded1a0d398697fb9..8d9171ac8bf942ae7153d87bf6a185d3797b42a2 100644
 --- a/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt
 +++ b/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt
 @@ -38,6 +38,7 @@ import me.rerere.ai.provider.TextGenerationResult
@@ -878,8 +962,15 @@ index 2262068258de95c8e1d2252eded1a0d398697fb9..2b1c4f205d077e8269dbc8622d5884cf
  import me.rerere.ai.registry.ModelRegistry
  import me.rerere.ai.ui.OpenAIReasoningMetadata
  import me.rerere.ai.ui.ReasoningType
-@@ -61,7 +62,7 @@ import me.rerere.ai.util.mergeCustomHeaders
+@@ -59,9 +60,14 @@ import me.rerere.ai.util.logResponseContent
+ import me.rerere.ai.util.mergeCustomBody
+ import me.rerere.ai.util.mergeCustomHeaders
  import me.rerere.ai.util.sseFailure
++import me.rerere.ai.util.standaloneJsonInferenceError
++import me.rerere.ai.util.isStandaloneJsonResponse
++import me.rerere.ai.util.InferenceAdmissionTracker
++import me.rerere.ai.util.InferenceErrorProtocol
++import me.rerere.ai.util.nextTextKey
  import me.rerere.ai.util.toHttpException
  import me.rerere.ai.util.toJsonRequestBody
 -import me.rerere.common.http.await
@@ -887,31 +978,104 @@ index 2262068258de95c8e1d2252eded1a0d398697fb9..2b1c4f205d077e8269dbc8622d5884cf
  import me.rerere.common.http.jsonObjectOrNull
  import me.rerere.common.http.jsonPrimitiveOrNull
  import me.rerere.common.http.sse.newEventSource
-@@ -134,18 +135,16 @@ class ResponseAPI(
+@@ -103,16 +109,19 @@ class ResponseAPI(
+         params: TextGenerationParams
+     ): Flow<StreamChunk> = streamText(providerSetting.toResponsesEndpoint(params), messages, params)
+ 
+-    private fun ProviderSetting.OpenAI.toResponsesEndpoint(params: TextGenerationParams) = ResponsesEndpoint(
+-        url = "$baseUrl$responsesPath",
+-        capabilities = resolveResponseProviderCapabilities(baseUrl.toHttpUrl().host),
+-        configureRequest = {
+-            headers(mergeCustomHeaders(params.customHeaders))
+-            addHeader("Authorization", "Bearer ${keyRoulette.next(apiKey, id.toString())}")
+-            configureReferHeaders(baseUrl)
+-            configureSessionHeaders(baseUrl, params.sessionId)
+-        },
+-    )
++    private fun ProviderSetting.OpenAI.toResponsesEndpoint(params: TextGenerationParams): ResponsesEndpoint {
++        val route = "$baseUrl$responsesPath"
++        return ResponsesEndpoint(
++            url = route,
++            capabilities = resolveResponseProviderCapabilities(baseUrl.toHttpUrl().host),
++            configureRequest = {
++                headers(mergeCustomHeaders(params.customHeaders))
++                addHeader("Authorization", "Bearer ${keyRoulette.nextTextKey(apiKey, id.toString(), route, params.retryCredentialAffinity)}")
++                configureReferHeaders(baseUrl)
++                configureSessionHeaders(baseUrl, params.sessionId)
++            },
++        )
++    }
+ 
+     internal suspend fun generateText(
+         endpoint: ResponsesEndpoint,
+@@ -134,18 +143,21 @@ class ResponseAPI(
  
          logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
  
 -        // await() waits for the response headers; reading the body can still block.
 -        client.newCall(request).await().use { response ->
-+        val bodyStr = client.newCall(request).awaitConsumed { response ->
++        val (bodyStr, checkJsonRejection) = client.newCall(request).awaitConsumed { response ->
++            val verifiedIdentity = params.retryCredentialAffinity?.matchesResponse(request, response) == true
              if (!response.isSuccessful) {
                  val body = response.body.string()
-                 throw response.toHttpException(body, "Failed to get response: ${response.code} $body")
+-                throw response.toHttpException(body, "Failed to get response: ${response.code} $body")
++                throw response.toHttpException(body, "Failed to get response: ${response.code} $body").also {
++                    if (!verifiedIdentity) it.clearInferenceLimitRejection()
++                }
              }
 -
 -            val bodyStr = response.body.string()
 -            logResponseContent(TAG) { "generateText: $bodyStr" }
 -            val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
 -            parseResponseOutput(bodyJson)
-+            response.body.string()
++            val body = response.body.string()
++            body to (verifiedIdentity && response.isStandaloneJsonResponse())
          }
 +        logResponseContent(TAG) { "generateText: $bodyStr" }
 +        val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
++        if (checkJsonRejection) standaloneJsonInferenceError(bodyJson)?.let { throw it }
 +        parseResponseOutput(bodyJson)
      }
  
      internal fun streamText(
-@@ -204,8 +203,12 @@ class ResponseAPI(
+@@ -168,6 +180,7 @@ class ResponseAPI(
+         logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
+ 
+         val decoder = ResponseApiStreamDecoder()
++        val admission = InferenceAdmissionTracker(InferenceErrorProtocol.RESPONSES, request, params.retryCredentialAffinity)
+ 
+         fun sendChunks(chunks: Iterable<StreamChunk>) {
+             chunks.forEach { chunk ->
+@@ -178,6 +191,10 @@ class ResponseAPI(
+         }
+ 
+         val listener = object : EventSourceListener() {
++            override fun onOpen(eventSource: EventSource, response: Response) {
++                admission.onOpen(response)
++            }
++
+             override fun onEvent(
+                 eventSource: EventSource,
+                 id: String?,
+@@ -186,7 +203,9 @@ class ResponseAPI(
+             ) {
+                 logResponseContent(TAG) { "onEvent: $id/$type $data" }
+                 try {
+-                    val result = decoder.accept(SseEvent(id = id, event = type, data = data))
++                    val result = admission.decodeFrame(data, type, id) {
++                        decoder.accept(SseEvent(id = id, event = type, data = data))
++                    }
+                     sendChunks(result.chunks)
+                     if (result.completed) close()
+                 } catch (e: Throwable) {
+@@ -198,14 +217,18 @@ class ResponseAPI(
+                 t?.printStackTrace()
+                 println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
+ 
+-                val exception = sseFailure(t, response)
++                val exception = sseFailure(t, response, admission)
+                 logResponseContent(TAG) { "onFailure: $exception" }
+                 close(exception)
              }
  
              override fun onClosed(eventSource: EventSource) {
@@ -926,7 +1090,7 @@ index 2262068258de95c8e1d2252eded1a0d398697fb9..2b1c4f205d077e8269dbc8622d5884cf
              }
          }
  
-@@ -260,7 +263,7 @@ class ResponseAPI(
+@@ -260,7 +283,7 @@ class ResponseAPI(
                          put("content", systemPrompt)
                      })
                  }
@@ -935,7 +1099,7 @@ index 2262068258de95c8e1d2252eded1a0d398697fb9..2b1c4f205d077e8269dbc8622d5884cf
              }
  
              // reasoning
-@@ -327,7 +330,7 @@ class ResponseAPI(
+@@ -327,7 +350,7 @@ class ResponseAPI(
          }
      }
  
@@ -944,7 +1108,7 @@ index 2262068258de95c8e1d2252eded1a0d398697fb9..2b1c4f205d077e8269dbc8622d5884cf
          messages
              .filter { message ->
                  message.role != MessageRole.SYSTEM && (
-@@ -339,14 +342,14 @@ class ResponseAPI(
+@@ -339,14 +362,14 @@ class ResponseAPI(
              }
              .forEach { message ->
                  if (message.role == MessageRole.ASSISTANT) {
@@ -961,7 +1125,7 @@ index 2262068258de95c8e1d2252eded1a0d398697fb9..2b1c4f205d077e8269dbc8622d5884cf
          val groups = groupPartsByToolBoundary(message.parts)
          val contentBuffer = mutableListOf<UIMessagePart>()
  
-@@ -375,6 +378,8 @@ class ResponseAPI(
+@@ -375,6 +398,8 @@ class ResponseAPI(
                                          it.metadataAs<OpenAIReasoningMetadata>()?.reasoningId == reasoningId
                                      }
                                  }
@@ -970,7 +1134,7 @@ index 2262068258de95c8e1d2252eded1a0d398697fb9..2b1c4f205d077e8269dbc8622d5884cf
                                  add(buildJsonObject {
                                      put("type", "reasoning")
                                      reasoningId?.let { put("id", it) }
-@@ -393,7 +398,7 @@ class ResponseAPI(
+@@ -393,7 +418,7 @@ class ResponseAPI(
                                      val content = reasoningParts
                                          .filter { it.reasoningType == ReasoningType.REASONING_TEXT }
                                          .filter { it.reasoning.isNotEmpty() }
@@ -979,7 +1143,7 @@ index 2262068258de95c8e1d2252eded1a0d398697fb9..2b1c4f205d077e8269dbc8622d5884cf
                                          put("content", buildJsonArray {
                                              content.forEach {
                                                  add(buildJsonObject {
-@@ -766,6 +771,7 @@ private fun List<UIMessagePart>.isOnlyTextPart(): Boolean {
+@@ -766,6 +791,7 @@ private fun List<UIMessagePart>.isOnlyTextPart(): Boolean {
  }
  
  internal data class ResponseProviderCapabilities(

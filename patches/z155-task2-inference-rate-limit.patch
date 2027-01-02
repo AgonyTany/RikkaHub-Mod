@@ -1,0 +1,1057 @@
+diff --git a/ai/src/main/java/me/rerere/ai/provider/Provider.kt b/ai/src/main/java/me/rerere/ai/provider/Provider.kt
+index 49b5c5a0d328ae229921971f7eee5d54bc7438e5..f77624e319f4ba8eb835164e6f43aa8f1e4b4943 100644
+--- a/ai/src/main/java/me/rerere/ai/provider/Provider.kt
++++ b/ai/src/main/java/me/rerere/ai/provider/Provider.kt
+@@ -2,6 +2,7 @@ package me.rerere.ai.provider
+ 
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.serialization.Serializable
++import kotlinx.serialization.Transient
+ import kotlinx.serialization.json.JsonElement
+ import me.rerere.ai.core.ReasoningLevel
+ import me.rerere.ai.core.Tool
+@@ -10,6 +11,7 @@ import me.rerere.ai.ui.ImageGenSize
+ import me.rerere.ai.ui.ImageGenerationItem
+ import me.rerere.ai.ui.StreamChunk
+ import me.rerere.ai.ui.UIMessage
++import me.rerere.ai.util.TextRetryCredentialAffinity
+ import kotlin.uuid.Uuid
+ 
+ // 提供商实现
+@@ -74,6 +76,7 @@ data class TextGenerationParams(
+     val customHeaders: List<CustomHeader> = emptyList(),
+     val customBody: List<CustomBody> = emptyList(),
+     val sessionId: String? = Uuid.random().toString(),
++    @Transient internal val retryCredentialAffinity: TextRetryCredentialAffinity? = null,
+ )
+ 
+ @Serializable
+diff --git a/ai/src/main/java/me/rerere/ai/util/ErrorParser.kt b/ai/src/main/java/me/rerere/ai/util/ErrorParser.kt
+index 74943bacf9fe01b47d7cff9453da7037c451e77f..be07d3f22ae32b3543fcaf6e8de0cc7c976d7e8f 100644
+--- a/ai/src/main/java/me/rerere/ai/util/ErrorParser.kt
++++ b/ai/src/main/java/me/rerere/ai/util/ErrorParser.kt
+@@ -4,10 +4,13 @@ import kotlinx.serialization.json.Json
+ import kotlinx.serialization.json.JsonArray
+ import kotlinx.serialization.json.JsonElement
+ import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.JsonNull
+ import kotlinx.serialization.json.JsonPrimitive
+ import kotlinx.serialization.json.contentOrNull
+ import kotlinx.serialization.json.jsonPrimitive
++import okhttp3.Request
+ import okhttp3.Response
++import java.util.concurrent.atomic.AtomicBoolean
+ import kotlin.time.Clock
+ import kotlin.time.Duration
+ import kotlin.time.Duration.Companion.milliseconds
+@@ -26,12 +29,155 @@ class HttpException(
+     val retryAfter: Duration? = null,
+     /** OpenRouter 在 error.metadata.limit_source 里给出的限制来源 */
+     val limitSource: String? = null,
+-) : RuntimeException(message)
++) : RuntimeException(message) {
++    // Set only at a verified provider rejection boundary; never inferred from
++    // the displayed exception message or any generated/user text.
++    internal var explicitInferenceLimitRejection: Boolean = false
++        private set
++
++    internal fun markInferenceLimitRejection() { explicitInferenceLimitRejection = true }
++    internal fun clearInferenceLimitRejection() { explicitInferenceLimitRejection = false }
++}
++
++private val inferenceLimitMessage = Regex(
++    "Inference rate limit reached for this user; retry after [1-9][0-9]{0,8} seconds?\\.?"
++)
++private val rateLimitCodes = setOf(
++    "429", "error", "rate_limit", "rate_limited", "rate_limit_error", "rate_limit_exceeded",
++    "too_many_requests", "inference_rate_limit", "inference_rate_limit_exceeded", "inference_rate_limit_reached",
++)
++
++private fun exactInferenceLimitMessage(message: String?) =
++    message != null && inferenceLimitMessage.matches(message.trim())
++
++// Recognize one exclusive error declaration recursively for every transport.
++// HTTP 429 additionally admits its known status fields and single-error arrays;
++// statusless frames/bodies keep their narrower protocol shapes. A non-null
++// parameter or conflicting metadata at any detail level cannot establish that
++// admission was refused for this exact transient condition. Generic display
++// parsing does not use this validator.
++private val inferenceErrorDetails = setOf("error", "detail", "message", "description")
++private val protocolErrorCodes = setOf("code", "type")
++private val httpErrorCodes = protocolErrorCodes + setOf("status", "status_code", "statusCode")
++private val protocolErrorFields = inferenceErrorDetails + protocolErrorCodes + "param"
++private val httpErrorFields = inferenceErrorDetails + httpErrorCodes + "param"
++
++private fun exclusiveInferenceRejection(element: JsonElement, http: Boolean): Boolean = when (element) {
++    is JsonObject -> {
++        val details = inferenceErrorDetails.mapNotNull { element[it] }
++        val codes = if (http) httpErrorCodes else protocolErrorCodes
++        val fields = if (http) httpErrorFields else protocolErrorFields
++        element.keys.all { it in fields } &&
++            details.size == 1 &&
++            codes.mapNotNull { element[it] }.all {
++                it is JsonNull || (it as? JsonPrimitive)?.contentOrNull in rateLimitCodes
++            } &&
++            element["param"].let { it == null || it is JsonNull } &&
++            exclusiveInferenceRejection(details.single(), http)
++    }
++    is JsonArray -> http && element.size == 1 && exclusiveInferenceRejection(element.single(), http)
++    is JsonPrimitive -> element.isString && exactInferenceLimitMessage(element.contentOrNull)
++}
++
++/** Actual transport/decoder acceptance evidence for a single OpenAI-compatible response. */
++internal enum class InferenceErrorProtocol { CHAT_COMPLETIONS, RESPONSES }
++
++/**
++ * A statusless protocol error is retryable only when the entire first frame is
++ * an explicit error envelope. Any preceding raw frame (even one that emits no
++ * chunks), mixed frame, response id/model/usage/terminal/tool metadata or other
++ * unknown shape means the admission boundary cannot be proved.
++ */
++internal class InferenceAdmissionTracker(
++    private val protocol: InferenceErrorProtocol,
++    private val expectedRequest: Request? = null,
++    private val affinity: TextRetryCredentialAffinity? = null,
++) {
++    private val receivedFrame = AtomicBoolean()
++    private val openIdentityVerified = AtomicBoolean(expectedRequest == null)
++
++    private fun sameRequestIdentity(response: Response?): Boolean = expectedRequest == null ||
++        (response != null && affinity?.matchesResponse(expectedRequest, response) == true)
++
++    // The real SSE reader supplies the final effective response to onOpen,
++    // before any data frame. Construction-time EventSource.request is not proof.
++    fun onOpen(response: Response) {
++        openIdentityVerified.set(sameRequestIdentity(response))
++    }
++
++    fun <T> decodeFrame(data: String, eventType: String?, eventId: String? = null, decode: () -> T): T {
++        val first = !receivedFrame.getAndSet(true)
++        return try { decode() } catch (e: Throwable) {
++            if (e is HttpException) {
++                // A protocol-level id is also admission evidence of uncertain origin.
++                e.clearInferenceLimitRejection()
++                if (first && openIdentityVerified.get() && eventId == null && exactInferenceLimitMessage(e.message) &&
++                    standaloneInferenceError(data, eventType, protocol) != null) {
++                    e.markInferenceLimitRejection()
++                }
++            }
++            throw e
++        }
++    }
++    fun transportFailure(error: Throwable, response: Response? = null, payload: JsonElement? = null): Throwable {
++        if (error is HttpException) {
++            if (receivedFrame.get() || !sameRequestIdentity(response)) {
++                error.clearInferenceLimitRejection()
++            } else if (response != null && exactInferenceLimitMessage(error.message) &&
++                response.isStandaloneJsonResponse() && standaloneJsonInferenceError(payload) != null) {
++                error.markInferenceLimitRejection()
++            }
++        }
++        return error
++    }
++}
++
++private fun standaloneInferenceError(data: String, eventType: String?, protocol: InferenceErrorProtocol): HttpException? {
++    if (eventType != null && eventType != "error") return null
++    val payload = runCatching { Json.parseToJsonElement(data) as? JsonObject }.getOrNull() ?: return null
++    return standaloneInferenceError(payload, protocol)
++}
++
++private fun standaloneInferenceError(payload: JsonObject, protocol: InferenceErrorProtocol): HttpException? {
++    val type = (payload["type"] as? JsonPrimitive)?.contentOrNull
++    val error = when (protocol) {
++        InferenceErrorProtocol.CHAT_COMPLETIONS -> {
++            if (payload.keys.any { it !in setOf("error", "type") } || (type != null && type != "error")) return null
++            payload["error"] ?: return null
++        }
++        InferenceErrorProtocol.RESPONSES -> {
++            if (type != "error" || payload.keys.any { it !in setOf("type", "error", "message", "code", "param") }) return null
++            payload["error"] ?: payload
++        }
++    }
++    if (!exclusiveInferenceRejection(payload, http = false)) return null
++    val detail = error.parseErrorDetail()
++    if (!exactInferenceLimitMessage(detail.message)) return null
++    return detail.also { it.markInferenceLimitRejection() }
++}
++
++// Some compatible gateways use a standalone JSON error body instead of SSE.
++// Only a successful HTTP 200 explicitly typed JSON body containing an exclusive,
++// exact error envelope qualifies; never inspect ordinary generated output for this text.
++internal fun Response.isStandaloneJsonResponse(): Boolean {
++    if (code != 200) return false
++    val media = body.contentType() ?: return false
++    return media.type == "application" && (media.subtype == "json" || media.subtype.endsWith("+json"))
++}
++
++// Reuse the caller's existing parsed body. Never parse/allocate a second full
++// model response to look for an error embedded in otherwise successful output.
++internal fun standaloneJsonInferenceError(payload: JsonElement?): HttpException? {
++    val objectPayload = payload as? JsonObject ?: return null
++    return standaloneInferenceError(objectPayload, InferenceErrorProtocol.CHAT_COMPLETIONS)
++        ?: standaloneInferenceError(objectPayload, InferenceErrorProtocol.RESPONSES)
++}
+ 
+ /** 把非 2xx 响应转成异常；[message] 为空时从响应体 [body] 里取，取不到就用状态码和原文 */
+ internal fun Response.toHttpException(body: String?, message: String? = null): HttpException {
+-    val element = body?.takeIf { it.isNotBlank() }
++    val parsed = body?.takeIf { it.isNotBlank() }
+         ?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() }
++    val element = parsed
+         // 宽松地看，一段纯文本或 null 也能解析成基本类型，但那不是结构化的错误信息
+         ?.takeIf { it is JsonObject || it is JsonArray }
+     val metadata = ((element as? JsonObject)?.get("error") as? JsonObject)?.get("metadata") as? JsonObject
+@@ -44,7 +190,12 @@ internal fun Response.toHttpException(body: String?, message: String? = null): H
+         statusCode = code,
+         retryAfter = retryAfter(),
+         limitSource = (metadata?.get("limit_source") as? JsonPrimitive)?.contentOrNull,
+-    )
++    ).also { error ->
++        if (code == 429 && error.limitSource == null &&
++            (parsed?.let { exclusiveInferenceRejection(it, http = true) } ?: exactInferenceLimitMessage(body))) {
++            error.markInferenceLimitRejection()
++        }
++    }
+ }
+ 
+ /**
+@@ -52,14 +203,23 @@ internal fun Response.toHttpException(body: String?, message: String? = null): H
+  *
+  * 非 2xx 响应的 [error] 是 null，直接拿去关闭 Flow 会被当成正常结束，所以这里保证总有一个异常。
+  */
+-internal fun sseFailure(error: Throwable?, response: Response?): Throwable {
++internal fun sseFailure(
++    error: Throwable?,
++    response: Response?,
++    admission: InferenceAdmissionTracker? = null,
++): Throwable {
+     // 读到一半断开时响应体已经被剥离，stringSafe 返回 null，保留原来的网络异常
+     val body = runCatching { response?.body?.stringSafe() }.getOrNull()
+-    if (response != null && !response.isSuccessful) return response.toHttpException(body)
++    if (response != null && !response.isSuccessful) {
++        val rejected = response.toHttpException(body)
++        return admission?.transportFailure(rejected, response) ?: rejected
++    }
+     // 200 但返回的是 JSON 错误体
+-    val detail = body?.takeIf { it.isNotBlank() }
+-        ?.let { runCatching { Json.parseToJsonElement(it).parseErrorDetail() }.getOrNull() }
+-    return detail ?: error ?: HttpException("Stream failed")
++    val payload = body?.takeIf { it.isNotBlank() }
++        ?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() }
++    val detail = payload?.let { runCatching { it.parseErrorDetail() }.getOrNull() }
++    val failure = detail ?: error ?: HttpException("Stream failed")
++    return admission?.transportFailure(failure, response, payload) ?: failure
+ }
+ 
+ // 秒数或 HTTP 日期；已经过去的时间当作没有给
+diff --git a/ai/src/main/java/me/rerere/ai/util/TextRetryCredentialAffinity.kt b/ai/src/main/java/me/rerere/ai/util/TextRetryCredentialAffinity.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..e5a11531ff43d806d58d84ca34486e7847da141d
+--- /dev/null
++++ b/ai/src/main/java/me/rerere/ai/util/TextRetryCredentialAffinity.kt
+@@ -0,0 +1,82 @@
++package me.rerere.ai.util
++
++import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
++import okhttp3.Request
++import okhttp3.Response
++
++/**
++ * One model step, never a provider-wide or persisted key. Ordinary attempts
++ * still use the existing roulette. Once this step gets the specific inference
++ * rejection, reuse the key actually sent by that attempt rather than switching
++ * accounts or credential sources. It never relaxes any server-side limit.
++ */
++class TextRetryCredentialAffinity internal constructor() {
++    private var selected: String? = null
++    private var source: String? = null
++    private var provider: String? = null
++    private var endpoint: String? = null
++    private var retained = false
++
++    @Synchronized
++    internal fun select(roulette: KeyRoulette, keys: String, providerId: String, route: String): String {
++        if (retained) {
++            check(source == keys && provider == providerId && endpoint == route) {
++                "Provider credentials or route changed during the current retry"
++            }
++            return checkNotNull(selected)
++        }
++        return roulette.next(keys, providerId).also {
++            selected = it
++            source = keys
++            provider = providerId
++            endpoint = route
++        }
++    }
++
++    /**
++     * A builder-time selection is not sufficient: redirects, authenticators or
++     * custom interceptors may change the effective URL or authorization. Check
++     * both the built and final response request without changing their headers,
++     * logging credentials, or accepting an ambiguous prior response chain.
++     */
++    @Synchronized
++    internal fun matchesResponse(request: Request, response: Response): Boolean {
++        val key = selected ?: return false
++        val route = endpoint?.toHttpUrlOrNull() ?: return false
++        val authorization = "Bearer $key"
++        fun matches(candidate: Request): Boolean =
++            candidate.url == route && candidate.method == "POST" &&
++                candidate.headers.values("Authorization") == listOf(authorization)
++        // The top-level request may be normalized by the HTTP stack. If it
++        // exposes lower-level network metadata, that request must agree too.
++        // Cached or prior responses do not prove this attempt was rejected.
++        return response.priorResponse == null && response.cacheResponse == null &&
++            matches(request) && matches(response.request) &&
++            (response.networkResponse?.request?.let(::matches) != false)
++    }
++
++    @Synchronized
++    internal fun retainSelected(): Boolean {
++        if (selected == null) return false
++        retained = true
++        return true
++    }
++
++    @Synchronized
++    internal fun clear() {
++        selected = null
++        source = null
++        provider = null
++        endpoint = null
++        retained = false
++    }
++
++    override fun toString(): String = "TextRetryCredentialAffinity"
++}
++
++internal fun KeyRoulette.nextTextKey(
++    keys: String,
++    providerId: String,
++    route: String,
++    affinity: TextRetryCredentialAffinity?,
++): String = affinity?.select(this, keys, providerId, route) ?: next(keys, providerId)
+diff --git a/ai/src/test/java/me/rerere/ai/agent/InferenceRateLimitAgentTest.kt b/ai/src/test/java/me/rerere/ai/agent/InferenceRateLimitAgentTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..e3d11e30361f506b48723cd4765f0eace1094c29
+--- /dev/null
++++ b/ai/src/test/java/me/rerere/ai/agent/InferenceRateLimitAgentTest.kt
+@@ -0,0 +1,218 @@
++package me.rerere.ai.agent
++
++import kotlinx.coroutines.ExperimentalCoroutinesApi
++import kotlinx.coroutines.flow.*
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.test.*
++import kotlinx.serialization.json.Json
++import me.rerere.ai.core.MessageRole
++import me.rerere.ai.core.TokenUsage
++import me.rerere.ai.core.Tool
++import me.rerere.ai.provider.*
++import me.rerere.ai.ui.*
++import me.rerere.ai.util.KeyRoulette
++import me.rerere.ai.util.TextRetryCredentialAffinity
++import me.rerere.ai.util.toHttpException
++import okhttp3.Protocol
++import okhttp3.Request
++import okhttp3.Response
++import org.junit.Assert.*
++import org.junit.Test
++import java.io.IOException
++
++/** All requests and credentials in this fixture are inert; no real provider or model is invoked. */
++@OptIn(ExperimentalCoroutinesApi::class)
++class InferenceRateLimitAgentTest {
++    private val model = Model(modelId = "fixture")
++    private val retry = RetryPolicy.NETWORK.copy(retryInferenceRateLimit = true)
++    private val setting = ProviderSetting.OpenAI(apiKey = "fixture-a fixture-b", baseUrl = "https://fixture.invalid")
++    private val route = "https://fixture.invalid/chat/completions"
++    private fun rejection() = Response.Builder()
++        .request(Request.Builder().url(route).build())
++        .protocol(Protocol.HTTP_1_1).code(429).message("fixture").build()
++        .toHttpException("""{"error":{"message":"Inference rate limit reached for this user; retry after 60 seconds"}}""")
++
++    private class Rotation : KeyRoulette {
++        var selections = 0
++        override fun next(keys: String, providerId: String) = keys.split(" ")[(selections++) % 2]
++    }
++    private inner class FixtureProvider : Provider<ProviderSetting> {
++        val roulette = Rotation()
++        val chosen = mutableListOf<String>()
++        val received = mutableListOf<List<UIMessage>>()
++        val streams = ArrayDeque<Flow<StreamChunk>>()
++        val results = ArrayDeque<() -> TextGenerationResult>()
++        var beforeRequest: () -> Unit = {}
++        private fun receive(messages: List<UIMessage>, params: TextGenerationParams) {
++            beforeRequest()
++            received += messages
++            chosen += checkNotNull(params.retryCredentialAffinity)
++                .select(roulette, setting.apiKey, setting.id.toString(), route)
++        }
++        override suspend fun listModels(providerSetting: ProviderSetting) = emptyList<Model>()
++        override suspend fun generateText(providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams): TextGenerationResult {
++            receive(messages, params)
++            return results.removeFirst().invoke()
++        }
++        override suspend fun streamText(providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams): Flow<StreamChunk> {
++            receive(messages, params)
++            return streams.removeFirst()
++        }
++    }
++
++    private var prepared = 0
++    private var finished = 0
++    private val hooks = object : AgentHooks {
++        override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
++            prepared++
++            return StepRequest(messages, TextGenerationParams(model, sessionId = "fixture-session"))
++        }
++        override suspend fun finishStep(message: UIMessage, newPartsFrom: Int): UIMessage {
++            finished++
++            return message
++        }
++    }
++
++    private fun request(provider: FixtureProvider, stream: Boolean = true, tools: List<Tool> = emptyList()) =
++        AgentRequest(provider, setting, listOf(UIMessage.user("fixture")), tools = tools, stream = stream, retry = retry)
++
++    @Test fun streamingRetriesOnlyTheRejectedStepAndKeepsCompletedToolAndUsage() = runTest {
++        val provider = FixtureProvider()
++        val times = mutableListOf<Long>()
++        provider.beforeRequest = { times += currentTime }
++        var toolCalls = 0
++        val tool = Tool(name = "fixture", description = "inert fixture", execute = {
++            toolCalls++; listOf(UIMessagePart.Text("result"))
++        })
++        provider.streams += flowOf(
++            StreamChunk.ToolCallStart("call", "fixture"), StreamChunk.ToolCallDelta("call", inputDelta = "{}"),
++            StreamChunk.ToolCallEnd("call"), StreamChunk.Usage(TokenUsage(3, 2, totalTokens = 5)),
++            StreamChunk.Finish("tool_calls")
++        )
++        repeat(5) { provider.streams += flow { throw rejection() } }
++        provider.streams += flowOf(
++            StreamChunk.TextStart("text"), StreamChunk.TextDelta("text", "full"), StreamChunk.TextEnd("text"),
++            StreamChunk.Usage(TokenUsage(7, 4, totalTokens = 11)), StreamChunk.Finish("stop")
++        )
++        val events = runAgent(request(provider, tools = listOf(tool)), hooks).toList()
++        val final = events.filterIsInstance<AgentEvent.Finished>().single().message
++        assertEquals(1, toolCalls)
++        assertEquals(2, prepared)
++        assertEquals(2, finished)
++        assertEquals(7, provider.received.size)
++        assertTrue(provider.received.drop(1).all { it == provider.received[1] })
++        assertEquals(listOf(0L,0L,31000L,62000L,93000L,124000L,155000L), times)
++        assertEquals(listOf("fixture-a") + List(6) { "fixture-b" }, provider.chosen)
++        assertEquals(2, provider.roulette.selections)
++        assertEquals(5, events.filterIsInstance<AgentEvent.Retrying>().size)
++        assertEquals(listOf("full"), final.parts.filterIsInstance<UIMessagePart.Text>().map { it.text })
++        assertEquals(1, final.getTools().size)
++        assertTrue(final.getTools().single().isExecuted)
++        assertEquals("result", (final.getTools().single().output.single() as UIMessagePart.Text).text)
++        assertEquals(TokenUsage(10, 6, totalTokens = 16), final.usage)
++        assertEquals(1, events.filterIsInstance<AgentEvent.MessageUpdated>().map { it.message.id }.distinct().size)
++    }
++
++    @Test fun nonstreamPinsKeyThatActuallyRejectedAfterAnOrdinaryRetry() = runTest {
++        val provider = FixtureProvider()
++        val times = mutableListOf<Long>()
++        provider.beforeRequest = { times += currentTime }
++        provider.results += { throw IOException("ordinary fixture") }
++        repeat(5) { provider.results += { throw rejection() } }
++        provider.results += {
++            TextGenerationResult("response", "fixture", UIMessage(role = MessageRole.ASSISTANT,
++                parts = listOf(UIMessagePart.Text("full"))), usage = TokenUsage(2, 3, totalTokens = 5))
++        }
++        val events = runAgent(request(provider, stream = false), hooks).toList()
++        val final = events.filterIsInstance<AgentEvent.Finished>().single().message
++        assertEquals(1, prepared)
++        assertEquals(1, finished)
++        assertEquals(listOf(0L,1000L,32000L,63000L,94000L,125000L,156000L), times)
++        assertEquals(listOf("fixture-a") + List(6) { "fixture-b" }, provider.chosen)
++        assertEquals(2, provider.roulette.selections)
++        assertTrue(provider.received.all { it == provider.received.first() })
++        assertEquals(TokenUsage(2, 3, totalTokens = 5), final.usage)
++        assertEquals(listOf("full"), final.parts.filterIsInstance<UIMessagePart.Text>().map { it.text })
++    }
++
++    @Test fun partialStreamIsNeverReplayedAfterSpecificRejection() = runTest {
++        val provider = FixtureProvider()
++        provider.streams += flow {
++            emit(StreamChunk.TextDelta("text", "partial"))
++            throw rejection()
++        }
++        val events = mutableListOf<AgentEvent>()
++        val error = runCatching { runAgent(request(provider),hooks).collect { events += it } }.exceptionOrNull()
++        assertTrue(error is me.rerere.ai.util.HttpException)
++        assertEquals(1, provider.received.size)
++        assertEquals(listOf("partial"), events.filterIsInstance<AgentEvent.MessageUpdated>().last().message.parts.filterIsInstance<UIMessagePart.Text>().map { it.text })
++        assertFalse(events.any { it is AgentEvent.Retrying || it is AgentEvent.Finished })
++    }
++
++    @Test fun stopWhileWaitingNeverReissuesTheModelRequest() = runTest {
++        val provider = FixtureProvider()
++        provider.streams += flow { throw rejection() }
++        val events = mutableListOf<AgentEvent>()
++        val job = launch { runAgent(request(provider),hooks).collect { events += it } }
++        runCurrent()
++        assertEquals(1, events.filterIsInstance<AgentEvent.Retrying>().size)
++        advanceTimeBy(10000)
++        job.cancel()
++        job.join()
++        advanceTimeBy(62000)
++        assertEquals(1, prepared)
++        assertEquals(0, finished)
++        assertEquals(1, provider.received.size)
++        assertFalse(events.any { it is AgentEvent.Finished })
++    }
++
++    @Test fun specialWaitIsNeverStartedWithoutAnActualSelectedCredential() = runTest {
++        var calls = 0
++        val error = rejection()
++        val provider = object : Provider<ProviderSetting> {
++            override suspend fun listModels(providerSetting: ProviderSetting) = emptyList<Model>()
++            override suspend fun generateText(providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams): TextGenerationResult {
++                calls++
++                throw error
++            }
++            override suspend fun streamText(providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams): Flow<StreamChunk> =
++                kotlin.error("fixture is nonstream")
++        }
++        val events = mutableListOf<AgentEvent>()
++        val actual = runCatching {
++            runAgent(AgentRequest(provider,setting,listOf(UIMessage.user("fixture")),stream=false,retry=retry),hooks)
++                .collect { events += it }
++        }.exceptionOrNull()
++        assertSame(error,actual)
++        assertEquals(1,calls)
++        assertFalse(events.any { it is AgentEvent.Retrying || it is AgentEvent.Finished })
++        assertEquals(0L,currentTime)
++    }
++
++    @Test fun credentialAffinityIsLocalToEachStepAndNeverSelectsAnotherKeyAfterRejection() {
++        val first = TextRetryCredentialAffinity()
++        val independent = TextRetryCredentialAffinity()
++        val roulette = Rotation()
++        assertFalse(first.retainSelected())
++        assertEquals("fixture-a", first.select(roulette, setting.apiKey, "fixture", route))
++        assertTrue(first.retainSelected())
++        assertEquals("fixture-b", independent.select(roulette, setting.apiKey, "fixture", route))
++        assertEquals("fixture-a", first.select(roulette, setting.apiKey, "fixture", route))
++        assertEquals(2, roulette.selections)
++        assertFalse(first.toString().contains("fixture-a"))
++        val params = TextGenerationParams(model=model, retryCredentialAffinity=first)
++        val json = Json.encodeToString(TextGenerationParams.serializer(), params)
++        assertFalse(json.contains("retryCredentialAffinity"))
++        assertFalse(json.contains("fixture-a"))
++        assertFalse(params.toString().contains("fixture-a"))
++        // A changed route/credential configuration cannot silently select another account.
++        assertTrue(runCatching { first.select(roulette, setting.apiKey, "fixture", route + "/changed") }
++            .exceptionOrNull() is IllegalStateException)
++        assertEquals(2, roulette.selections)
++        // New step does not inherit the previous step's affinity.
++        first.clear()
++        assertFalse(first.retainSelected())
++        assertEquals("fixture-a", TextRetryCredentialAffinity().select(roulette, setting.apiKey, "fixture", route))
++        assertEquals(3, roulette.selections)
++    }
++}
+diff --git a/ai/src/test/java/me/rerere/ai/agent/InferenceRateLimitRetryTest.kt b/ai/src/test/java/me/rerere/ai/agent/InferenceRateLimitRetryTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..316ab47c3f6af4bb8c6db37b3698d50fe8325763
+--- /dev/null
++++ b/ai/src/test/java/me/rerere/ai/agent/InferenceRateLimitRetryTest.kt
+@@ -0,0 +1,185 @@
++package me.rerere.ai.agent
++
++import kotlinx.coroutines.ExperimentalCoroutinesApi
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.test.advanceTimeBy
++import kotlinx.coroutines.test.currentTime
++import kotlinx.coroutines.test.runCurrent
++import kotlinx.coroutines.test.runTest
++import kotlinx.serialization.json.Json
++import me.rerere.ai.util.HttpException
++import me.rerere.ai.util.InferenceAdmissionTracker
++import me.rerere.ai.util.InferenceErrorProtocol
++import me.rerere.ai.util.parseErrorDetail
++import me.rerere.ai.util.toHttpException
++import okhttp3.Protocol
++import okhttp3.Request
++import okhttp3.Response
++import org.junit.Assert.*
++import org.junit.Test
++import java.io.IOException
++
++@OptIn(ExperimentalCoroutinesApi::class)
++class InferenceRateLimitRetryTest {
++    private val message = "Inference rate limit reached for this user; retry after 60 seconds"
++    private val body = """{"error":{"message":"$message"}}"""
++    private val enabled = RetryPolicy.NETWORK.copy(retryInferenceRateLimit = true)
++
++    private fun rejection(status: Int = 429, payload: String = body): HttpException =
++        Response.Builder().request(Request.Builder().url("https://fixture.invalid/v1/chat/completions").build())
++            .protocol(Protocol.HTTP_1_1).code(status).message("fixture")
++            .header("Retry-After", "60").build()
++            .toHttpException(payload, "Failed to get response: $status $payload")
++
++    @Test fun specificRejectionsWaitExactly31SecondsWithoutFiniteLimit() = runTest {
++        val attempts = mutableListOf<RetryAttempt>()
++        val times = mutableListOf<Long>()
++        val result = withRetry(enabled, onRetry = { attempts += it }) {
++            times += currentTime
++            if (times.size <= 5) throw rejection()
++            "success"
++        }
++        assertEquals("success", result)
++        assertEquals(listOf(0L, 31000L, 62000L, 93000L, 124000L, 155000L), times)
++        assertEquals((1..5).toList(), attempts.map { it.retry })
++        assertTrue(attempts.all { it.inferenceRateLimit && it.maxRetries == null && it.delay.inWholeSeconds == 31L })
++    }
++
++    @Test fun optInIsIndependentOfExistingFiniteNetworkPolicy() = runTest {
++        val rejected = rejection()
++        for (disabled in listOf(RetryPolicy.NONE, RetryPolicy.NETWORK)) {
++            var calls = 0
++            assertSame(rejected, runCatching {
++                withRetry(disabled) { calls++; throw rejected }
++            }.exceptionOrNull())
++            assertEquals(1, calls)
++        }
++        var calls = 0
++        withRetry(RetryPolicy.NONE.copy(retryInferenceRateLimit = true)) {
++            if (++calls == 1) throw rejected
++        }
++        assertEquals(2, calls)
++        assertEquals(31000L, currentTime)
++    }
++
++    @Test fun specialWaitDoesNotReplenishOrdinaryRetryBudget() = runTest {
++        var calls = 0
++        val attempts = mutableListOf<RetryAttempt>()
++        val io = IOException("ordinary fixture")
++        val result = runCatching {
++            withRetry(enabled, onRetry = { attempts += it }) {
++                when (++calls) {
++                    1, 7, 8, 9 -> throw io
++                    in 2..6 -> throw rejection()
++                }
++            }
++        }
++        assertSame(io, result.exceptionOrNull())
++        assertEquals(9, calls)
++        assertEquals(listOf(1L,31L,31L,31L,31L,31L,2L,4L), attempts.map { it.delay.inWholeSeconds })
++        assertEquals(listOf(1,2,3), attempts.filterNot { it.inferenceRateLimit }.map { it.retry })
++    }
++
++    @Test fun cancellationDuringWaitDoesNotMakeAnotherRequest() = runTest {
++        var calls = 0
++        val job = launch {
++            withRetry(enabled) { calls++; throw rejection() }
++        }
++        runCurrent()
++        assertEquals(1, calls)
++        advanceTimeBy(30999)
++        job.cancel()
++        job.join()
++        advanceTimeBy(62000)
++        assertEquals(1, calls)
++    }
++
++    @Test fun onlyExplicitTrustedRejectionFamilyGetsSpecialTreatment() {
++        assertTrue(rejection().isInferenceRateLimitRejection())
++        assertTrue(rejection(payload = message).isInferenceRateLimitRejection())
++        assertTrue(rejection(payload = """{"error":{"message":"$message","type":"rate_limit_error","param":null,"code":"rate_limit_exceeded"}}""").isInferenceRateLimitRejection())
++        assertTrue(rejection(payload = """{"detail":"$message"}""").isInferenceRateLimitRejection())
++        assertTrue(rejection(payload = """{"message":"$message","status_code":429}""").isInferenceRateLimitRejection())
++        assertTrue(rejection(payload = """{"error":{"message":"Inference rate limit reached for this user; retry after 1 second."}}""").isInferenceRateLimitRejection())
++        assertFalse(rejection(503).isInferenceRateLimitRejection())
++        assertFalse(rejection(401).isInferenceRateLimitRejection())
++        assertFalse(HttpException(message, statusCode = 429).isInferenceRateLimitRejection())
++        for (payload in listOf(
++            """{"error":{"message":"Too many requests"}}""",
++            """{"error":{"message":"$message","code":"insufficient_quota"}}""",
++            """{"error":{"message":"$message","type":"billing_hard_limit_reached"}}""",
++            """{"error":{"message":"$message","metadata":{"limit_source":"openrouter_admission_control"}}}""",
++            """{"error":{"message":"$message","status":401}}""",
++            """{"error":{"message":"$message","status_code":401}}""",
++            """{"error":{"message":"$message"},"choices":[{"delta":{"role":"assistant"}}]}""",
++            """{"error":{"message":"$message","description":"Daily quota exhausted"}}""",
++            """{"id":"ordinary-response-metadata","model":"fixture","object":"chat.completion","error":{"message":"$message"}}""",
++            """{"error":{"message":"$message","reason":"Daily quota exhausted"}}""",
++            """{"error":{"message":"$message","code":"rate_limit_exceeded"},"content":[{"type":"text","text":"fixture output already received"}]}""",
++            """{"error":{"message":"$message","metadata":{"model":"fixture"}}}""",
++            """{"error":{"message":"$message","param":"daily_quota"}}""",
++            """{"error":{"message":{"message":"$message","reason":"Daily quota exhausted"}}}""",
++            """{"error":{"message":"$message"},"unknown":"fixture"}""",
++            """{"error":{"message":"$message (daily quota)"}}""",
++            """{"error":{"message":"Inference rate limit reached for this user; retry after 0 seconds"}}""",
++            """{"error":{"message":"Inference rate limit reached for this user; retry after -1 seconds"}}""",
++            """{"error":{"message":"Prompt says $message"}}""",
++            """{"error": [{"message":"$message"},{"code":"insufficient_quota"}]}""",
++        )) assertFalse(payload, rejection(payload = payload).isInferenceRateLimitRejection())
++    }
++
++    @Test fun nonSpecialRejectionsAndNonReplayableFailureRemainTerminal() = runTest {
++        val errors = listOf(
++            rejection(payload = """{"error":{"message":"Generic 429"}}"""),
++            rejection(401), rejection(503),
++            HttpException(message),
++            NonReplayableStreamFailure(rejection())
++        )
++        for (error in errors) {
++            var calls = 0
++            val actual = runCatching { withRetry(enabled) { calls++; throw error } }.exceptionOrNull()
++            assertSame(if (error is NonReplayableStreamFailure) error.failure else error, actual)
++            assertEquals(1, calls)
++        }
++        assertEquals(0L, currentTime)
++    }
++
++    private fun frameFailure(tracker: InferenceAdmissionTracker, data: String, event: String? = null): Throwable =
++        runCatching {
++            tracker.decodeFrame(data, event) {
++                throw Json.parseToJsonElement(body).parseErrorDetail()
++            }
++        }.exceptionOrNull()!!
++
++    @Test fun onlyWholeFirstRawErrorFrameCanEstablishPreAdmission() {
++        val cc = InferenceErrorProtocol.CHAT_COMPLETIONS
++        val rs = InferenceErrorProtocol.RESPONSES
++        val responseError = """{"type":"error","code":"rate_limit_exceeded","message":"$message"}"""
++        assertTrue(frameFailure(InferenceAdmissionTracker(cc), body).isInferenceRateLimitRejection())
++        assertTrue(frameFailure(InferenceAdmissionTracker(rs), responseError, "error").isInferenceRateLimitRejection())
++        for (frame in listOf(
++            """{"id":"response-1","error":{"message":"$message"}}""",
++            """{"choices":[{"delta":{"role":"assistant"}}],"error":{"message":"$message"}}""",
++            """{"usage":{"prompt_tokens":1},"error":{"message":"$message"}}""",
++            """{"error":{"message":"$message","code":"insufficient_quota"}}""",
++            """{"error":{"message":"$message","metadata":{"model":"fixture"}}}""",
++            """{"choices":[{"delta":{"role":"assistant"}}]}""" + "\n" + body,
++        )) assertFalse(frame, frameFailure(InferenceAdmissionTracker(cc), frame).isInferenceRateLimitRejection())
++        assertFalse(frameFailure(InferenceAdmissionTracker(rs), """{"type":"response.failed","response":{"error":{"message":"$message"}}}""").isInferenceRateLimitRejection())
++        assertFalse(frameFailure(InferenceAdmissionTracker(rs), responseError, "response.output_item.done").isInferenceRateLimitRejection())
++        assertFalse(frameFailure(InferenceAdmissionTracker(rs), """{"type":"error","message":"$message","response_id":"response-1"}""").isInferenceRateLimitRejection())
++        assertFalse(frameFailure(InferenceAdmissionTracker(rs), """{"type":"error","error":{"message":"$message"},"message":"Daily quota exhausted"}""").isInferenceRateLimitRejection())
++    }
++
++    @Test fun anyPriorRawFrameEvenSilentMetadataForbidsSpecialReplay() {
++        val cc = InferenceAdmissionTracker(InferenceErrorProtocol.CHAT_COMPLETIONS)
++        cc.decodeFrame("""{"id":"response-1","choices":[{"delta":{"role":"assistant"}}]}""", null) { Unit }
++        assertFalse(frameFailure(cc, body).isInferenceRateLimitRejection())
++        assertFalse(cc.transportFailure(rejection()).isInferenceRateLimitRejection())
++        val rs = InferenceAdmissionTracker(InferenceErrorProtocol.RESPONSES)
++        rs.decodeFrame("""{"type":"response.created","response":{"id":"response-1"}}""", "response.created") { Unit }
++        assertFalse(frameFailure(rs, """{"type":"error","message":"$message"}""", "error").isInferenceRateLimitRejection())
++        val transport = InferenceAdmissionTracker(InferenceErrorProtocol.CHAT_COMPLETIONS)
++        assertTrue(transport.transportFailure(rejection()).isInferenceRateLimitRejection())
++    }
++}
+diff --git a/ai/src/test/java/me/rerere/ai/provider/providers/openai/InferenceAdmissionDecoderTest.kt b/ai/src/test/java/me/rerere/ai/provider/providers/openai/InferenceAdmissionDecoderTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..7ec7c80490efa4693e3c8bc711e7bff09f424d13
+--- /dev/null
++++ b/ai/src/test/java/me/rerere/ai/provider/providers/openai/InferenceAdmissionDecoderTest.kt
+@@ -0,0 +1,93 @@
++package me.rerere.ai.provider.providers.openai
++
++import kotlinx.serialization.json.Json
++import me.rerere.ai.agent.isInferenceRateLimitRejection
++import me.rerere.ai.provider.stream.SseEvent
++import me.rerere.ai.provider.stream.StreamChunkDecoder
++import me.rerere.ai.ui.StreamChunk
++import me.rerere.ai.util.InferenceAdmissionTracker
++import me.rerere.ai.util.InferenceErrorProtocol
++import me.rerere.ai.util.standaloneJsonInferenceError
++import org.junit.Assert.*
++import org.junit.Test
++
++/** Actual OpenAI-compatible decoders, inert literal frames only. */
++class InferenceAdmissionDecoderTest {
++    private val message = "Inference rate limit reached for this user; retry after 60 seconds"
++    private val chatError = """{"error":{"message":"$message"}}"""
++    private val responseError = """{"type":"error","message":"$message","code":"rate_limit_exceeded"}"""
++
++    private fun decode(decoder: StreamChunkDecoder, tracker: InferenceAdmissionTracker, data: String, type: String? = null, id: String? = null) =
++        tracker.decodeFrame(data, type, id) { decoder.accept(SseEvent(id = id, event = type, data = data)) }
++
++    private fun failure(decoder: StreamChunkDecoder, tracker: InferenceAdmissionTracker, data: String, type: String? = null, id: String? = null): Throwable =
++        runCatching { decode(decoder, tracker, data, type, id) }.exceptionOrNull()!!
++
++    @Test fun firstPureErrorCanBeRejectedWithoutAcceptingEitherProtocol() {
++        assertTrue(failure(ChatCompletionsStreamDecoder(), InferenceAdmissionTracker(InferenceErrorProtocol.CHAT_COMPLETIONS),chatError).isInferenceRateLimitRejection())
++        assertTrue(failure(ResponseApiStreamDecoder(), InferenceAdmissionTracker(InferenceErrorProtocol.RESPONSES), responseError,"error").isInferenceRateLimitRejection())
++        assertFalse(failure(ChatCompletionsStreamDecoder(), InferenceAdmissionTracker(InferenceErrorProtocol.CHAT_COMPLETIONS),chatError,id="fixture-frame").isInferenceRateLimitRejection())
++
++        // The same pure recursive rejection contract must hold across actual
++        // standalone JSON bodies and the first literal error frame in both
++        // protocols. Neither non-null params nor nested contradictory codes are
++        // allowed to turn a generic failure into the special infinite wait.
++        val cases = listOf(
++            """{"message":"$message","code":"rate_limit_exceeded","param":null}""" to true,
++            """{"message":{"description":"$message","type":"rate_limit_error","param":null}}""" to true,
++            """{"message":"$message","param":"daily_quota"}""" to false,
++            """{"message":{"message":"$message","code":"insufficient_quota"}}""" to false,
++            """{"description":{"message":"$message","type":"billing_hard_limit_reached"}}""" to false,
++            """{"detail":{"message":"$message","param":"daily_quota"}}""" to false,
++            """{"message":"$message","param":42}""" to false,
++            """{"message":"$message","status_code":429}""" to false,
++            """{"message":"$message","description":"quota exhausted"}""" to false,
++        )
++        for ((detail, expected) in cases) {
++            val chat = """{"error":$detail}"""
++            val responses = """{"type":"error","error":$detail}"""
++            assertEquals(chat, expected, standaloneJsonInferenceError(Json.parseToJsonElement(chat)) != null)
++            assertEquals(responses, expected, standaloneJsonInferenceError(Json.parseToJsonElement(responses)) != null)
++            assertEquals(chat, expected, failure(ChatCompletionsStreamDecoder(),
++                InferenceAdmissionTracker(InferenceErrorProtocol.CHAT_COMPLETIONS), chat).isInferenceRateLimitRejection())
++            assertEquals(responses, expected, failure(ResponseApiStreamDecoder(),
++                InferenceAdmissionTracker(InferenceErrorProtocol.RESPONSES), responses, "error").isInferenceRateLimitRejection())
++        }
++        for (payload in listOf(
++            """{"type":"error","message":"$message","param":"daily_quota"}""",
++            """{"type":"error","message":{"message":"$message","code":"insufficient_quota"}}""",
++            """{"type":"error","message":{"description":"$message","code":"insufficient_quota"}}""",
++        )) {
++            assertNull(payload, standaloneJsonInferenceError(Json.parseToJsonElement(payload)))
++            assertFalse(payload, failure(ResponseApiStreamDecoder(),
++                InferenceAdmissionTracker(InferenceErrorProtocol.RESPONSES), payload, "error").isInferenceRateLimitRejection())
++        }
++    }
++
++    @Test fun chatDecoderSameFrameAlreadyProcessedMetadataOrContentCannotReplay() {
++        val prior = listOf(
++            """{"id":"fixture","model":"fixture","choices":[{"delta":{"role":"assistant"}}]}""",
++            """{"id":"fixture","choices":[{"delta":{"content":"hello"}}]}""",
++            """{"usage":{"prompt_tokens":2,"completion_tokens":1}}""",
++            """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"fixture-tool","function":{"name":"fixture","arguments":"{}"}}]}}]}""",
++        )
++        for (frame in prior) {
++            val decoder = ChatCompletionsStreamDecoder()
++            val tracker = InferenceAdmissionTracker(InferenceErrorProtocol.CHAT_COMPLETIONS)
++            assertFalse(frame, failure(decoder, tracker, frame + "\n" + chatError).isInferenceRateLimitRejection())
++        }
++    }
++
++    @Test fun responsesCreatedAndOtherSilentAdmissionFramesCannotReplay() {
++        val decoder = ResponseApiStreamDecoder()
++        val tracker = InferenceAdmissionTracker(InferenceErrorProtocol.RESPONSES)
++        val created = decode(decoder, tracker, """{"type":"response.created","response":{"id":"fixture","model":"fixture"}}""", "response.created")
++        assertTrue(created.chunks.isEmpty())
++        assertFalse(failure(decoder, tracker, responseError, "error").isInferenceRateLimitRejection())
++        val decoder2 = ResponseApiStreamDecoder()
++        val tracker2 = InferenceAdmissionTracker(InferenceErrorProtocol.RESPONSES)
++        val content = decode(decoder2, tracker2, """{"type":"response.output_text.delta","item_id":"fixture","delta":"hello"}""")
++        assertTrue(content.chunks.any { it is StreamChunk.TextDelta })
++        assertFalse(failure(decoder2, tracker2, responseError,"error").isInferenceRateLimitRejection())
++    }
++}
+diff --git a/ai/src/test/java/me/rerere/ai/provider/providers/openai/InferenceRejectionTransportTest.kt b/ai/src/test/java/me/rerere/ai/provider/providers/openai/InferenceRejectionTransportTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..a88ff6ddef5e229ef0bf4a0df69c9c83e2243bb2
+--- /dev/null
++++ b/ai/src/test/java/me/rerere/ai/provider/providers/openai/InferenceRejectionTransportTest.kt
+@@ -0,0 +1,202 @@
++package me.rerere.ai.provider.providers.openai
++
++import kotlinx.coroutines.flow.toList
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withTimeout
++import me.rerere.ai.agent.isInferenceRateLimitRejection
++import me.rerere.ai.provider.Model
++import me.rerere.ai.provider.CustomHeader
++import me.rerere.ai.provider.ProviderSetting
++import me.rerere.ai.provider.TextGenerationParams
++import me.rerere.ai.ui.UIMessage
++import me.rerere.ai.util.KeyRoulette
++import me.rerere.ai.util.TextRetryCredentialAffinity
++import okhttp3.Dns
++import okhttp3.OkHttpClient
++import okhttp3.Protocol
++import okhttp3.Response
++import okhttp3.Request
++import okhttp3.internal.http.RealResponseBody
++import okio.Buffer
++import org.junit.Assert.*
++import org.junit.Test
++
++/** Exercise actual request builders and SSE transport using a terminal local interceptor, no real DNS or sockets. */
++class InferenceRejectionTransportTest {
++    private val message = "Inference rate limit reached for this user; retry after 60 seconds"
++    private val errorBody = """{"error":{"message":"$message"}}"""
++    private val messages = listOf(UIMessage.user("fixture"))
++    private val setting = ProviderSetting.OpenAI(baseUrl = "https://fixture.invalid/v1", apiKey = "fixture-a fixture-b")
++    private class Rotation : KeyRoulette {
++        var count = 0
++        override fun next(keys: String, providerId: String) = keys.split(" ")[(count++) % 2]
++    }
++
++    private fun client(
++        status: Int,
++        body: String,
++        contentType: String,
++        chosen: MutableList<String>,
++        finalRequest: (Request) -> Request = { it },
++        priorMetadata: Boolean = false,
++        networkMetadata: ((Request) -> Request)? = null,
++        cacheMetadata: Boolean = false,
++    ) = OkHttpClient.Builder().dns(Dns { error("No DNS in this fixture") }).addInterceptor { chain ->
++        chosen += checkNotNull(chain.request().header("Authorization"))
++        val buffer = Buffer().writeUtf8(body)
++        // Construct response metadata only. Never follow a redirect, run a
++        // network interceptor, or make a request to the fixture's final URL.
++        val prior = if (priorMetadata) Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
++            .code(302).message("inert prior response metadata").build() else null
++        val network = networkMetadata?.let {
++            Response.Builder().request(it(chain.request())).protocol(Protocol.HTTP_1_1)
++                .code(status).message("inert lower-level response metadata").build()
++        }
++        val cached = if (cacheMetadata) Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
++            .code(status).message("inert cached response metadata").build() else null
++        Response.Builder().request(finalRequest(chain.request())).protocol(Protocol.HTTP_1_1).code(status)
++            .message("fixture").header("Content-Type", contentType)
++            .priorResponse(prior).networkResponse(network).cacheResponse(cached)
++            .body(RealResponseBody(contentType, buffer.size, buffer)).build()
++    }.build()
++
++    private fun close(client: OkHttpClient) {
++        client.dispatcher.cancelAll()
++        client.dispatcher.executorService.shutdownNow()
++        client.connectionPool.evictAll()
++    }
++
++    @Test fun bothActualNonstreamRoutesPinTheFirstActualRejectedCredential() = runBlocking {
++        val credentials = mutableListOf<String>()
++        val client = client(429, errorBody, "application/json", credentials)
++        try {
++            for (response in listOf(false,true)) {
++                val roulette = Rotation()
++                val api: OpenAIImpl = if (response) ResponseAPI(client,roulette) else ChatCompletionsAPI(client,roulette)
++                val affinity = TextRetryCredentialAffinity()
++                val params = TextGenerationParams(Model(modelId="fixture"), retryCredentialAffinity=affinity)
++                val first = runCatching { withTimeout(3000) { api.generateText(setting,messages,params) } }.exceptionOrNull()!!
++                assertTrue(first.isInferenceRateLimitRejection())
++                assertTrue(affinity.retainSelected())
++                val second = runCatching { withTimeout(3000) { api.generateText(setting,messages,params) } }.exceptionOrNull()!!
++                assertTrue(second.isInferenceRateLimitRejection())
++                assertEquals(1,roulette.count)
++                affinity.clear()
++            }
++            assertEquals(List(4) { "Bearer fixture-a" },credentials)
++        } finally { close(client) }
++    }
++
++    @Test fun bothActualStreamRoutesClassifyOnlyExplicitHttp429Rejections() = runBlocking {
++        for (status in listOf(429,503)) {
++            val credentials = mutableListOf<String>()
++            val client = client(status,errorBody,"application/json",credentials)
++            try {
++                for (response in listOf(false,true)) {
++                    val roulette = Rotation()
++                    val api: OpenAIImpl = if (response) ResponseAPI(client,roulette) else ChatCompletionsAPI(client,roulette)
++                    val params = TextGenerationParams(Model(modelId="fixture"),retryCredentialAffinity=TextRetryCredentialAffinity())
++                    val error = runCatching { withTimeout(3000) { api.streamText(setting,messages,params).toList() } }.exceptionOrNull()!!
++                    assertEquals(status == 429,error.isInferenceRateLimitRejection())
++                }
++                assertEquals(2, credentials.size)
++            } finally { close(client) }
++        }
++    }
++
++    @Test fun standaloneJsonErrorBodyOnlyMarksUnambiguousRejectionInBothRequestModes() = runBlocking {
++        for (response in listOf(false,true)) {
++            for (stream in listOf(false,true)) {
++                for (ambiguous in listOf(false,true)) {
++                    val body = if (ambiguous) """{"id":"fixture","error":{"message":"$message"}}""" else errorBody
++                    val credentials = mutableListOf<String>()
++                    val client = client(200,body,"application/json",credentials)
++                    try {
++                        val api: OpenAIImpl = if (response) ResponseAPI(client,Rotation()) else ChatCompletionsAPI(client,Rotation())
++                        val params = TextGenerationParams(Model(modelId="fixture"),retryCredentialAffinity=TextRetryCredentialAffinity())
++                        val error = runCatching { withTimeout(3000) {
++                            if (stream) api.streamText(setting,messages,params).toList() else api.generateText(setting,messages,params)
++                        } }.exceptionOrNull()
++                        assertEquals(!ambiguous,error?.isInferenceRateLimitRejection() == true)
++                        assertEquals(1,credentials.size)
++                    } finally { close(client) }
++                }
++            }
++        }
++    }
++
++    @Test fun actualSseRoutesDistinguishPureFirstRejectionFromAcceptedFrames() = runBlocking {
++        for (response in listOf(false,true)) {
++            val data = if (response) """{"type":"error","message":"$message"}""" else errorBody
++            val prior = if (response) """{"type":"response.created","response":{"id":"fixture"}}""" else
++                """{"id":"fixture","choices":[{"delta":{"role":"assistant"}}]}"""
++            for (accepted in listOf(false,true)) {
++                val wire = (if (accepted) "data: $prior\n\n" else "") + "data: $data\n\n"
++                val credentials = mutableListOf<String>()
++                val client = client(200,wire,"text/event-stream",credentials)
++                try {
++                    val api: OpenAIImpl = if (response) ResponseAPI(client,Rotation()) else ChatCompletionsAPI(client,Rotation())
++                    val params = TextGenerationParams(Model(modelId="fixture"),retryCredentialAffinity=TextRetryCredentialAffinity())
++                    val error = runCatching { withTimeout(3000) { api.streamText(setting,messages,params).toList() } }.exceptionOrNull()!!
++                    assertEquals(!accepted,error.isInferenceRateLimitRejection())
++                    assertEquals(1, credentials.size)
++                } finally { close(client) }
++            }
++        }
++    }
++
++    @Test fun specialRejectionRequiresUnambiguousActualFinalRequestIdentity() = runBlocking {
++        data class Identity(
++            val name: String,
++            val finalRequest: (Request) -> Request = { it },
++            val customHeaders: List<CustomHeader> = emptyList(),
++            val prior: Boolean = false,
++            val networkMetadata: ((Request) -> Request)? = null,
++            val cacheMetadata: Boolean = false,
++            val eligible: Boolean = false,
++        )
++        val shapes = listOf(
++            Identity("same actual request", eligible = true),
++            Identity("same actual network metadata", networkMetadata = { it }, eligible = true),
++            Identity("different final URL", { it.newBuilder().url("https://other-fixture.invalid/metadata").build() }),
++            Identity("different final authorization", { it.newBuilder().header("Authorization", "Bearer fixture-other").build() }),
++            Identity("duplicate final authorization", { it.newBuilder().addHeader("Authorization", "Bearer fixture-other").build() }),
++            Identity("duplicate original authorization", customHeaders = listOf(CustomHeader("Authorization", "Bearer fixture-custom"))),
++            Identity("different final method", { it.newBuilder().method("GET", null).build() }),
++            Identity("prior response chain", prior = true),
++            Identity("different lower-level authorization", networkMetadata = { it.newBuilder().header("Authorization", "Bearer fixture-other").build() }),
++            Identity("different lower-level URL", networkMetadata = { it.newBuilder().url("https://other-fixture.invalid/metadata").build() }),
++            Identity("cached response", cacheMetadata = true),
++        )
++        val mismatches = mutableListOf<String>()
++        for (responses in listOf(false,true)) {
++            for (stream in listOf(false,true)) {
++                val kinds = if (stream) listOf("http429", "json200", "sse200") else listOf("http429", "json200")
++                for (kind in kinds) for (shape in shapes) {
++                    val status = if (kind == "http429") 429 else 200
++                    val contentType = if (kind == "sse200") "text/event-stream" else "application/json"
++                    val error = if (kind == "sse200" && responses) """{"type":"error","message":"$message"}""" else errorBody
++                    val body = if (kind == "sse200") "data: $error\n\n" else error
++                    val credentials = mutableListOf<String>()
++                    val client = client(status,body,contentType,credentials,shape.finalRequest,shape.prior,shape.networkMetadata,shape.cacheMetadata)
++                    try {
++                        val api: OpenAIImpl = if (responses) ResponseAPI(client,Rotation()) else ChatCompletionsAPI(client,Rotation())
++                        val params = TextGenerationParams(Model(modelId="fixture"),customHeaders=shape.customHeaders,
++                            retryCredentialAffinity=TextRetryCredentialAffinity())
++                        val result = runCatching { withTimeout(3000) {
++                            if (stream) api.streamText(setting,messages,params).toList() else api.generateText(setting,messages,params)
++                        } }
++                        val failure = result.exceptionOrNull()
++                        val label = "$responses/$stream/$kind/${shape.name}"
++                        if (kind == "http429" || kind == "sse200" || stream) {
++                            assertTrue("original transport error must survive: $label", failure is me.rerere.ai.util.HttpException)
++                        }
++                        if ((failure?.isInferenceRateLimitRejection() == true) != shape.eligible) mismatches += label
++                        assertEquals("terminal interceptor exactly once: $label", 1, credentials.size)
++                    } finally { close(client) }
++                }
++            }
++        }
++        assertTrue("ambiguous credential/route received special retry: $mismatches", mismatches.isEmpty())
++    }
++}

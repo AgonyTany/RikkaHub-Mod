@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
-index 114fbfa71fb623df96808288a295ec489e235d40..4b3654a92671d8dec070ef23d1ef554d3f35aac7 100644
+index 114fbfa71fb623df96808288a295ec489e235d40..b09b79e23178408d2c4b6acd2d20b3dd0105a346 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 @@ -2,6 +2,16 @@ package me.rerere.rikkahub.data.ai
@@ -129,7 +129,7 @@ index 114fbfa71fb623df96808288a295ec489e235d40..4b3654a92671d8dec070ef23d1ef554d
          )
      }
  
-@@ -167,7 +226,7 @@ class ChatRequestFactory(
+@@ -167,15 +226,18 @@ class ChatRequestFactory(
                  UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
              ),
              providerSetting = turn.providerSetting,
@@ -137,8 +137,11 @@ index 114fbfa71fb623df96808288a295ec489e235d40..4b3654a92671d8dec070ef23d1ef554d
 +            messages = turn.payload?.start(messages, turn.tools) ?: messages,
              tools = turn.tools,
              stream = turn.assistant.streamOutput,
-             retry = turn.settings.retryPolicy(),
-@@ -175,7 +234,8 @@ class ChatRequestFactory(
+-            retry = turn.settings.retryPolicy(),
++            retry = turn.settings.retryPolicy().copy(
++                retryInferenceRateLimit = turn.providerSetting is ProviderSetting.OpenAI,
++            ),
+         )
          val hooks = object : AgentHooks {
              override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                  Log.i(TAG, "prepareStep: ${turn.model.id}")
@@ -148,7 +151,7 @@ index 114fbfa71fb623df96808288a295ec489e235d40..4b3654a92671d8dec070ef23d1ef554d
              }
  
              override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
-@@ -185,7 +245,8 @@ class ChatRequestFactory(
+@@ -185,7 +247,8 @@ class ChatRequestFactory(
  
              override suspend fun finishStep(message: UIMessage, newPartsFrom: Int) =
                  message.transformNewParts(newPartsFrom) {
@@ -158,7 +161,7 @@ index 114fbfa71fb623df96808288a295ec489e235d40..4b3654a92671d8dec070ef23d1ef554d
                          .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                          .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                  }
-@@ -354,16 +415,16 @@ internal suspend fun Flow<StreamChunk>.collectCompressionReply(
+@@ -354,16 +417,16 @@ internal suspend fun Flow<StreamChunk>.collectCompressionReply(
      val handler = StreamChunkHandler(model)
      var reply = UIMessage(role = MessageRole.ASSISTANT, parts = emptyList(), modelId = model.id)
      var receiving = false

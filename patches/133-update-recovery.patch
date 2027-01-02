@@ -319,7 +319,7 @@ diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/home/ProfileVM.kt b/a
      fun updateDisplaySetting(transform: (DisplaySetting) -> DisplaySetting) {
          viewModelScope.launch {
 diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
-index 7c849a984cd8eb442f965787fdc00d2953b2fafa..078c86aa49a706fbc5514b50a4061d889c875d27 100644
+index 7c849a984cd8eb442f965787fdc00d2953b2fafa..852242c3f772f7c71855ed442a3eb79423670882 100644
 --- a/app/src/main/res/values-ar/strings.xml
 +++ b/app/src/main/res/values-ar/strings.xml
 @@ -771,6 +771,7 @@
@@ -338,8 +338,16 @@ index 7c849a984cd8eb442f965787fdc00d2953b2fafa..078c86aa49a706fbc5514b50a4061d88
    <string name="update_card_downloading">جارٍ التنزيل، يرجى التحقق من شريط الحالة لمتابعة التقدم</string>
    <string name="update_card_new_version_found">تم العثور على إصدار جديد %s</string>
    <string name="update_card_unknown_error">خطأ غير معروف</string>
+@@ -1986,6 +1988,7 @@
+   <string name="workspace_detail_exit_selection">إنهاء التحديد</string>
+   <string name="workspace_detail_name_exists">يوجد ملف أو مجلد بهذا الاسم بالفعل</string>
+   <string name="chat_generation_provider_busy">المزوّد مشغول مؤقتًا</string>
++  <string name="chat_generation_inference_rate_limit_retrying">تم بلوغ حد معدل الاستدلال. ستتم إعادة المحاولة بعد 31 ثانية…</string>
+   <string name="setting_provider_page_continue_with_chatgpt">المتابعة مع ChatGPT</string>
+   <string name="setting_provider_page_chatgpt_other_account">استخدام حساب ChatGPT آخر</string>
+   <string name="setting_provider_page_chatgpt_manage_usage">إدارة الاستخدام</string>
 diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
-index f9a1f69ffd44fbb5479d9dc7cb9a41df3503df79..3e0be224f4426c2b08470f4daee38dcc0d53e5ce 100644
+index f9a1f69ffd44fbb5479d9dc7cb9a41df3503df79..9a39e50abaa7f10e9fcb11da61c7d1fab2c7798f 100644
 --- a/app/src/main/res/values-de/strings.xml
 +++ b/app/src/main/res/values-de/strings.xml
 @@ -660,6 +660,7 @@
@@ -358,8 +366,16 @@ index f9a1f69ffd44fbb5479d9dc7cb9a41df3503df79..3e0be224f4426c2b08470f4daee38dcc
    <string name="update_card_downloading">Wird heruntergeladen, den Fortschritt findest du in der Statusleiste</string>
    <string name="update_card_new_version_found">Neue Version gefunden: %s</string>
    <string name="update_card_unknown_error">Unbekannter Fehler</string>
+@@ -1986,6 +1988,7 @@
+   <string name="workspace_detail_exit_selection">Auswahl beenden</string>
+   <string name="workspace_detail_name_exists">Eine Datei oder ein Ordner mit diesem Namen existiert bereits</string>
+   <string name="chat_generation_provider_busy">Anbieter ist vorübergehend ausgelastet</string>
++  <string name="chat_generation_inference_rate_limit_retrying">Inferenz-Ratenlimit erreicht. Erneuter Versuch in 31 Sekunden…</string>
+   <string name="setting_provider_page_continue_with_chatgpt">Mit ChatGPT fortfahren</string>
+   <string name="setting_provider_page_chatgpt_other_account">Ein anderes ChatGPT-Konto verwenden</string>
+   <string name="setting_provider_page_chatgpt_manage_usage">Nutzung verwalten</string>
 diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
-index 31dd21e33225403fddcb973b72d79c4dcd88daee..601ac378c154a54140d7d4de6c58774bd34ea58d 100644
+index 31dd21e33225403fddcb973b72d79c4dcd88daee..b62879dcba61922829ae4bcf89d80ecfbf2db7d2 100644
 --- a/app/src/main/res/values-ja/strings.xml
 +++ b/app/src/main/res/values-ja/strings.xml
 @@ -1051,6 +1051,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
@@ -378,8 +394,16 @@ index 31dd21e33225403fddcb973b72d79c4dcd88daee..601ac378c154a54140d7d4de6c58774b
    <string name="setting_display_page_custom_font_remove">カスタムフォントを削除</string>
    <string name="setting_display_page_custom_font_title">カスタムフォント</string>
    <string name="setting_page_preferences">設定</string>
+@@ -1988,6 +1990,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
+   <string name="workspace_detail_exit_selection">選択を終了</string>
+   <string name="workspace_detail_name_exists">この名前のファイルまたはフォルダは既に存在します</string>
+   <string name="chat_generation_provider_busy">プロバイダーが一時的に混雑しています</string>
++  <string name="chat_generation_inference_rate_limit_retrying">推論のレート制限に達しました。31 秒後に再試行します…</string>
+   <string name="setting_provider_page_continue_with_chatgpt">ChatGPT で続ける</string>
+   <string name="setting_provider_page_chatgpt_other_account">別のChatGPTアカウントを使用する</string>
+   <string name="setting_provider_page_chatgpt_manage_usage">使用量を管理</string>
 diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
-index 35a387a234d5f7d186b80f1b6e7b723cea52d951..33b9e7dd7297a3e0757923826b2fa1d63280f1a5 100644
+index 35a387a234d5f7d186b80f1b6e7b723cea52d951..88290258a9013cf956dfb841c89a7ba0a900c8ff 100644
 --- a/app/src/main/res/values-ko-rKR/strings.xml
 +++ b/app/src/main/res/values-ko-rKR/strings.xml
 @@ -1051,6 +1051,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
@@ -398,8 +422,16 @@ index 35a387a234d5f7d186b80f1b6e7b723cea52d951..33b9e7dd7297a3e0757923826b2fa1d6
    <string name="setting_display_page_custom_font_remove">사용자 지정 글꼴 제거</string>
    <string name="setting_display_page_custom_font_title">사용자 지정 글꼴</string>
    <string name="setting_page_preferences">기본 설정</string>
+@@ -1988,6 +1990,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
+   <string name="workspace_detail_exit_selection">선택 종료</string>
+   <string name="workspace_detail_name_exists">이 이름의 파일 또는 폴더가 이미 존재합니다</string>
+   <string name="chat_generation_provider_busy">제공자가 일시적으로 혼잡합니다</string>
++  <string name="chat_generation_inference_rate_limit_retrying">추론 요청 제한에 도달했습니다. 31초 후 다시 시도합니다…</string>
+   <string name="setting_provider_page_continue_with_chatgpt">ChatGPT로 계속하기</string>
+   <string name="setting_provider_page_chatgpt_other_account">다른 ChatGPT 계정 사용</string>
+   <string name="setting_provider_page_chatgpt_manage_usage">사용량 관리</string>
 diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
-index fa690fc8d8d1f5b565144b5a796c5d453b742dd1..75f6a633589c1559db35de25d74607aba74711b3 100644
+index fa690fc8d8d1f5b565144b5a796c5d453b742dd1..a65ad019fd6a669db64e9163bdac979f9d37695f 100644
 --- a/app/src/main/res/values-ru/strings.xml
 +++ b/app/src/main/res/values-ru/strings.xml
 @@ -1051,6 +1051,7 @@
@@ -418,8 +450,16 @@ index fa690fc8d8d1f5b565144b5a796c5d453b742dd1..75f6a633589c1559db35de25d74607ab
    <string name="setting_display_page_custom_font_remove">Удалить пользовательский шрифт</string>
    <string name="setting_display_page_custom_font_title">Пользовательский шрифт</string>
    <string name="setting_page_preferences">Настройки</string>
+@@ -1988,6 +1990,7 @@
+   <string name="workspace_detail_exit_selection">Выйти из режима выбора</string>
+   <string name="workspace_detail_name_exists">Файл или папка с таким именем уже существует</string>
+   <string name="chat_generation_provider_busy">Провайдер временно перегружен</string>
++  <string name="chat_generation_inference_rate_limit_retrying">Достигнут лимит частоты запросов к модели. Повтор через 31 секунду…</string>
+   <string name="setting_provider_page_continue_with_chatgpt">Продолжить с ChatGPT</string>
+   <string name="setting_provider_page_chatgpt_other_account">Использовать другой аккаунт ChatGPT</string>
+   <string name="setting_provider_page_chatgpt_manage_usage">Управление использованием</string>
 diff --git a/app/src/main/res/values-th/strings.xml b/app/src/main/res/values-th/strings.xml
-index d4a9f5e81764292fce0cc354ac345233028e14b1..a7c04704092a5345328fe443698109f7f7c39463 100644
+index d4a9f5e81764292fce0cc354ac345233028e14b1..4bb3b5775615f6ad1a48f4b54f2f40a1c9052831 100644
 --- a/app/src/main/res/values-th/strings.xml
 +++ b/app/src/main/res/values-th/strings.xml
 @@ -621,6 +621,7 @@
@@ -438,8 +478,16 @@ index d4a9f5e81764292fce0cc354ac345233028e14b1..a7c04704092a5345328fe443698109f7
    <string name="update_card_downloading">กำลังดาวน์โหลด โปรดดูความคืบหน้าที่แถบสถานะ</string>
    <string name="update_card_new_version_found">พบเวอร์ชันใหม่ %s</string>
    <string name="update_card_unknown_error">เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ</string>
+@@ -1988,6 +1990,7 @@
+   <string name="workspace_detail_exit_selection">ออกจากการเลือก</string>
+   <string name="workspace_detail_name_exists">มีไฟล์หรือโฟลเดอร์ชื่อนี้อยู่แล้ว</string>
+   <string name="chat_generation_provider_busy">ผู้ให้บริการไม่ว่างชั่วคราว</string>
++  <string name="chat_generation_inference_rate_limit_retrying">ถึงขีดจำกัดอัตราการอนุมานแล้ว จะลองใหม่ใน 31 วินาที…</string>
+   <string name="setting_provider_page_continue_with_chatgpt">ดำเนินการต่อด้วย ChatGPT</string>
+   <string name="setting_provider_page_chatgpt_other_account">ใช้บัญชี ChatGPT อื่น</string>
+   <string name="setting_provider_page_chatgpt_manage_usage">จัดการการใช้งาน</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index e0a61c44051593094dd98fcbf6d219e612c2ead5..52e5dd1094be6dd1c3d4ff66edf567a3851b7037 100644
+index e0a61c44051593094dd98fcbf6d219e612c2ead5..e6a9e0e17cd14d0821fe6dd326a59509029d3a79 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
 @@ -1049,6 +1049,7 @@
@@ -458,6 +506,14 @@ index e0a61c44051593094dd98fcbf6d219e612c2ead5..52e5dd1094be6dd1c3d4ff66edf567a3
    <string name="setting_display_page_custom_font_remove">移除自訂字型</string>
    <string name="setting_display_page_custom_font_title">自訂字型</string>
    <string name="setting_page_preferences">偏好設定</string>
+@@ -1986,6 +1988,7 @@
+   <string name="workspace_detail_exit_selection">退出選取</string>
+   <string name="workspace_detail_name_exists">已有相同名稱的檔案或資料夾</string>
+   <string name="chat_generation_provider_busy">提供商暫時忙碌</string>
++  <string name="chat_generation_inference_rate_limit_retrying">模型推論觸發限流，31 秒後重試…</string>
+   <string name="setting_provider_page_continue_with_chatgpt">使用 ChatGPT 繼續</string>
+   <string name="setting_provider_page_chatgpt_other_account">使用其他 ChatGPT 帳號</string>
+   <string name="setting_provider_page_chatgpt_manage_usage">管理用量</string>
 diff --git a/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt b/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe0464256d267
@@ -1096,7 +1152,7 @@ index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..27c40e36452dc32c011c381298bfaaaa
      }
  
 diff --git a/app/src/main/res/values-zh/strings.xml b/app/src/main/res/values-zh/strings.xml
-index f3aaaab92da2f27f797ceba879233209622cf032..9fa694fde04df36f31d27ed177cf2075132c14bb 100644
+index f3aaaab92da2f27f797ceba879233209622cf032..3e3c0974866e1bd8b0c9a9cb212d9c9551a5cc19 100644
 --- a/app/src/main/res/values-zh/strings.xml
 +++ b/app/src/main/res/values-zh/strings.xml
 @@ -664,6 +664,7 @@
@@ -1115,7 +1171,15 @@ index f3aaaab92da2f27f797ceba879233209622cf032..9fa694fde04df36f31d27ed177cf2075
    <string name="update_card_downloading">正在下载，请在状态栏查看进度</string>
    <string name="update_card_new_version_found">发现新版本 %s</string>
    <string name="update_card_unknown_error">未知错误</string>
-@@ -2072,4 +2074,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+@@ -1990,6 +1992,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+   <string name="workspace_detail_exit_selection">退出选择</string>
+   <string name="workspace_detail_name_exists">已存在同名的文件或文件夹</string>
+   <string name="chat_generation_provider_busy">提供商暂时繁忙</string>
++  <string name="chat_generation_inference_rate_limit_retrying">模型推理触发限速，31 秒后重试…</string>
+   <string name="setting_provider_page_continue_with_chatgpt">使用 ChatGPT 继续</string>
+   <string name="setting_provider_page_chatgpt_other_account">使用其他 ChatGPT 账号</string>
+   <string name="setting_provider_page_chatgpt_manage_usage">管理用量</string>
+@@ -2072,4 +2075,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
    <string name="chat_message_link_opening">正在打开文件…</string>
    <string name="chat_message_link_open_failed">无法打开链接：%1$s</string>
    <string name="chat_message_link_no_workspace">当前会话没有绑定工作区，无法打开该文件</string>
@@ -1124,7 +1188,7 @@ index f3aaaab92da2f27f797ceba879233209622cf032..9fa694fde04df36f31d27ed177cf2075
 +    <string name="chat_page_queue_edit_save_failed">无法保存此次修改。当前草稿已保留，请重试或取消。</string>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 124dce08eac3aefbc23cb5cb0aea1e740258c20b..f9e8f4bc1bc4692134fde67a9bfbfb814f6f798c 100644
+index 124dce08eac3aefbc23cb5cb0aea1e740258c20b..74930b237073179ad2408adf9bbf33d51252a23b 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -671,6 +671,7 @@
@@ -1143,7 +1207,15 @@ index 124dce08eac3aefbc23cb5cb0aea1e740258c20b..f9e8f4bc1bc4692134fde67a9bfbfb81
    <string name="update_card_downloading">Downloading, please check status bar for progress</string>
    <string name="update_card_new_version_found">New version found %s</string>
    <string name="update_card_unknown_error">Unknown error</string>
-@@ -2070,4 +2072,7 @@
+@@ -1988,6 +1990,7 @@
+   <string name="workspace_detail_exit_selection">Exit selection</string>
+   <string name="workspace_detail_name_exists">A file or folder with this name already exists</string>
+   <string name="chat_generation_provider_busy">Provider is temporarily busy</string>
++  <string name="chat_generation_inference_rate_limit_retrying">Inference rate limit reached. Retrying in 31 seconds…</string>
+   <string name="setting_provider_page_continue_with_chatgpt">Continue with ChatGPT</string>
+   <string name="setting_provider_page_chatgpt_other_account">Use a different ChatGPT account</string>
+   <string name="setting_provider_page_chatgpt_manage_usage">Manage usage</string>
+@@ -2070,4 +2073,7 @@
    <string name="chat_message_link_opening">Opening file…</string>
    <string name="chat_message_link_open_failed">Couldn’t open link: %1$s</string>
    <string name="chat_message_link_no_workspace">This conversation has no workspace, so the file cannot be opened</string>

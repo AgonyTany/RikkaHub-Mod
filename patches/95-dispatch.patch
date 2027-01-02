@@ -87,7 +87,7 @@ index bbfe2bd5f0e99e36baa3464e4cbc6b55978fe81c..c4702cea67557be9c56a526b23c1a0ef
                  )
              }
 diff --git a/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt b/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
-index 189f05e75e56e3b2b4b6e975a6bafe4a037738cb..a79f96cc606fe327f2e6c84ba2260727c7b8c13e 100644
+index 189f05e75e56e3b2b4b6e975a6bafe4a037738cb..c3a961c3f27ea0a74bc95ab520879b4310a701b5 100644
 --- a/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/service/ChatService.kt
 @@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
@@ -560,7 +560,28 @@ index 189f05e75e56e3b2b4b6e975a6bafe4a037738cb..a79f96cc606fe327f2e6c84ba2260727
              Log.e(TAG, "runTurn: out of memory", e)
              Logging.log(TAG, "runTurn: $e")
              addError(
-@@ -1221,6 +1352,9 @@ class ChatService(
+@@ -960,6 +1091,10 @@ class ChatService(
+     }
+ 
+     private fun logRetry(attempt: RetryAttempt) {
++        if (attempt.inferenceRateLimit) {
++            Log.w(TAG, "Inference rate limit; retrying in ${attempt.delay}")
++            return
++        }
+         Log.w(
+             TAG,
+             "Provider request failed, retrying in ${attempt.delay} (${attempt.retry}/${attempt.maxRetries})",
+@@ -968,6 +1103,9 @@ class ChatService(
+     }
+ 
+     private fun retryStatus(attempt: RetryAttempt): String {
++        if (attempt.inferenceRateLimit) {
++            return context.getString(R.string.chat_generation_inference_rate_limit_retrying)
++        }
+         val cause = attempt.cause
+         val reason = when {
+             cause.isAdmissionTimeout() -> R.string.chat_generation_provider_busy
+@@ -1221,6 +1359,9 @@ class ChatService(
          clearSuggestions: Boolean,
          midTurn: Boolean = false,
      ) {
@@ -570,7 +591,7 @@ index 189f05e75e56e3b2b4b6e975a6bafe4a037738cb..a79f96cc606fe327f2e6c84ba2260727
          // 上次压缩失败的错误不会自动消失，重新压缩时清掉：成功了不该还显示失败，再失败也不会越堆越多
          _errors.update { list -> list.filterNot { !it.autoDismiss && it.conversationId == session.id } }
          val conversation = session.state.value
-@@ -1500,11 +1634,19 @@ class ChatService(
+@@ -1500,11 +1641,19 @@ class ChatService(
       */
      suspend fun deleteConversation(conversationId: Uuid) {
          val session = sessionManager.getOrCreate(conversationId)
@@ -595,7 +616,7 @@ index 189f05e75e56e3b2b4b6e975a6bafe4a037738cb..a79f96cc606fe327f2e6c84ba2260727
          }
          sessionManager.removeIfIdle(session)
          draftStore.discard(conversationId)
-@@ -1522,11 +1664,10 @@ class ChatService(
+@@ -1522,11 +1671,10 @@ class ChatService(
      }
  
      private fun discardQueuedMessages(session: ConversationSession) {
@@ -611,7 +632,7 @@ index 189f05e75e56e3b2b4b6e975a6bafe4a037738cb..a79f96cc606fe327f2e6c84ba2260727
      }
  
      // ---- 翻译消息 ----
-@@ -1652,7 +1793,7 @@ class ChatService(
+@@ -1652,7 +1800,7 @@ class ChatService(
      suspend fun stopGeneration(conversationId: Uuid) {
          val session = sessionManager.get(conversationId) ?: return
          val jobs = synchronized(session) {
