@@ -1,0 +1,7 @@
+# Task 2 / 4: fifth update metadata route
+
+Keep the existing update metadata fallback order: GitHub latest release API, canonical release's original.json, updates branch raw feed, jsDelivr mirror. Only after those four fail, try `https://ghproxy.net/https://raw.githubusercontent.com/AgonyTany/RikkaHub-Mod/updates/original.json`. A valid earlier route stops the sequence. The proxy supplies only metadata; the expected APK filename and canonical GitHub release URL, version, timestamp, single-download and typed parsing checks are unchanged.
+
+The original visible-update state/recovery, shared requests, cancellation, 4-second connect and 8-second call timeout, 512 KiB metadata limit, download handling and Play no-request gate remain unchanged. The fifth route increases the maximum number of sequential attempts from four to five; no parallel fetching, APK mirror, signing or release changes.
+
+Two new ordinary host tests and one app JVM test use literal synthetic metadata or an in-process interceptor with external DNS prohibited. Existing recovery and supplemental VM expectations are adjusted to the exact five-route failure sequence; jsDelivr success still stops after four. The selected source inventory is 1853 JVM / 154 Android, prior 1850/154 retained; all 160 Python and 63 held remain. Local targeted tests and ordinary CI are distinct; no real proxy reachability or APK download is claimed.

@@ -70,7 +70,8 @@ class ViewModelRecoveryProbe {
                     }).build()
             }.build()
         val checker=UpdateChecker(client,scope)
-        val routes=listOf(UpdateSources.api,UpdateChannel.feed,UpdateSources.rawFeed,UpdateSources.mirror)
+        val routes=listOf(UpdateSources.api,UpdateChannel.feed,UpdateSources.rawFeed,UpdateSources.mirror,
+            "https://ghproxy.net/https://raw.githubusercontent.com/AgonyTany/RikkaHub-Mod/updates/original.json")
         override fun close() {
             vmScope.cancel(); scope.cancel(); cancelled.countDown(); client.dispatcher.cancelAll()
             runBlocking { withTimeout(3_000) { vmScope.coroutineContext[Job]!!.join();scope.coroutineContext[Job]!!.join() } }

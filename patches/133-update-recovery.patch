@@ -656,10 +656,10 @@ index e0a61c44051593094dd98fcbf6d219e612c2ead5..4932eec2f1a9a3147630dfea68c16305
    <string name="setting_provider_page_chatgpt_manage_usage">管理用量</string>
 diff --git a/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt b/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe0464256d267
+index 0000000000000000000000000000000000000000..f9d45b3469428b67b2d9a9cc0a517d6db2dae93e
 --- /dev/null
 +++ b/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,391 @@
 +package me.rerere.rikkahub.utils
 +
 +import kotlinx.coroutines.CompletableDeferred
@@ -714,7 +714,7 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +    @Before fun mainDispatcher() { Dispatchers.setMain(Dispatchers.Default) }
 +    @After fun resetDispatcher() { Dispatchers.resetMain() }
 +
-+    private enum class Mode { OFFLINE, ONLINE, MIRROR_ONLY, BLOCK_BODY }
++    private enum class Mode { OFFLINE, ONLINE, MIRROR_ONLY, PROXY_ONLY, BLOCK_BODY }
 +    private class Rig : Closeable {
 +        private val version = "3.5.1.7"
 +        private val name = "RikkaHub-Mod-$version-arm64-v8a.apk"
@@ -752,6 +752,7 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +                val code = when {
 +                    scenario == Mode.OFFLINE -> 503
 +                    scenario == Mode.MIRROR_ONLY && requestUrl != UpdateSources.mirror -> 503
++                    scenario == Mode.PROXY_ONLY && requestUrl != proxyMetadata -> 503
 +                    else -> 200
 +                }
 +                val content = when {
@@ -766,7 +767,9 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +        val scope = AppScope()
 +        val checker = UpdateChecker(client, scope)
 +        val settings = MutableStateFlow(Settings())
-+        val four = listOf(UpdateSources.api, UpdateChannel.feed, UpdateSources.rawFeed, UpdateSources.mirror)
++        val firstFour = listOf(UpdateSources.api, UpdateChannel.feed, UpdateSources.rawFeed, UpdateSources.mirror)
++        val proxyMetadata = "https://ghproxy.net/https://raw.githubusercontent.com/AgonyTany/RikkaHub-Mod/updates/original.json"
++        val allFive = firstFour + proxyMetadata
 +
 +        override fun close() {
 +            scope.cancel()
@@ -806,7 +809,7 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +        Rig().use { rig ->
 +            val first = Visible(rig.scope, rig)
 +            val error = first.failure()
-+            assertEquals(rig.four, rig.requests.toList())
++            assertEquals(rig.allFive, rig.requests.toList())
 +            rig.checker.dismissFailure(error)
 +            withTimeout(3_000) { first.state.first { it === UiState.Idle } }
 +            first.close()
@@ -815,8 +818,8 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +            val second = Visible(rig.scope, rig)
 +            val recovered = second.success()
 +            assertEquals("3.5.1.7", recovered.version)
-+            assertEquals(rig.four + UpdateSources.api, rig.requests.toList())
-+            println("UPDATE_REOPEN first=4 recovered=5 version=${recovered.version}")
++            assertEquals(rig.allFive + UpdateSources.api, rig.requests.toList())
++            println("UPDATE_REOPEN first=5 recovered=6 version=${recovered.version}")
 +            second.close()
 +        }
 +    }
@@ -825,13 +828,13 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +        Rig().use { rig ->
 +            val view = Visible(rig.scope, rig)
 +            view.failure()
-+            assertEquals(rig.four, rig.requests.toList())
++            assertEquals(rig.allFive, rig.requests.toList())
 +            rig.disable()
 +            view.awaitLoading()
 +            rig.mode.set(Mode.ONLINE)
 +            rig.enable()
 +            assertEquals("3.5.1.7", view.success().version)
-+            assertEquals(rig.four + UpdateSources.api, rig.requests.toList())
++            assertEquals(rig.allFive + UpdateSources.api, rig.requests.toList())
 +            println("UPDATE_REENABLE calls=${rig.requests.size} success=true")
 +            view.close()
 +        }
@@ -843,7 +846,7 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +            val second = Visible(rig.scope, rig)
 +            val previous = first.failure()
 +            assertSame(previous, second.failure())
-+            assertEquals(rig.four, rig.requests.toList())
++            assertEquals(rig.allFive, rig.requests.toList())
 +            rig.mode.set(Mode.ONLINE)
 +            // Both UI cards can deliver the same retry click; only one new request generation.
 +            withContext(Dispatchers.Default) {
@@ -858,7 +861,7 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +            first.close(); second.close()
 +            val reopened = Visible(rig.scope, rig)
 +            assertEquals("3.5.1.7", reopened.success().version)
-+            assertEquals(rig.four + UpdateSources.api, rig.requests.toList())
++            assertEquals(rig.allFive + UpdateSources.api, rig.requests.toList())
 +            println("UPDATE_SINGLE_FLIGHT views=2 retryCalls=1 staleErrorIgnored=true")
 +            reopened.close()
 +        }
@@ -878,15 +881,40 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +            assertTrue(rig.requests.isEmpty())
 +            rig.enable()
 +            assertEquals("3.5.1.7", view.success().version)
-+            assertEquals(rig.four, rig.requests.toList())
++            assertEquals(rig.firstFour, rig.requests.toList())
 +            view.close()
 +            withTimeout(3_000) {
 +                while (rig.checker.updateState.value !== UiState.Loading) delay(5)
 +            }
 +            val reopened = Visible(rig.scope, rig)
 +            assertEquals("3.5.1.7", reopened.success().version)
-+            assertEquals(rig.four, rig.requests.toList())
++            assertEquals(rig.firstFour, rig.requests.toList())
 +            println("UPDATE_CACHE mirrorCalls=4 replayReset=true reopenedCalls=4 disabledAndInitCalls=0")
++            reopened.close()
++        }
++    }
++
++    @Test fun fifthProxyMetadataIsCachedWithCanonicalDownload() = runBlocking {
++        Rig().use { rig ->
++            rig.mode.set(Mode.PROXY_ONLY)
++            val view = Visible(rig.scope, rig)
++            val info = view.success()
++            assertEquals("3.5.1.7", info.version)
++            assertEquals("2026-12-31T00:00:00Z", info.publishedAt)
++            assertEquals("fixture", info.changelog)
++            val download = info.downloads.single()
++            assertEquals("RikkaHub-Mod-3.5.1.7-arm64-v8a.apk", download.name)
++            assertEquals("https://github.com/AgonyTany/RikkaHub-Mod/releases/download/v3.5.1.7/RikkaHub-Mod-3.5.1.7-arm64-v8a.apk", download.url)
++            assertEquals("1.0 MB", download.size)
++            assertEquals(rig.allFive, rig.requests.toList())
++            view.close()
++            withTimeout(3_000) {
++                while (rig.checker.updateState.value !== UiState.Loading) delay(5)
++            }
++            val reopened = Visible(rig.scope, rig)
++            assertEquals(info, reopened.success())
++            assertEquals(rig.allFive, rig.requests.toList())
++            println("UPDATE_PROXY_CACHE calls=5 canonicalDownload=true")
 +            reopened.close()
 +        }
 +    }
@@ -925,20 +953,20 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +        Rig().use { rig ->
 +            val view = Visible(rig.scope, rig)
 +            val first = view.failure()
-+            assertEquals(rig.four, rig.requests.toList())
++            assertEquals(rig.allFive, rig.requests.toList())
 +            rig.checker.retryFailure(first)
 +            val second = (withTimeout(3_000) {
 +                view.state.first { it is UiState.Error && it.error !== first }
 +            } as UiState.Error).error
-+            assertEquals(rig.four + rig.four, rig.requests.toList())
++            assertEquals(rig.allFive + rig.allFive, rig.requests.toList())
 +            rig.checker.retryFailure(first)
 +            delay(100)
-+            assertEquals(8, rig.requests.size)
++            assertEquals(10, rig.requests.size)
 +            rig.mode.set(Mode.ONLINE)
 +            rig.checker.retryFailure(second)
 +            assertEquals("3.5.1.7", view.success().version)
-+            assertEquals(rig.four + rig.four + UpdateSources.api, rig.requests.toList())
-+            println("UPDATE_RETRY_AGAIN oldErrorIgnored=true calls=9 recovered=true")
++            assertEquals(rig.allFive + rig.allFive + UpdateSources.api, rig.requests.toList())
++            println("UPDATE_RETRY_AGAIN oldErrorIgnored=true calls=11 recovered=true")
 +            view.close()
 +        }
 +    }
@@ -968,14 +996,14 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +            val error = retained.failure()
 +            rig.checker.dismissFailure(error)
 +            withTimeout(3_000) { retained.state.first { it === UiState.Idle } }
-+            assertEquals(rig.four, rig.requests.toList())
++            assertEquals(rig.allFive, rig.requests.toList())
 +            rig.mode.set(Mode.ONLINE)
 +            // Two distinct eligible views may overlap (e.g. during navigation).
 +            val entered = Visible(rig.scope, rig)
 +            assertEquals("3.5.1.7", entered.success().version)
 +            assertEquals("3.5.1.7", retained.success().version)
-+            assertEquals(rig.four + UpdateSources.api, rig.requests.toList())
-+            println("UPDATE_DISMISSED_OVERLAP retainedView=true recoveredCalls=5")
++            assertEquals(rig.allFive + UpdateSources.api, rig.requests.toList())
++            println("UPDATE_DISMISSED_OVERLAP retainedView=true recoveredCalls=6")
 +            retained.close(); entered.close()
 +        }
 +    }
@@ -994,8 +1022,8 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +            rig.checker.dismissFailure(previous)
 +            delay(150)
 +            assertSame("An old card must not replace the currently dismissed error", UiState.Idle, view.state.value)
-+            assertEquals(rig.four + rig.four, rig.requests.toList())
-+            println("UPDATE_STALE_DISMISS currentHidden=true calls=8")
++            assertEquals(rig.allFive + rig.allFive, rig.requests.toList())
++            println("UPDATE_STALE_DISMISS currentHidden=true calls=10")
 +            view.close()
 +        }
 +    }
@@ -1010,15 +1038,15 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +            first.close()
 +            rig.mode.set(Mode.ONLINE)
 +            delay(100)
-+            assertEquals(4, rig.requests.size)
++            assertEquals(5, rig.requests.size)
 +            val reopened = Visible(rig.scope, sameEntry)
 +            assertEquals("3.5.1.7", reopened.success().version)
 +            reopened.close()
 +            val cached = Visible(rig.scope, sameEntry)
 +            assertEquals("3.5.1.7", cached.success().version)
-+            assertEquals(rig.four + UpdateSources.api, rig.requests.toList())
++            assertEquals(rig.allFive + UpdateSources.api, rig.requests.toList())
 +            cached.close()
-+            println("UPDATE_STABLE_ENTRY fastReopen=true successCached=true calls=5")
++            println("UPDATE_STABLE_ENTRY fastReopen=true successCached=true calls=6")
 +        }
 +    }
 +

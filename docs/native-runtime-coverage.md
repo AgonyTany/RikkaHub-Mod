@@ -66,3 +66,5 @@ Task 2 / 1 candidate source-only addition: 22 ordinary AI identities for exact v
 Task 2 / 2 source-only candidate: add 28 ordinary JVM and 2 Android identities for safe insertion, selected history and queue receipt ownership, and actual provider request role ordering. Exact current source gate 1828 JVM / 152 Android; old 1800/150 and 63 held preserved. Real Android and full candidate CI remain pending.
 
 Task 2 / 3 source-only candidate: add 19 app JVM routing identities, 3 AI request-shape identities and 2 Android picker identities. Exact current source gate 1850 JVM / 154 Android; prior 1828/152 and all 63 held preserved. Local metadata/request construction uses no real service; device UI awaits candidate CI.
+
+Task 2 / 4 metadata fallback: 2 host JVM and 1 app JVM identities added (1853 JVM / 154 Android; 160 Python and 63 held unchanged). The five routes and their order are covered by ordinary literal and in-process HTTP fixtures; no real proxy, APK download, or physical device test. The original update recovery and 25 supplemental/Play zero-request contracts retain all identities. Full candidate CI remains pending.
