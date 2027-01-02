@@ -98,11 +98,11 @@ workspace/
 ({input}) => ({nativeCall:{port:"SKILL",name:"use_skill",args:{name:input.trim()}}})
 ```
 
-对应声明至少 `script.run` 与 `tools.invoke`。没有相应已启用工具或权限时会失败；不会自行安装技能或建立新的连接。进阶端口覆盖：
+上述本地技能示例对应声明至少 `script.run` 与 `tools.invoke`，本地技能应省略 `args.server`。如果技能来自已配置的 MCP 服务，按照已开放工具提供的 `<server>` 标识传入非空白的 `args.server`，还必须声明并获准 `network`；空白值不会选择服务器。没有相应已启用工具或权限时会失败；不会自行安装技能或建立新的连接。进阶端口覆盖：
 
 | port | 当前条件下绑定的宿主工具 | 额外权限（script.run 之外） |
 |---|---|---|
-| SKILL | use_skill | tools.invoke |
+| SKILL | use_skill（本地省略 args.server；服务器使用非空白 args.server） | 本地：tools.invoke；服务器：tools.invoke, network |
 | SEARCH | search_web | tools.invoke, network |
 | MCP | 已有 mcp__ 前缀工具 | tools.invoke, network |
 | HISTORY | recent_chats / conversation_search | tools.invoke, chat.history |

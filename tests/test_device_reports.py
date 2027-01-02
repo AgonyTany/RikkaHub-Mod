@@ -28,10 +28,11 @@ class DeviceReportsTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return reports.verify(root)
     def test_all_original_and_new_device_tests_required(self):
-        self.assertEqual(148,sum(map(len,reports.REQUIRED.values())))
+        self.assertEqual(150,sum(map(len,reports.REQUIRED.values())))
         self.assertEqual(5,len(reports.REQUIRED['plugin-runtime']))
-        self.assertEqual(46,len(reports.REQUIRED['host']))
-        self.assertEqual(70,len(reports.REQUIRED['app']))
+        self.assertEqual(47,len(reports.REQUIRED['host']))
+        self.assertEqual(71,len(reports.REQUIRED['app']))
+        self.assertIn('me.rerere.rikkahub.ui.pages.setting.DisplayFontUiTest.restoredCustomFontAvailabilityKeepsPreferenceAndOffersReimport',reports.REQUIRED['app'])
         self.assertEqual(27,len(reports.REQUIRED['speech']))
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);self.fixture(root)

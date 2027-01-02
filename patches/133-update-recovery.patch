@@ -319,9 +319,18 @@ diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/home/ProfileVM.kt b/a
      fun updateDisplaySetting(transform: (DisplaySetting) -> DisplaySetting) {
          viewModelScope.launch {
 diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index 7c849a984cd8eb442f965787fdc00d2953b2fafa..078c86aa49a706fbc5514b50a4061d889c875d27 100644
 --- a/app/src/main/res/values-ar/strings.xml
 +++ b/app/src/main/res/values-ar/strings.xml
-@@ -1282,6 +1282,7 @@
+@@ -771,6 +771,7 @@
+   <string name="setting_display_page_custom_font_import_failed">فشل استيراد الخط: %1$s</string>
+   <string name="setting_display_page_custom_font_import_success">تم استيراد الخط المخصص</string>
+   <string name="setting_display_page_custom_font_not_imported">لم يتم استيراد أي خط مخصص. يدعم ملفات .ttf و.otf و.ttc.</string>
++  <string name="setting_display_page_custom_font_unavailable">ملف الخط المخصص مفقود أو غير قابل للقراءة. يستخدم خيار «مخصص» الخط الافتراضي حتى تعيد استيراده.</string>
+   <string name="setting_display_page_custom_font_remove">إزالة الخط المخصص</string>
+   <string name="setting_display_page_custom_font_title">خط مخصص</string>
+   <string name="setting_display_page_enable_blur_effect_desc">تفعيل تأثير الضبابية على شريط إدخال الدردشة</string>
+@@ -1282,6 +1283,7 @@
    <string name="unpin_chat">إلغاء تثبيت الدردشة</string>
    <string name="update_card_check_failed">فشل التحقق من التحديث</string>
    <string name="update_card_close">إغلاق</string>
@@ -330,9 +339,18 @@ diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar
    <string name="update_card_new_version_found">تم العثور على إصدار جديد %s</string>
    <string name="update_card_unknown_error">خطأ غير معروف</string>
 diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
+index f9a1f69ffd44fbb5479d9dc7cb9a41df3503df79..3e0be224f4426c2b08470f4daee38dcc0d53e5ce 100644
 --- a/app/src/main/res/values-de/strings.xml
 +++ b/app/src/main/res/values-de/strings.xml
-@@ -1092,6 +1092,7 @@
+@@ -660,6 +660,7 @@
+   <string name="no_text_content_to_copy">Kein Textinhalt zum Kopieren verfügbar</string>
+   <string name="setting_display_page_custom_font_import_success">Eigene Schriftart importiert</string>
+   <string name="setting_display_page_custom_font_not_imported">Keine eigene Schriftart importiert. Unterstützt .ttf-, .otf- und .ttc-Dateien.</string>
++  <string name="setting_display_page_custom_font_unavailable">Die eigene Schriftdatei fehlt oder ist nicht lesbar. Bis zum erneuten Import verwendet „Benutzerdefiniert“ die Standardschrift.</string>
+   <string name="setting_display_page_custom_font_remove">Eigene Schriftart entfernen</string>
+   <string name="setting_display_page_custom_font_title">Eigene Schriftart</string>
+   <string name="setting_display_page_enable_blur_effect_desc">Aktiviert den Weichzeichner-Effekt auf der Chat-Eingabeleiste</string>
+@@ -1092,6 +1093,7 @@
    <string name="unpin_chat">Chat loslösen</string>
    <string name="update_card_check_failed">Updateprüfung fehlgeschlagen</string>
    <string name="update_card_close">Schließen</string>
@@ -341,9 +359,10 @@ diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de
    <string name="update_card_new_version_found">Neue Version gefunden: %s</string>
    <string name="update_card_unknown_error">Unbekannter Fehler</string>
 diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index 31dd21e33225403fddcb973b72d79c4dcd88daee..601ac378c154a54140d7d4de6c58774bd34ea58d 100644
 --- a/app/src/main/res/values-ja/strings.xml
 +++ b/app/src/main/res/values-ja/strings.xml
-@@ -1051,6 +1051,7 @@
+@@ -1051,6 +1051,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
    <string name="unpin_chat">チャットのピン留めを解除</string>
    <string name="update_card_check_failed">更新チェックに失敗しました</string>
    <string name="update_card_close">閉じる</string>
@@ -351,10 +370,19 @@ diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja
    <string name="update_card_downloading">ダウンロード中です。進捗はステータスバーでご確認ください</string>
    <string name="update_card_new_version_found">新しいバージョンが見つかりました %s</string>
    <string name="update_card_unknown_error">不明なエラー</string>
+@@ -1068,6 +1069,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
+   <string name="setting_display_page_custom_font_import_failed">フォントのインポートに失敗しました: %1$s</string>
+   <string name="setting_display_page_custom_font_import_success">カスタムフォントをインポートしました</string>
+   <string name="setting_display_page_custom_font_not_imported">カスタムフォントがインポートされていません。.ttf、.otf、.ttcファイルに対応しています。</string>
++  <string name="setting_display_page_custom_font_unavailable">カスタムフォントのファイルが見つからないか、読み込めません。再インポートするまで「カスタム」では既定のフォントが使用されます。</string>
+   <string name="setting_display_page_custom_font_remove">カスタムフォントを削除</string>
+   <string name="setting_display_page_custom_font_title">カスタムフォント</string>
+   <string name="setting_page_preferences">設定</string>
 diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+index 35a387a234d5f7d186b80f1b6e7b723cea52d951..33b9e7dd7297a3e0757923826b2fa1d63280f1a5 100644
 --- a/app/src/main/res/values-ko-rKR/strings.xml
 +++ b/app/src/main/res/values-ko-rKR/strings.xml
-@@ -1051,6 +1051,7 @@
+@@ -1051,6 +1051,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
    <string name="unpin_chat">채팅 고정 해제</string>
    <string name="update_card_check_failed">업데이트 확인 실패</string>
    <string name="update_card_close">닫기</string>
@@ -362,7 +390,16 @@ diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/value
    <string name="update_card_downloading">다운로드 중입니다. 진행 상황은 상태 표시줄을 확인하세요.</string>
    <string name="update_card_new_version_found">새 버전 발견 %s</string>
    <string name="update_card_unknown_error">알 수 없는 오류</string>
+@@ -1068,6 +1069,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
+   <string name="setting_display_page_custom_font_import_failed">폰트 가져오기 실패: %1$s</string>
+   <string name="setting_display_page_custom_font_import_success">사용자 지정 글꼴이 가져와졌습니다</string>
+   <string name="setting_display_page_custom_font_not_imported">사용자 지정 글꼴이 가져와지지 않았습니다. .ttf, .otf, .ttc 파일을 지원합니다.</string>
++  <string name="setting_display_page_custom_font_unavailable">사용자 지정 글꼴 파일이 없거나 읽을 수 없습니다. 다시 가져올 때까지 “사용자 지정”은 기본 글꼴을 사용합니다.</string>
+   <string name="setting_display_page_custom_font_remove">사용자 지정 글꼴 제거</string>
+   <string name="setting_display_page_custom_font_title">사용자 지정 글꼴</string>
+   <string name="setting_page_preferences">기본 설정</string>
 diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index fa690fc8d8d1f5b565144b5a796c5d453b742dd1..75f6a633589c1559db35de25d74607aba74711b3 100644
 --- a/app/src/main/res/values-ru/strings.xml
 +++ b/app/src/main/res/values-ru/strings.xml
 @@ -1051,6 +1051,7 @@
@@ -373,10 +410,27 @@ diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru
    <string name="update_card_downloading">Идёт загрузка, следите за прогрессом в строке состояния</string>
    <string name="update_card_new_version_found">Найдена новая версия %s</string>
    <string name="update_card_unknown_error">Неизвестная ошибка</string>
+@@ -1068,6 +1069,7 @@
+   <string name="setting_display_page_custom_font_import_failed">Не удалось импортировать шрифт: %1$s</string>
+   <string name="setting_display_page_custom_font_import_success">Пользовательский шрифт импортирован</string>
+   <string name="setting_display_page_custom_font_not_imported">Пользовательский шрифт не импортирован. Поддерживаются файлы .ttf, .otf и .ttc.</string>
++  <string name="setting_display_page_custom_font_unavailable">Файл пользовательского шрифта отсутствует или недоступен для чтения. До повторного импорта вариант «Пользовательский» использует шрифт по умолчанию.</string>
+   <string name="setting_display_page_custom_font_remove">Удалить пользовательский шрифт</string>
+   <string name="setting_display_page_custom_font_title">Пользовательский шрифт</string>
+   <string name="setting_page_preferences">Настройки</string>
 diff --git a/app/src/main/res/values-th/strings.xml b/app/src/main/res/values-th/strings.xml
+index d4a9f5e81764292fce0cc354ac345233028e14b1..a7c04704092a5345328fe443698109f7f7c39463 100644
 --- a/app/src/main/res/values-th/strings.xml
 +++ b/app/src/main/res/values-th/strings.xml
-@@ -1123,6 +1123,7 @@
+@@ -621,6 +621,7 @@
+   <string name="setting_asr_configure_language">ภาษา</string>
+   <string name="setting_display_page_custom_font_import_success">นำเข้าฟอนต์กำหนดเองแล้ว</string>
+   <string name="setting_display_page_custom_font_not_imported">ยังไม่ได้นำเข้าฟอนต์กำหนดเอง รองรับไฟล์ .ttf, .otf และ .ttc</string>
++  <string name="setting_display_page_custom_font_unavailable">ไฟล์ฟอนต์กำหนดเองหายไปหรืออ่านไม่ได้ ตัวเลือก “กำหนดเอง” จะใช้ฟอนต์เริ่มต้นจนกว่าจะนำเข้าใหม่</string>
+   <string name="setting_display_page_custom_font_remove">ลบฟอนต์กำหนดเอง</string>
+   <string name="setting_display_page_custom_font_title">ฟอนต์กำหนดเอง</string>
+   <string name="setting_display_page_enable_blur_effect_desc">เปิดใช้เอฟเฟกต์เบลอที่แถบป้อนแชท</string>
+@@ -1123,6 +1124,7 @@
    <string name="unpin_chat">เลิกปักหมุดแชท</string>
    <string name="update_card_check_failed">ตรวจสอบการอัปเดตไม่สำเร็จ</string>
    <string name="update_card_close">ปิด</string>
@@ -385,6 +439,7 @@ diff --git a/app/src/main/res/values-th/strings.xml b/app/src/main/res/values-th
    <string name="update_card_new_version_found">พบเวอร์ชันใหม่ %s</string>
    <string name="update_card_unknown_error">เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
+index e0a61c44051593094dd98fcbf6d219e612c2ead5..52e5dd1094be6dd1c3d4ff66edf567a3851b7037 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
 @@ -1049,6 +1049,7 @@
@@ -395,6 +450,14 @@ diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/value
    <string name="update_card_downloading">正在下載，請查看狀態列以瞭解進度</string>
    <string name="update_card_new_version_found">發現新版本 %s</string>
    <string name="update_card_unknown_error">未知錯誤</string>
+@@ -1066,6 +1067,7 @@
+   <string name="setting_display_page_custom_font_import_failed">匯入字型失敗：%1$s</string>
+   <string name="setting_display_page_custom_font_import_success">自訂字型已匯入</string>
+   <string name="setting_display_page_custom_font_not_imported">尚未匯入自訂字型。支援 .ttf、.otf 與 .ttc 檔案。</string>
++  <string name="setting_display_page_custom_font_unavailable">自訂字型檔案遺失或無法讀取。重新匯入前，「自訂」選項會使用預設字型。</string>
+   <string name="setting_display_page_custom_font_remove">移除自訂字型</string>
+   <string name="setting_display_page_custom_font_title">自訂字型</string>
+   <string name="setting_page_preferences">偏好設定</string>
 diff --git a/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt b/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe0464256d267
@@ -765,7 +828,7 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +
 +}
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
-index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..6f6a176c6529de5335845d3aea33d5a9a144f48f 100644
+index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..ad1545519a73e52f9c908abf8cafbe856aac697a 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
 @@ -38,6 +38,7 @@ import androidx.compose.material3.adaptive.currentWindowDpSize
@@ -803,8 +866,8 @@ index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..6f6a176c6529de5335845d3aea33d5a9
 -    val completionProviders = remember(assistant.workspaceId, conversation.workspaceCwd, workspaceRepository) {
 +    val extensionSkillManager: me.rerere.rikkahub.data.skills.SkillManager = koinInject()
 +    val hostContext = LocalContext.current.applicationContext
-+    val pluginReferences = me.rerere.mod.rememberPluginReferenceAvailability(assistant.pluginMode)
-+    val completionProviders = remember(assistant.workspaceId, conversation.workspaceCwd, workspaceRepository, extensionSkillManager, hostContext, pluginReferences.candidates) {
++    val pluginReferences = me.rerere.mod.rememberPluginReferenceAvailability(assistant.pluginMode, assistant.skillMode)
++    val completionProviders = remember(assistant.workspaceId, conversation.workspaceCwd, workspaceRepository, extensionSkillManager, hostContext, pluginReferences.candidates, assistant.skillMode) {
          assistant.workspaceId?.let { workspaceId ->
              listOf(
                  WorkspaceCompletionProvider(
@@ -813,11 +876,11 @@ index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..6f6a176c6529de5335845d3aea33d5a9
                  )
              )
 -        }.orEmpty()
-+        }.orEmpty() + me.rerere.rikkahub.ui.components.ai.completion.ExtensionCompletionProvider(hostContext, extensionSkillManager, pluginReferences.candidates)
++        }.orEmpty() + me.rerere.rikkahub.ui.components.ai.completion.ExtensionCompletionProvider(hostContext, extensionSkillManager, pluginReferences.candidates, assistant.skillMode)
      }
  
      // 列表滚到标题栏下面时才显示胶囊背景，空页面或在顶部时按钮直接浮在背景上
-@@ -411,61 +417,64 @@ private fun ChatPageContent(
+@@ -411,61 +417,65 @@ private fun ChatPageContent(
                          onDismiss = { showBackgroundTasks = false },
                      )
                  }
@@ -893,6 +956,7 @@ index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..6f6a176c6529de5335845d3aea33d5a9
 +                        settings = setting,
 +                        assistant = assistant,
 +                        currentPluginMode = { vm.assistant.value.pluginMode },
++                        currentSkillMode = { vm.assistant.value.skillMode },
 +                        chatModel = currentChatModel,
 +                        hazeState = hazeState,
 +                        completionProviders = completionProviders,
@@ -1032,10 +1096,18 @@ index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..27c40e36452dc32c011c381298bfaaaa
      }
  
 diff --git a/app/src/main/res/values-zh/strings.xml b/app/src/main/res/values-zh/strings.xml
-index f3aaaab92da2f27f797ceba879233209622cf032..913dab58689505f6b5ea09052e0b39c09db1da78 100644
+index f3aaaab92da2f27f797ceba879233209622cf032..9fa694fde04df36f31d27ed177cf2075132c14bb 100644
 --- a/app/src/main/res/values-zh/strings.xml
 +++ b/app/src/main/res/values-zh/strings.xml
-@@ -1099,6 +1099,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+@@ -664,6 +664,7 @@
+   <string name="setting_display_page_custom_font_import_failed">导入字体失败：%1$s</string>
+   <string name="setting_display_page_custom_font_import_success">自定义字体已导入</string>
+   <string name="setting_display_page_custom_font_not_imported">未导入自定义字体。支持 .ttf、.otf 和 .ttc 文件。</string>
++  <string name="setting_display_page_custom_font_unavailable">自定义字体文件缺失或无法读取。重新导入前，“自定义”选项会使用默认字体。</string>
+   <string name="setting_display_page_custom_font_remove">移除自定义字体</string>
+   <string name="setting_display_page_custom_font_title">自定义字体</string>
+   <string name="setting_display_page_enable_blur_effect_desc">在聊天输入栏启用模糊效果</string>
+@@ -1099,6 +1100,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
    <string name="unpin_chat">取消置顶聊天</string>
    <string name="update_card_check_failed">检查更新失败</string>
    <string name="update_card_close">关闭</string>
@@ -1043,7 +1115,7 @@ index f3aaaab92da2f27f797ceba879233209622cf032..913dab58689505f6b5ea09052e0b39c0
    <string name="update_card_downloading">正在下载，请在状态栏查看进度</string>
    <string name="update_card_new_version_found">发现新版本 %s</string>
    <string name="update_card_unknown_error">未知错误</string>
-@@ -2072,4 +2073,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+@@ -2072,4 +2074,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
    <string name="chat_message_link_opening">正在打开文件…</string>
    <string name="chat_message_link_open_failed">无法打开链接：%1$s</string>
    <string name="chat_message_link_no_workspace">当前会话没有绑定工作区，无法打开该文件</string>
@@ -1052,10 +1124,18 @@ index f3aaaab92da2f27f797ceba879233209622cf032..913dab58689505f6b5ea09052e0b39c0
 +    <string name="chat_page_queue_edit_save_failed">无法保存此次修改。当前草稿已保留，请重试或取消。</string>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 124dce08eac3aefbc23cb5cb0aea1e740258c20b..d76217cc9b1bb427f3330d45ab62c1ac7558e45d 100644
+index 124dce08eac3aefbc23cb5cb0aea1e740258c20b..f9e8f4bc1bc4692134fde67a9bfbfb814f6f798c 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1133,6 +1133,7 @@
+@@ -671,6 +671,7 @@
+   <string name="setting_display_page_custom_font_import_failed">Failed to import font: %1$s</string>
+   <string name="setting_display_page_custom_font_import_success">Custom font imported</string>
+   <string name="setting_display_page_custom_font_not_imported">No custom font imported. Supports .ttf, .otf, and .ttc files.</string>
++  <string name="setting_display_page_custom_font_unavailable">The custom font file is missing or unreadable. “Custom” uses the default font until you import it again.</string>
+   <string name="setting_display_page_custom_font_remove">Remove custom font</string>
+   <string name="setting_display_page_custom_font_title">Custom Font</string>
+   <string name="setting_display_page_enable_blur_effect_desc">Enable blur effect on chat input bar</string>
+@@ -1133,6 +1134,7 @@
    <string name="unpin_chat">Unpin the Chat</string>
    <string name="update_card_check_failed">Check update failed</string>
    <string name="update_card_close">Close</string>
@@ -1063,7 +1143,7 @@ index 124dce08eac3aefbc23cb5cb0aea1e740258c20b..d76217cc9b1bb427f3330d45ab62c1ac
    <string name="update_card_downloading">Downloading, please check status bar for progress</string>
    <string name="update_card_new_version_found">New version found %s</string>
    <string name="update_card_unknown_error">Unknown error</string>
-@@ -2070,4 +2071,7 @@
+@@ -2070,4 +2072,7 @@
    <string name="chat_message_link_opening">Opening file…</string>
    <string name="chat_message_link_open_failed">Couldn’t open link: %1$s</string>
    <string name="chat_message_link_no_workspace">This conversation has no workspace, so the file cannot be opened</string>

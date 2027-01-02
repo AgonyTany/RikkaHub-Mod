@@ -163,7 +163,15 @@
     "me.rerere.mod.PluginReferenceAvailabilityTest.disabledPausedRemovedAndRestoredReferencePreserveTextAndMetadata",
     "me.rerere.mod.PluginReferenceAvailabilityTest.onlyCurrentActiveToolsAreSuggestedInExplicitModes",
     "me.rerere.mod.PluginReferenceAvailabilityTest.pendingSnapshotDoesNotMislabelDraftButCannotOfferUnverifiedCandidates",
-    "me.rerere.mod.PluginReferenceAvailabilityTest.stalePickerCannotInsertAfterDisableOrRename"
+    "me.rerere.mod.PluginReferenceAvailabilityTest.stalePickerCannotInsertAfterDisableOrRename",
+    "me.rerere.mod.ExplicitReferenceContractTest.ambiguousPrimaryHasSpecificUnavailableReasonForDraftAndStaleClick",
+    "me.rerere.mod.ExplicitReferenceContractTest.clickRejectsChangedPrimaryEvenWhenNameAndOwnerStayTheSame",
+    "me.rerere.mod.ExplicitReferenceContractTest.explicitLoadUsesMainNotHigherPriorityHelperAndKeepsDirectory",
+    "me.rerere.mod.ExplicitReferenceContractTest.freshAmbiguousReferenceFailsBeforeAnySelectedSkillIsLoaded",
+    "me.rerere.mod.ExplicitReferenceContractTest.ordinaryContinuationDoesNotRequireNewPrimarySelection",
+    "me.rerere.mod.ExplicitReferenceContractTest.pickerOnlyOffersDeterminablePrimaryAndAutomaticDirectoryKeepsAllTools",
+    "me.rerere.mod.ExplicitReferenceContractTest.skillDispatchKeepsExistingAutoOffAndExplicitModes",
+    "me.rerere.mod.ExplicitReferenceContractTest.skillDraftWarnsOnlyWhenExplicitModeIsUnavailableWithoutChangingReference"
   ],
   "restore-journal": [
     "me.rerere.rikkahub.ShareSheetTest.decode should handle quota query",
@@ -894,7 +902,9 @@
     "me.rerere.rikkahub.data.repository.MemoryRepositoryOrdinaryImportTest.importMergesSelectedAssistantFilesAndPreservesOtherRecords",
     "me.rerere.rikkahub.data.skills.SkillPathsOrdinaryResolutionTest.resolvesSelectedSkillDirectoryAndOwnedChildFile",
     "me.rerere.rikkahub.data.ai.tools.DocumentToolsOrdinarySelectionTest.selectedHistoryAttachmentReturnsItsOwnNameAndContent",
-    "me.rerere.rikkahub.data.ai.tools.SkillsToolsOrdinaryOriginTest.sameNameExplicitLocalAndConfiguredFakeMcpKeepTheirOwnOrigin"
+    "me.rerere.rikkahub.data.ai.tools.SkillsToolsOrdinaryOriginTest.sameNameExplicitLocalAndConfiguredFakeMcpKeepTheirOwnOrigin",
+    "me.rerere.rikkahub.ui.components.ai.completion.ExtensionCompletionProviderModeTest.automaticAndOffNeverReadSkillCandidatesButKeepHashPicker",
+    "me.rerere.rikkahub.ui.components.ai.completion.ExtensionCompletionProviderModeTest.manualAndMixedOfferBothLocalAndImportedExactReferences"
   ],
   "common": [
     "me.rerere.common.http.RequestCancellationTest.cancelAwaitBeforeHeadersCancelsTheActualCall",

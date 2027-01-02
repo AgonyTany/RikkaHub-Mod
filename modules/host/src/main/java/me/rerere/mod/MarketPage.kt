@@ -19,6 +19,15 @@ import kotlinx.coroutines.sync.withLock
 import me.rerere.mod.plugins.*
 import me.rerere.mod.runtime.Access
 
+/** A batch result belongs to the source and catalog generation that started it. */
+internal data class MarketBatchSummary(val repo:String,val revision:Int,val done:Int,val total:Int) {
+    fun current(selected:String,generation:Int)=if(repo==selected && revision==generation) "$done / $total" else null
+}
+
+/** Preserve a current failure, but do not publish one from an obsolete market operation. */
+internal fun marketFailureForGeneration(previous:Boolean,selected:String,generation:Int,operationRepo:String,operationRevision:Int)=
+    previous || (selected==operationRepo && generation==operationRevision)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:Marketplace?=null, library:PluginLibrary?=null,
@@ -43,15 +52,17 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
     var category by remember { mutableStateOf<Category?>(null) }
     var pending by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf<List<Listing>>(emptyList()) }
-    var summary by remember { mutableStateOf("") }
+    var summary by remember { mutableStateOf<MarketBatchSummary?>(null) }
     var failed by remember { mutableStateOf(false) }
     val selected=listing?.takeIf {it.repo==repo && data?.listings?.contains(it)==true}
-    val updates=data?.let { catalog.updateList(state,repo,it) }.orEmpty()
+    // Search, category, and other UI state do not change update eligibility.
+    val updates=remember(catalog,state.rows,repo,revision,data) { data?.let { catalog.updateList(state,repo,it) }.orEmpty() }
     if(review.isNotEmpty() && library!=null) {
         val batch=review
         me.rerere.ui.components.RikkaConfirmDialog(true,stringResource(R.string.market_batch),stringResource(R.string.mod_confirm),stringResource(R.string.mod_cancel),
             onConfirm={
-                review=emptyList();pending=true;failed=false;summary=""
+                val batchRepo=repo;val batchRevision=revision
+                review=emptyList();pending=true;failed=false;summary=null
                 scope.launch {
                     var done=0
                     try {
@@ -63,10 +74,13 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
                                     library.install(verified,item.repo,item.spec.id,catalog=true)
                                 }
                                 done++
-                            } catch (e:CancellationException) {throw e} catch (_:Exception) {failed=true}
+                            } catch (e:CancellationException) {throw e} catch (_:Exception) {
+                                failed=marketFailureForGeneration(failed,repo,revision,batchRepo,batchRevision)
+                            }
                         }
                     } finally {
-                        pending=false;summary="$done / ${batch.size}"
+                        pending=false
+                        if(repo==batchRepo && revision==batchRevision) summary=MarketBatchSummary(batchRepo,batchRevision,done,batch.size)
                     }
                 }
             },onDismiss={review=emptyList()}) {
@@ -84,7 +98,7 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
     }
     fun selectRepo(value:String) {
         val current=sourceSnapshot.canonical(value) ?: return
-        repo=current;listing=null;review=emptyList();revision++
+        repo=current;listing=null;review=emptyList();summary=null;failed=false;revision++
     }
     fun publishSources(next:MarketSourcesSnapshot) {
         val current=sourceSnapshot.accept(next)
@@ -175,12 +189,15 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
                 }}}
                 item {Text(stringResource(R.string.market_changes),style=MaterialTheme.typography.titleMedium);Text(selected.changes)}
                 item {Button(modifier=Modifier.testTag("market-install"),enabled=!pending && allowed,onClick={
+                    val detailRepo=repo;val detailRevision=revision
                     pending=true;failed=false
                     scope.launch {
                         try {
                             val bytes=withContext(Dispatchers.IO) {selected.verified(download(selected))}
                             if(listing==selected && repo==selected.repo && !edit) install(selected,bytes)
-                        } catch(e:CancellationException) {throw e} catch(_:Exception) {failed=true} finally {pending=false}
+                        } catch(e:CancellationException) {throw e} catch(_:Exception) {
+                            failed=marketFailureForGeneration(failed,repo,revision,detailRepo,detailRevision)
+                        } finally {pending=false}
                     }
                 }) {Text(stringResource(label))}}
             } else {
@@ -188,7 +205,7 @@ internal fun MarketPage(state:LibraryState,initial:String,back:()->Unit,custom:M
                     Text(repo,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
                     TextButton(onClick={intent++;selectRepo(repo)},enabled=!pending && (data!=null || failed)){Text(stringResource(R.string.market_refresh))}
                 }}
-                if (summary.isNotBlank()) item {Text(stringResource(R.string.market_batch)+" · "+summary)}
+                summary?.current(repo,revision)?.let { value -> item {Text(stringResource(R.string.market_batch)+" · "+value)} }
                 if (updates.isNotEmpty() && library!=null) item { FilledTonalButton(onClick={review=updates},enabled=!pending,modifier=Modifier.testTag("batch")) {Text(stringResource(R.string.market_batch)+" (${updates.size})")} }
                 if(data?.cached==true) item {Text(stringResource(R.string.market_cached),color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 item { OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().testTag("market-search"),singleLine=true,placeholder={Text(stringResource(R.string.market_search))}) }

@@ -18,6 +18,7 @@ enum class UsageMode { AUTO, MANUAL, MIXED, OFF;
         MIXED -> defaults + explicit
         OFF -> emptySet()
     }
+    val allowsExplicitSkills get() = this==MANUAL || this==MIXED
     companion object { fun read(value:String) = entries.find { it.name==value } ?: OFF }
 }
 
@@ -49,7 +50,7 @@ class TurnDispatch private constructor(
             val skills=skillMode.resolve(skillDefaults,tags.skills)
             val plugins=if (pluginMode==UsageMode.AUTO) pluginDefaults+tags.plugins else pluginMode.resolve(pluginDefaults,tags.plugins)
             return TurnDispatch(skills,plugins,skillMode==UsageMode.AUTO || skillMode==UsageMode.MIXED,
-                skillMode.resolve(emptySet(),tags.skills),if(pluginMode==UsageMode.OFF) emptySet() else tags.plugins,tags.input)
+                if(skillMode.allowsExplicitSkills) tags.skills else emptySet(),if(pluginMode==UsageMode.OFF) emptySet() else tags.plugins,tags.input)
         }
     }
     suspend fun prepare(
@@ -62,6 +63,15 @@ class TurnDispatch private constructor(
         val entries=plan?.entries(Kind.CHAT_TOOL).orEmpty().filter { it.owner in forcedPlugins }
         val missing=forcedPlugins-entries.map { it.owner }.toSet()
         require(missing.isEmpty()) { "Plugin unavailable: ${missing.joinToString()}" }
+        // Resolve every freshly selected owner before loading any skill or starting
+        // an action. Continuations retain their existing receipt/approval handling.
+        val primaries=if(runDirect) forcedPlugins.associateWith { owner ->
+            val choices=entries.filter { it.owner==owner }
+            val primary=requireNotNull(explicitPrimary(choices.map { it.spec })) {
+                "Plugin $owner has no unique primary action (one DIRECT/WORKFLOW, one LOAD, or a unique main LOAD)"
+            }
+            choices.single { it.spec==primary }
+        } else emptyMap()
         val notes=mutableListOf<JsonElement>()
         var remaining=256*1024
         fun add(type:String,id:String,text:String) {
@@ -86,10 +96,15 @@ class TurnDispatch private constructor(
             }
         }
         for (owner in forcedPlugins) {
-            val actions=entries.filter { it.owner==owner && it.spec.invocation!=Invocation.LOAD }
-            require(actions.size<=1) { "Ambiguous primary action: $owner" }
-            if (!runDirect || actions.isEmpty()) continue
-            val entry=actions.single()
+            if (!runDirect) {
+                // Keep the original continuation guard; no new primary is selected.
+                require(entries.count { it.owner==owner && it.spec.invocation!=Invocation.LOAD }<=1) {
+                    "Ambiguous primary action: $owner"
+                }
+                continue
+            }
+            val entry=primaries.getValue(owner)
+            if (entry.spec.invocation==Invocation.LOAD) continue
             require(input.isNotBlank()) { "Input required: $owner" }
             val arg=buildJsonObject { put("input",input) }
             val result=checkNotNull(plan).run(entry,arg.toString())
@@ -104,9 +119,10 @@ class TurnDispatch private constructor(
         requested.forEach { add("tool",it.entry.owner,it.wireName) }
         val initial=if(runDirect) forcedPlugins.mapNotNull { owner ->
             if(entries.any { it.owner==owner && it.id in completed }) return@mapNotNull null
-            val candidates=requested.filter { it.entry.owner==owner && it.entry.spec.invocation==Invocation.LOAD }
-            val action=candidates.singleOrNull() ?: candidates.singleOrNull { it.entry.spec.key=="main" }
-            requireNotNull(action) { "Select one primary tool for $owner" }
+            val entry=primaries.getValue(owner)
+            val action=requireNotNull(requested.singleOrNull { it.entry==entry && entry.spec.invocation==Invocation.LOAD }) {
+                "Selected primary tool unavailable: $owner"
+            }
             require(input.isNotBlank()) { "Input required: $owner" }
             UIMessagePart.Tool(toolCallId="call_"+java.util.UUID.randomUUID().toString().replace("-",""),
                 toolName=action.wireName,input=buildJsonObject {put("input",input)}.toString())

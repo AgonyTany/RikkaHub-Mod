@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesUIPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesUIPage.kt
-index 3bf756b..cac9492 100644
+index 3bf756bc7b28633673cd9034a9fc8eb615411cc9..4414712f8cf1f37f7e7a1c9a70c7f408fb69f60a 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesUIPage.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingPreferencesUIPage.kt
 @@ -6,14 +6,18 @@ import android.net.Uri
@@ -55,17 +55,28 @@ index 3bf756b..cac9492 100644
  import kotlin.math.roundToInt
  import kotlinx.coroutines.Dispatchers
  import kotlinx.coroutines.launch
-@@ -75,7 +91,8 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
+@@ -58,6 +74,7 @@ import me.rerere.rikkahub.data.files.FileUtils
+ import me.rerere.rikkahub.ui.components.nav.BackButton
+ import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
+ import me.rerere.rikkahub.ui.components.ui.CardGroup
++import me.rerere.rikkahub.ui.components.ui.CardGroupScope
+ import me.rerere.rikkahub.ui.components.ui.CardGroupValue
+ import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
+ import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
+@@ -75,7 +92,11 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
      val context = LocalContext.current
      val toaster = LocalToaster.current
      val scope = rememberCoroutineScope()
 -    val chatFontFamily = rememberChatFontFamily(displaySetting)
 +    val fontChoices = rememberDisplayFontChoices(displaySetting)
 +    val chatFontFamily = fontChoices.getValue(displaySetting.chatFontFamily)
++    val customFontStatus = displaySetting.customChatFontStatus(
++        fontChoices.getValue(ChatFontFamily.CUSTOM) != FontFamily.Default,
++    )
 
      fun updateDisplaySetting(setting: DisplaySetting) {
          displaySetting = setting
-@@ -254,33 +271,11 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
+@@ -254,83 +275,22 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                      formItem(
                          headlineContent = { Text(stringResource(R.string.setting_display_page_chat_font_family_title)) },
                      ) {
@@ -97,17 +108,48 @@ index 3bf756b..cac9492 100644
 -                                    style = MaterialTheme.typography.labelSmall,
 -                                )
 +                        DisplayFontChoices(displaySetting.chatFontFamily, fontChoices) { family ->
-+                            if (family == ChatFontFamily.CUSTOM && displaySetting.chatCustomFontPath.isBlank()) {
++                            if (family == ChatFontFamily.CUSTOM && customFontStatus != CustomChatFontStatus.AVAILABLE) {
 +                                fontPickerLauncher.launch(CustomFontMimeTypesUI)
 +                            } else {
 +                                updateDisplaySetting(displaySetting.copy(chatFontFamily = family))
                              }
                          }
                      }
-@@ -312,13 +307,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
-                                     IconButton(
-                                         onClick = {
-                                             deleteCustomChatFontInternal(context, displaySetting.chatCustomFontPath)
+-                    item(
+-                        onClick = { fontPickerLauncher.launch(CustomFontMimeTypesUI) },
+-                        headlineContent = { Text(stringResource(R.string.setting_display_page_custom_font_title)) },
+-                        supportingContent = {
+-                            Text(
+-                                if (displaySetting.chatCustomFontName.isNotBlank()) {
+-                                    displaySetting.chatCustomFontName
+-                                } else {
+-                                    stringResource(R.string.setting_display_page_custom_font_not_imported)
+-                                }
+-                            )
++                    customChatFontItem(
++                        displaySetting,
++                        customFontStatus,
++                        onImport = { fontPickerLauncher.launch(CustomFontMimeTypesUI) },
++                        onRemove = {
++                            deleteCustomChatFontInternal(context, displaySetting.chatCustomFontPath)
++                            updateDisplaySetting(displaySetting.withoutCustomChatFont())
+                         },
+-                        trailingContent = {
+-                            Row {
+-                                IconButton(
+-                                    onClick = { fontPickerLauncher.launch(CustomFontMimeTypesUI) }
+-                                ) {
+-                                    Icon(
+-                                        HugeIcons.FileImport,
+-                                        contentDescription = stringResource(
+-                                            R.string.setting_display_page_custom_font_import
+-                                        )
+-                                    )
+-                                }
+-                                if (displaySetting.chatCustomFontPath.isNotBlank()) {
+-                                    IconButton(
+-                                        onClick = {
+-                                            deleteCustomChatFontInternal(context, displaySetting.chatCustomFontPath)
 -                                            updateDisplaySetting(
 -                                                displaySetting.copy(
 -                                                    chatFontFamily = ChatFontFamily.DEFAULT,
@@ -115,11 +157,22 @@ index 3bf756b..cac9492 100644
 -                                                    chatCustomFontName = "",
 -                                                )
 -                                            )
-+                                            updateDisplaySetting(displaySetting.withoutCustomChatFont())
-                                         }
-                                     ) {
-                                         Icon(
-@@ -346,21 +335,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
+-                                        }
+-                                    ) {
+-                                        Icon(
+-                                            HugeIcons.Delete02,
+-                                            contentDescription = stringResource(
+-                                                R.string.setting_display_page_custom_font_remove
+-                                            )
+-                                        )
+-                                    }
+-                                }
+-                            }
+-                        }
+                     )
+                     formItem(
+                         headlineContent = { Text(stringResource(R.string.setting_display_page_font_size_title)) },
+@@ -346,21 +306,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                              modifier = Modifier.fillMaxWidth(),
                          )
                          // 预览放在凹下去的底色里，和设置项本身区分开
@@ -142,7 +195,7 @@ index 3bf756b..cac9492 100644
                      }
                  }
              }
-@@ -424,6 +399,149 @@ private fun ChatFontFamily.toFontFamilyUI(customFontFamily: FontFamily): FontFam
+@@ -424,6 +370,211 @@ private fun ChatFontFamily.toFontFamilyUI(customFontFamily: FontFamily): FontFam
      ChatFontFamily.CUSTOM -> customFontFamily
  }
 
@@ -178,6 +231,68 @@ index 3bf756b..cac9492 100644
 +    val imported = rememberChatFontFamily(setting.copy(chatFontFamily = ChatFontFamily.CUSTOM))
 +    return remember(imported) { ChatFontFamily.entries.associateWith { it.toFontFamilyUI(imported) } }
 +}
++
++internal enum class CustomChatFontStatus {
++    NOT_IMPORTED,
++    AVAILABLE,
++    UNAVAILABLE,
++}
++
++/** Saved preference survives a settings-only restore; availability comes from the actual font loader. */
++internal fun DisplaySetting.customChatFontStatus(loaded: Boolean): CustomChatFontStatus = when {
++    loaded -> CustomChatFontStatus.AVAILABLE
++    chatFontFamily == ChatFontFamily.CUSTOM || chatCustomFontPath.isNotBlank() || chatCustomFontName.isNotBlank() ->
++        CustomChatFontStatus.UNAVAILABLE
++    else -> CustomChatFontStatus.NOT_IMPORTED
++}
++
++internal fun CardGroupScope.customChatFontItem(
++    displaySetting: DisplaySetting,
++    status: CustomChatFontStatus,
++    onImport: () -> Unit,
++    onRemove: () -> Unit,
++) = item(
++    onClick = onImport,
++    headlineContent = { Text(stringResource(R.string.setting_display_page_custom_font_title)) },
++    supportingContent = {
++        when (status) {
++            CustomChatFontStatus.NOT_IMPORTED -> Text(
++                stringResource(R.string.setting_display_page_custom_font_not_imported)
++            )
++            CustomChatFontStatus.AVAILABLE -> Text(
++                displaySetting.chatCustomFontName.ifBlank { displaySetting.chatCustomFontPath.substringAfterLast('/') }
++            )
++            CustomChatFontStatus.UNAVAILABLE -> Column {
++                if (displaySetting.chatCustomFontName.isNotBlank()) {
++                    Text(displaySetting.chatCustomFontName)
++                }
++                Text(
++                    stringResource(R.string.setting_display_page_custom_font_unavailable),
++                    color = MaterialTheme.colorScheme.error,
++                    modifier = Modifier.testTag("display-custom-font-unavailable"),
++                )
++            }
++        }
++    },
++    trailingContent = {
++        Row {
++            IconButton(onClick = onImport) {
++                Icon(
++                    HugeIcons.FileImport,
++                    contentDescription = stringResource(R.string.setting_display_page_custom_font_import),
++                )
++            }
++            if (displaySetting.chatCustomFontPath.isNotBlank()) {
++                IconButton(onClick = onRemove) {
++                    Icon(
++                        HugeIcons.Delete02,
++                        contentDescription = stringResource(R.string.setting_display_page_custom_font_remove),
++                    )
++                }
++            }
++        }
++    },
++)
 +
 +/** Retain the native connected choice style; add rows only when real glyphs do not fit. */
 +@Composable
@@ -294,10 +409,10 @@ index 3bf756b..cac9492 100644
      val extension = displayName.substringAfterLast('.', "")
 diff --git a/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt b/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt
 new file mode 100644
-index 0000000..7feb518
+index 0000000000000000000000000000000000000000..1d267ea65aeb2c7d981f63d9cc44ac2ed64153cb
 --- /dev/null
 +++ b/app/src/androidTest/java/me/rerere/rikkahub/ui/pages/setting/DisplayFontUiTest.kt
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,523 @@
 +package me.rerere.rikkahub.ui.pages.setting
 +
 +import android.graphics.Bitmap
@@ -732,6 +847,92 @@ index 0000000..7feb518
 +                assertEquals(ChatFontFamily.DEFAULT, active.chatFontFamily)
 +            }
 +            assertEquals(FontFamily.Default, sample())
++        } finally { dir.deleteRecursively() }
++    }
++
++    @Test fun restoredCustomFontAvailabilityKeepsPreferenceAndOffersReimport() {
++        val dir = Files.createTempDirectory(app.filesDir.toPath(), "display-restored-font-").toFile()
++        try {
++            val missing = File(dir, "missing.ttf")
++            val unavailable = File(dir, "not-a-file.ttf").apply { mkdir() }
++            val valid = File(dir, "valid.ttf")
++            app.resources.openRawResource(R.font.jetbrains_mono).use { input ->
++                valid.outputStream().use { input.copyTo(it) }
++            }
++            fun relative(file: File) = file.relativeTo(app.filesDir).invariantSeparatorsPath
++            val restored = DisplaySetting(
++                chatFontFamily = ChatFontFamily.CUSTOM,
++                chatCustomFontPath = relative(missing),
++                chatCustomFontName = "Restored fixture font",
++            )
++            setting.value = restored
++            var imports = 0
++            var effective: FontFamily? = null
++            ui.setContent {
++                MaterialExpressiveTheme(
++                    colorScheme = lightColorScheme(), typography = Typography,
++                    motionScheme = MotionScheme.expressive(),
++                ) {
++                    val display = setting.value
++                    val fonts = rememberDisplayFontChoices(display)
++                    val status = display.customChatFontStatus(
++                        fonts.getValue(ChatFontFamily.CUSTOM) != FontFamily.Default,
++                    )
++                    SideEffect { effective = fonts.getValue(display.chatFontFamily) }
++                    CardGroup {
++                        customChatFontItem(
++                            display, status,
++                            onImport = { imports++ },
++                            onRemove = { error("Reimport must not remove restored font metadata") },
++                        )
++                    }
++                }
++            }
++            val warning = ui.onNodeWithTag("display-custom-font-unavailable", useUnmergedTree = true)
++            warning.assertIsDisplayed()
++                .assertTextEquals(app.getString(R.string.setting_display_page_custom_font_unavailable))
++            ui.onNodeWithText(restored.chatCustomFontName, useUnmergedTree = true).assertIsDisplayed()
++            ui.onNodeWithContentDescription(app.getString(R.string.setting_display_page_custom_font_import))
++                .performClick()
++            ui.runOnIdle {
++                assertEquals(1, imports)
++                assertEquals(restored, setting.value)
++                assertEquals(FontFamily.Default, effective)
++                assertFalse(missing.exists())
++                // Existing but non-file attachment must also be unavailable.
++                setting.value = restored.copy(chatCustomFontPath = relative(unavailable))
++            }
++            warning.assertIsDisplayed()
++            ui.runOnIdle {
++                assertEquals(FontFamily.Default, effective)
++                assertTrue(unavailable.isDirectory)
++                setting.value = restored.copy(chatFontFamily = ChatFontFamily.SERIF)
++            }
++            warning.assertIsDisplayed()
++            ui.runOnIdle {
++                assertEquals(FontFamily.Serif, effective)
++                assertEquals(relative(missing), setting.value.chatCustomFontPath)
++                // A complete restore (or successful reimport) has a usable file.
++                setting.value = restored.copy(chatCustomFontPath = relative(valid))
++            }
++            warning.assertDoesNotExist()
++            ui.onNodeWithText(restored.chatCustomFontName, useUnmergedTree = true).assertIsDisplayed()
++            ui.runOnIdle {
++                assertNotNull(effective)
++                assertNotEquals(FontFamily.Default, effective)
++                assertNotEquals(FontFamily.Serif, effective)
++                assertEquals(ChatFontFamily.CUSTOM, setting.value.chatFontFamily)
++                assertEquals(relative(valid), setting.value.chatCustomFontPath)
++                assertEquals(restored.chatCustomFontName, setting.value.chatCustomFontName)
++                assertTrue(valid.isFile)
++                setting.value = DisplaySetting()
++            }
++            warning.assertDoesNotExist()
++            ui.onNodeWithText(
++                app.getString(R.string.setting_display_page_custom_font_not_imported),
++                useUnmergedTree = true,
++            ).assertIsDisplayed()
++            ui.runOnIdle { assertEquals(FontFamily.Default, effective) }
 +        } finally { dir.deleteRecursively() }
 +    }
 +}

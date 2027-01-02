@@ -98,6 +98,13 @@ class MarketSourceEditTest {
             val old=market.sourceSnapshot()
             val deleted=market.editSource(remove(a))
             assertNull(deleted.canonical(a))
+            // A delayed source removal selects the built-in fallback; an old
+            // operation failure is not a failure of that new source/generation.
+            val fallback=deleted.canonical(a) ?: default
+            assertEquals(default,fallback)
+            assertFalse(marketFailureForGeneration(false,fallback,2,a,1))
+            assertTrue(marketFailureForGeneration(false,fallback,2,fallback,2))
+            assertTrue(marketFailureForGeneration(true,fallback,2,a,1))
             val readded=market.editSource(add(a.uppercase()))
             assertEquals(a.uppercase(),readded.canonical(a))
             val late=Marketplace(dir).sourceSnapshot()
@@ -147,6 +154,22 @@ class MarketSourceEditTest {
             assertNull(stale.current(a,2))
             assertEquals(result,fresh.current(b,2))
             assertEquals(b,fresh.current(b,2)!!.listings.single().repo)
+            // Batch completion is owned by the same selected source and generation,
+            // not just by its result count or a source with the same name later.
+            val completed=MarketBatchSummary(a,1,1,1)
+            assertEquals("1 / 1",completed.current(a,1))
+            assertNull(completed.current(b,2))
+            assertNull(completed.current(a,3))
+            assertNull(completed.current(a,2))
+            assertEquals("0 / 1",MarketBatchSummary(b,2,0,1).current(b,2))
+            // Delayed batch/detail failure receipts use exactly the same source
+            // and generation boundary, while preserving a current visible failure.
+            assertFalse(marketFailureForGeneration(false,b,2,a,1))
+            assertTrue(marketFailureForGeneration(false,b,2,b,2))
+            assertTrue(marketFailureForGeneration(true,b,2,a,1))
+            assertFalse(marketFailureForGeneration(false,a,2,a,1))
+            assertFalse(marketFailureForGeneration(false,a,3,a,1))
+            assertTrue(marketFailureForGeneration(false,a,3,a,3))
             println("MARKET_ACTION cancellationPropagates=true staleCatalogRejected=true")
         } finally {dir.deleteRecursively()}
     }

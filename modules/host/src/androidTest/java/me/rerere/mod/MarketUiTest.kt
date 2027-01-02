@@ -143,6 +143,8 @@ class MarketUiTest {
         val catalog=inst.context.assets.open("market/index.json").use {it.readBytes()}
         val zip=inst.context.assets.open("market/sample.b64").use {java.util.Base64.getDecoder().decode(it.readBytes())}
         val store=Marketplace(dir){catalog}
+        val otherSource="example/alternate"
+        store.saveSources(listOf(otherSource))
         val registry=newRegistry();val lib=PluginLibrary(dir,registry,ScriptRuntime(app,registry))
         val info=PluginPackage.read(zip)
         val bytes=java.io.ByteArrayOutputStream()
@@ -178,6 +180,21 @@ class MarketUiTest {
             assertEquals("1.0.0",lib.state.value.rows.single().spec.version)
             assertFalse(lib.state.value.rows.single().version.enabled)
         }
+        fun switchSource(origin:String) {
+            ui.onNodeWithTag("sources").performClick()
+            ui.onNodeWithTag("market-source:$origin").performScrollTo().performClick()
+            ui.waitUntil(8000) {
+                ui.onAllNodesWithText(origin).fetchSemanticsNodes().isNotEmpty() &&
+                    ui.onAllNodesWithTag("market:${info.spec.id}").fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.waitForIdle()
+            ui.onNodeWithText(summaryText).assertDoesNotExist()
+        }
+        // Both sources are backed by the same inert local catalog fixture; no new
+        // install or update occurs on source navigation. A's old summary must not
+        // appear on B, nor revive when A is selected at a new generation.
+        switchSource(otherSource)
+        switchSource(Marketplace.DEFAULT)
         lib.rollback(info.spec.id);assertEquals("0.9.0",lib.state.value.rows.single().spec.version)
         ui.onNodeWithContentDescription(app.getString(R.string.mod_back)).performClick()
         ui.waitUntil(8000){disposed.get()}

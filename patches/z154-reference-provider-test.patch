@@ -1,0 +1,45 @@
+diff --git a/app/src/test/java/me/rerere/rikkahub/ui/components/ai/completion/ExtensionCompletionProviderModeTest.kt b/app/src/test/java/me/rerere/rikkahub/ui/components/ai/completion/ExtensionCompletionProviderModeTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..ef9d2a5de4559f35da530e4265e56856982a016f
+--- /dev/null
++++ b/app/src/test/java/me/rerere/rikkahub/ui/components/ai/completion/ExtensionCompletionProviderModeTest.kt
+@@ -0,0 +1,39 @@
++package me.rerere.rikkahub.ui.components.ai.completion
++
++import androidx.compose.ui.text.TextRange
++import kotlinx.coroutines.runBlocking
++import me.rerere.mod.Mention
++import org.junit.Assert.*
++import org.junit.Test
++
++/** Ordinary picker data only, with no real skill manager or runtime. */
++class ExtensionCompletionProviderModeTest {
++    private val plugin=Mention("plugin","tool","Ordinary tool")
++    private val notes=Mention("skill","notes","Local notes")
++    private val imported=Mention("skill","static-notes","Imported notes")
++    private fun query(text:String)=ChatCompletionContext(text,TextRange(text.length))
++
++    @Test fun automaticAndOffNeverReadSkillCandidatesButKeepHashPicker() = runBlocking {
++        for(mode in listOf("AUTO","OFF","unknown")) {
++            var reads=0
++            val provider=ExtensionCompletionProvider(listOf(plugin),mode) { reads++;listOf(notes,imported) }
++            assertNull(provider.complete(query("\$notes")))
++            assertNull(provider.complete(query("＄notes")))
++            assertEquals(listOf(plugin),provider.complete(query("#Ordinary"))!!.items.map { it.mention })
++            assertEquals(0,reads)
++        }
++    }
++
++    @Test fun manualAndMixedOfferBothLocalAndImportedExactReferences() = runBlocking {
++        for(mode in listOf("MANUAL","MIXED")) {
++            var reads=0
++            val provider=ExtensionCompletionProvider(listOf(plugin),mode) { reads++;listOf(notes,imported) }
++            val result=checkNotNull(provider.complete(query("say \$notes")))
++            assertEquals(TextRange(4,10),result.replacementRange)
++            assertEquals(listOf(notes,imported),result.items.map { it.mention })
++            assertEquals(1,reads)
++            assertEquals(listOf(plugin),provider.complete(query("#Ordinary"))!!.items.map { it.mention })
++            assertEquals(1,reads)
++        }
++    }
++}

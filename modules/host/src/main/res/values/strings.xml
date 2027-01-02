@@ -120,4 +120,6 @@
     <string name="mod_quick_paused">Plugins are paused. Resume from Manage.</string>
     <string name="market_batch">Update all from this source</string>
     <string name="mod_ref_unavailable">A selected plugin is unavailable. Enable it, change plugin mode, or remove its reference.</string>
+    <string name="mod_ref_primary_ambiguous">Selected plugin has no unique primary action. Choose another plugin or remove its reference.</string>
+    <string name="mod_ref_skill_mode">Explicit skill selection requires Manual or Mixed skill mode. Change the mode or remove this reference.</string>
 </resources>

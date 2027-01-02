@@ -292,7 +292,7 @@ index 4bc762c..641abe4 100644
              settings.copy(
                  backupReminderConfig = settings.backupReminderConfig.copy(
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
-index 951bd5e..86b6825 100644
+index 951bd5e834ae3cd2be1b589031958005c2cfdb1a..f0d5a93b9d5397ba522a2c34dbdc91a33f67df7f 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/backup/tabs/ImportExportTab.kt
 @@ -24,6 +24,18 @@ import androidx.compose.ui.unit.dp
@@ -420,7 +420,8 @@ index 951bd5e..86b6825 100644
 +                    if (e is kotlinx.coroutines.CancellationException) return@onFailure
                      e.printStackTrace()
                      toaster.show(
-                         context.getString(R.string.backup_page_restore_failed, e.message ?: ""),
+-                        context.getString(R.string.backup_page_restore_failed, e.message ?: ""),
++                        context.getString(R.string.chat_page_export_failed, e.message ?: ""),
                          type = ToastType.Error
                      )
                  }

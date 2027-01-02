@@ -39,8 +39,8 @@ class JvmReportsTest(unittest.TestCase):
         return subprocess.run([sys.executable,str(GATE),str(root)],capture_output=True,text=True)
 
     def test_exact_original_and_new_regression_counts(self):
-        self.assertEqual({k:len(v) for k,v in REQUIRED.items()}, {'plugin-api': 2, 'plugin-core': 9, 'plugin-runtime': 33, 'host': 114, 'restore-journal': 729, 'common': 15, 'speech': 55, 'ai': 369, 'search': 115, 'oauth': 27, 'mediagen': 55, 'ui': 7, 'terminal': 144, 'document': 12, 'workspace': 82})
-        self.assertEqual(sum(map(len,REQUIRED.values())), 1768)
+        self.assertEqual({k:len(v) for k,v in REQUIRED.items()}, {'plugin-api': 2, 'plugin-core': 9, 'plugin-runtime': 33, 'host': 122, 'restore-journal': 731, 'common': 15, 'speech': 55, 'ai': 369, 'search': 115, 'oauth': 27, 'mediagen': 55, 'ui': 7, 'terminal': 144, 'document': 12, 'workspace': 82})
+        self.assertEqual(sum(map(len,REQUIRED.values())), 1778)
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);self.fixture(root)
             result=self.checked(root)
@@ -223,6 +223,7 @@ class JvmReportsTest(unittest.TestCase):
                 app=next(command for command in commands if command[1]==':app:testGithubDebugUnitTest')
                 self.assertEqual(set(app[3::2]),{
                     'me.rerere.rikkahub.ShareSheetTest',
+                    'me.rerere.rikkahub.ui.components.ai.completion.ExtensionCompletionProviderModeTest',
                     'me.rerere.rikkahub.data.ai.BackgroundTextGenerationParamsTest',
                     'me.rerere.rikkahub.data.ai.TransformNewPartsTest',
                     'me.rerere.rikkahub.data.ai.account.ChatGPTAuthTest.consent is requested again after plan usage was declined',

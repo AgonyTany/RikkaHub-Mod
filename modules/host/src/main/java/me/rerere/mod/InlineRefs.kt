@@ -147,11 +147,17 @@ class InlineRefs {
     }
 }
 
-internal fun LibraryState.selectableToolOwners():Set<String> =
-    if (paused) emptySet() else rows.asSequence().filter { row ->
+private fun LibraryState.activeToolRows():List<PluginRow> =
+    if (paused) emptyList() else rows.filter { row ->
         row.version.enabled && row.spec.id in activeToolOwners &&
             row.spec.contributions.any { it.kind==me.rerere.mod.plugins.Kind.CHAT_TOOL }
-    }.map { it.spec.id }.toSet()
+    }
+
+internal fun LibraryState.selectableToolOwners():Set<String> =
+    activeToolRows().filter { explicitPrimary(it.spec.contributions)!=null }.mapTo(linkedSetOf()) { it.spec.id }
+
+internal fun LibraryState.ambiguousToolOwners():Set<String> =
+    activeToolRows().filter { explicitPrimary(it.spec.contributions)==null }.mapTo(linkedSetOf()) { it.spec.id }
 
 internal fun LibraryState.pluginMentions():List<Mention> {
     val owners=selectableToolOwners()

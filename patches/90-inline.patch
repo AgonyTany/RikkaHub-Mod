@@ -19,18 +19,19 @@ index 0c8bdf4..ee22a67 100644
      }
  }
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
-index a70deab2a00d0731d731eeee4b95cb595f999c1f..c8ea28be7b5418a24d84a1c93108c8f85de7b826 100644
+index a70deab2a00d0731d731eeee4b95cb595f999c1f..61bc5e4078f554a33ffd7de8602c8fef6ab55c77 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt
-@@ -130,6 +130,7 @@ fun ChatInput(
+@@ -130,6 +130,8 @@ fun ChatInput(
      settings: Settings,
      // 会话视角下的助手和模型：会话开始后以会话上固定的配置为准
      assistant: Assistant,
 +    currentPluginMode: () -> String,
++    currentSkillMode: () -> String,
      chatModel: Model?,
      hazeState: HazeState,
      modifier: Modifier = Modifier,
-@@ -143,7 +144,7 @@ fun ChatInput(
+@@ -143,7 +145,7 @@ fun ChatInput(
      messageQueue: InboxState = InboxState(),
      onRemoveQueuedMessage: (Uuid) -> Unit = {},
      onBeginEditQueuedMessage: (Uuid) -> QueuedMessage? = { null },
@@ -39,15 +40,16 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..c8ea28be7b5418a24d84a1c93108c8f8
      onResumeMessageQueue: () -> Unit = {},
      runningBackgroundTasks: Int = 0,
      onShowBackgroundTasks: () -> Unit = {},
-@@ -278,6 +279,7 @@ fun ChatInput(
+@@ -278,6 +280,8 @@ fun ChatInput(
                      TextInputRow(
                          state = state,
                          assistant = assistant,
 +                        currentPluginMode = currentPluginMode,
++                        currentSkillMode = currentSkillMode,
                          completionProviders = completionProviders,
                          onSendMessage = { sendMessage() },
                      )
-@@ -350,7 +352,7 @@ fun ChatInput(
+@@ -350,7 +354,7 @@ fun ChatInput(
                                                  asr.start { transcript ->
                                                      val spacer =
                                                          if (asrBaseText.isBlank() || transcript.isBlank()) "" else " "
@@ -56,25 +58,26 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..c8ea28be7b5418a24d84a1c93108c8f8
                                                  }
                                              }
                                          }
-@@ -484,6 +486,7 @@ private fun ActionIconButton(
+@@ -484,6 +488,8 @@ private fun ActionIconButton(
  private fun TextInputRow(
      state: ChatInputState,
      assistant: Assistant,
 +    currentPluginMode: () -> String,
++    currentSkillMode: () -> String,
      completionProviders: List<ChatCompletionProvider>,
      onSendMessage: () -> Unit,
  ) {
-@@ -533,6 +536,9 @@ private fun TextInputRow(
+@@ -533,6 +539,9 @@ private fun TextInputRow(
          var isFocused by remember { mutableStateOf(false) }
          var isFullScreen by remember { mutableStateOf(false) }
          var completionList by remember { mutableStateOf<ChatCompletionList?>(null) }
 +        val pluginReferences = me.rerere.mod.LocalPluginReferenceAvailability.current
 +        val toaster = LocalToaster.current
-+        val unavailableMessage = stringResource(me.rerere.mod.R.string.mod_ref_unavailable)
++        val context = androidx.compose.ui.platform.LocalContext.current
          val receiveContentListener = remember(
              settings.displaySetting.pasteLongTextAsFile, settings.displaySetting.pasteLongTextThreshold
          ) {
-@@ -571,8 +577,9 @@ private fun TextInputRow(
+@@ -571,8 +580,9 @@ private fun TextInputRow(
          }
  
          LaunchedEffect(completionProviders, isFocused) {
@@ -85,7 +88,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..c8ea28be7b5418a24d84a1c93108c8f8
                  return@LaunchedEffect
              }
  
-@@ -597,30 +604,41 @@ private fun TextInputRow(
+@@ -597,30 +607,53 @@ private fun TextInputRow(
                      val mergedItems = lists
                          .filter { it.replacementRange == list.replacementRange }
                          .flatMap { it.items }
@@ -106,7 +109,13 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..c8ea28be7b5418a24d84a1c93108c8f8
 -        completionList?.takeIf { it.items.isNotEmpty() }?.let { list ->
 +        completionList?.let { list ->
 +            list.copy(items = list.items.filter { item ->
-+                item.mention?.let { it.type != "plugin" || it in pluginReferences.candidates } ?: true
++                item.mention?.let {
++                    when(it.type) {
++                        "plugin" -> it in pluginReferences.candidates
++                        "skill" -> me.rerere.mod.canSelectSkillReference(assistant.skillMode)
++                        else -> true
++                    }
++                } ?: true
 +            })
 +        }?.takeIf { it.items.isNotEmpty() }?.let { list ->
              CompletionPopup(
@@ -114,9 +123,15 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..c8ea28be7b5418a24d84a1c93108c8f8
                  onItemClick = { item ->
 -                    state.applyCompletion(list.replacementRange, item)
 +                    val mention = item.mention
-+                    if (mention?.type == "plugin" &&
-+                        !me.rerere.mod.canSelectPluginReference(mention, currentPluginMode())) {
-+                        toaster.show(unavailableMessage, type = ToastType.Error)
++                    val issue=when (mention?.type) {
++                        "plugin" -> me.rerere.mod.pluginReferenceIssue(mention, currentPluginMode())
++                        "skill" -> me.rerere.mod.ReferenceIssue.SKILL_MODE_UNAVAILABLE.takeUnless {
++                            me.rerere.mod.canSelectSkillReference(currentSkillMode())
++                        }
++                        else -> null
++                    }
++                    if (issue!=null) {
++                        toaster.show(context.getString(issue.messageRes), type = ToastType.Error)
 +                    } else {
 +                        state.applyCompletion(list.replacementRange, item)
 +                    }
@@ -132,7 +147,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..c8ea28be7b5418a24d84a1c93108c8f8
              modifier = Modifier
                  .fillMaxWidth()
                  .testTag("chat_input")
-@@ -673,6 +691,7 @@ private fun TextInputRow(
+@@ -673,6 +706,7 @@ private fun TextInputRow(
          if (isFullScreen) {
              FullScreenEditor(
                  textState = state.textContent,
@@ -140,7 +155,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..c8ea28be7b5418a24d84a1c93108c8f8
                  placeholder = stringResource(R.string.chat_input_placeholder),
              ) {
                  isFullScreen = false
-@@ -749,44 +768,49 @@ private fun CompletionPopup(
+@@ -749,44 +783,49 @@ private fun CompletionPopup(
          ) {
              items(
                  items = completionList.items,
@@ -222,7 +237,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..c8ea28be7b5418a24d84a1c93108c8f8
                              }
                          }
                      }
-@@ -800,6 +824,10 @@ private fun ChatInputState.applyCompletion(
+@@ -800,6 +839,10 @@ private fun ChatInputState.applyCompletion(
      replacementRange: TextRange,
      item: ChatCompletionItem,
  ) {
@@ -233,7 +248,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..c8ea28be7b5418a24d84a1c93108c8f8
      val textLength = textContent.text.length
      val start = replacementRange.min.coerceIn(0, textLength)
      val end = replacementRange.max.coerceIn(start, textLength)
-@@ -870,6 +898,7 @@ private fun QuickMessageButton(
+@@ -870,6 +913,7 @@ private fun QuickMessageButton(
  @Composable
  private fun FullScreenEditor(
      textState: TextFieldState,
@@ -241,7 +256,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..c8ea28be7b5418a24d84a1c93108c8f8
      placeholder: String,
      onDone: () -> Unit
  ) {
-@@ -909,8 +938,9 @@ private fun FullScreenEditor(
+@@ -909,8 +953,9 @@ private fun FullScreenEditor(
                              Text(stringResource(R.string.chat_page_save))
                          }
                      }
@@ -253,7 +268,7 @@ index a70deab2a00d0731d731eeee4b95cb595f999c1f..c8ea28be7b5418a24d84a1c93108c8f8
                              .padding(bottom = 2.dp)
                              .fillMaxSize(),
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/completion/ChatCompletionProvider.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/completion/ChatCompletionProvider.kt
-index 2c7a73bcbe57da410f27bcd6f8e5c1e744163e65..6a210ae9127f456375f4c438604130107b733a4a 100644
+index 2c7a73bcbe57da410f27bcd6f8e5c1e744163e65..4b999894c4d921c12aa8ac9844e47e2020bf7009 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/completion/ChatCompletionProvider.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/completion/ChatCompletionProvider.kt
 @@ -23,6 +23,7 @@ data class ChatCompletionItem(
@@ -264,26 +279,36 @@ index 2c7a73bcbe57da410f27bcd6f8e5c1e744163e65..6a210ae9127f456375f4c43860413010
  )
  
  interface ChatCompletionProvider {
-@@ -30,3 +31,26 @@ interface ChatCompletionProvider {
+@@ -30,3 +31,36 @@ interface ChatCompletionProvider {
  
      suspend fun complete(context: ChatCompletionContext): ChatCompletionList?
  }
 +
 +internal class ExtensionCompletionProvider(
-+    private val app: android.content.Context,
-+    private val skills: me.rerere.rikkahub.data.skills.SkillManager,
 +    private val pluginCandidates: List<me.rerere.mod.Mention>,
++    private val skillMode: String,
++    private val skillCandidates: suspend () -> List<me.rerere.mod.Mention>,
 +) : ChatCompletionProvider {
++    constructor(
++        app: android.content.Context,
++        skills: me.rerere.rikkahub.data.skills.SkillManager,
++        pluginCandidates: List<me.rerere.mod.Mention>,
++        skillMode: String,
++    ) : this(pluginCandidates, skillMode, {
++        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++            skills.listSkills().mapNotNull { skill ->
++                runCatching { me.rerere.mod.Mention("skill", me.rerere.mod.CompatibleSkills.localId(skill.name), skill.name) }.getOrNull()
++            } + me.rerere.mod.CompatibleSkills.candidates(app)
++        }
++    })
 +    override val id = "extension-refs"
 +    override suspend fun complete(context: ChatCompletionContext): ChatCompletionList? {
 +        if (context.hasSelection) return null
 +        val query = me.rerere.mod.extensionQuery(context.text, context.cursor) ?: return null
-+        val refs = if (query.type == "plugin") pluginCandidates else {
-+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-+                skills.listSkills().mapNotNull { skill ->
-+                    runCatching { me.rerere.mod.Mention("skill", me.rerere.mod.CompatibleSkills.localId(skill.name), skill.name) }.getOrNull()
-+                } + me.rerere.mod.CompatibleSkills.candidates(app)
-+            }
++        val refs = when {
++            query.type == "plugin" -> pluginCandidates
++            !me.rerere.mod.canSelectSkillReference(skillMode) -> return null
++            else -> skillCandidates()
 +        }
 +        val matches = refs.filter { it.name.contains(query.term, ignoreCase = true) }
 +        return ChatCompletionList(id, TextRange(query.start,context.cursor), matches.mapIndexed { index, ref ->

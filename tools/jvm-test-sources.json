@@ -105,7 +105,8 @@
     "app/src/test/java/me/rerere/rikkahub/data/repository/MemoryRepositoryOrdinaryImportTest.kt",
     "app/src/test/java/me/rerere/rikkahub/data/skills/SkillPathsOrdinaryResolutionTest.kt",
     "app/src/test/java/me/rerere/rikkahub/data/ai/tools/DocumentToolsOrdinarySelectionTest.kt",
-    "app/src/test/java/me/rerere/rikkahub/data/ai/tools/SkillsToolsOrdinaryOriginTest.kt"
+    "app/src/test/java/me/rerere/rikkahub/data/ai/tools/SkillsToolsOrdinaryOriginTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/ui/components/ai/completion/ExtensionCompletionProviderModeTest.kt"
   ],
   "common": [
     "common/src/test/java/me/rerere/common/http/RequestCancellationTest.kt",

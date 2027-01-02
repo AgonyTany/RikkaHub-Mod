@@ -37,7 +37,9 @@ fun InlineField(
     }
     // One stable editor for the entire session; loading an optional icon must not drop IME focus.
     val tags by remember(state,refs) { derivedStateOf { refs.active(state.text) } }
-    val unavailable=LocalPluginReferenceAvailability.current.unavailable(tags)
+    val availability=LocalPluginReferenceAvailability.current
+    val unavailable=availability.unavailable(tags)
+    val issues=availability.issues(tags)
     val images=mutableMapOf<String,ImageBitmap>()
     tags.filterNot { it.key in unavailable }.forEach { ref -> key(ref.key) {
         rememberMentionBitmap(ref)?.let { images[ref.key]=it.asImageBitmap() }
@@ -48,8 +50,10 @@ fun InlineField(
     val output=remember(refs,tint,iconKeys,unavailable,warningTint) {
         refs.display(tint,iconKeys,unavailable,warningTint)
     }
-    val warning:(@Composable ()->Unit)?=if(unavailable.isEmpty()) null else {
-        { Text(stringResource(R.string.mod_ref_unavailable),color=warningTint) }
+    val warning:(@Composable ()->Unit)?=if(issues.isEmpty()) null else {
+        { androidx.compose.foundation.layout.Column {
+            issues.forEach { issue -> Text(stringResource(issue.messageRes),color=warningTint) }
+        } }
     }
     val source=remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
