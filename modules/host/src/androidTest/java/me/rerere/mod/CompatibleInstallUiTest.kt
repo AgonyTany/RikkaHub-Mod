@@ -9,12 +9,21 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
-import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import me.rerere.mod.plugins.Kind
@@ -24,10 +33,51 @@ import me.rerere.mod.runtime.ScriptRuntime
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.junit.rules.TemporaryFolder
 
 class CompatibleInstallUiTest {
-    @get:Rule val ui = createComposeRule()
+    private val ui = createComposeRule(effectContext = EmptyCoroutineContext)
     private val app = InstrumentationRegistry.getInstrumentation().targetContext
+    private val registry = PluginRegistry()
+    private val effectOwner = AtomicReference<Job?>()
+    private var effectClock: MainTestClock? = null
+    private var resourcesReleased = false
+    private val fixtureFiles = object : TemporaryFolder(app.cacheDir) {
+        override fun after() {
+            // An actual failed drain must not delete files beneath a live IO
+            // operation. Leave this isolated fixture for diagnosis in that case.
+            if (resourcesReleased) super.after()
+        }
+    }
+    private val registryCleanup = object : ExternalResource() {
+        override fun after() {
+            // The inner Compose rule has disposed its UI and cancelled the recomposer.
+            // A blocking ContentResolver read/install on IO may return after its
+            // final scheduler pass. Drive only the existing due continuations on
+            // the original UI test clock until its cancelled owner really completes.
+            effectOwner.get()?.let { owner ->
+                val clock = checkNotNull(effectClock)
+                try {
+                    runBlocking {
+                        withTimeout(8000) {
+                            while (!owner.isCompleted) {
+                                clock.advanceTimeBy(0L, ignoreFrameDuration = true)
+                                if (!owner.isCompleted) delay(10)
+                            }
+                            owner.join()
+                        }
+                    }
+                } catch (e: TimeoutCancellationException) {
+                    throw AssertionError("Compat fixture IO did not drain after UI disposal; retained fixture: ${fixtureFiles.root}", e)
+                }
+            }
+            registry.disableAll()
+            resourcesReleased = true
+        }
+    }
+    @get:Rule val rules = RuleChain.outerRule(fixtureFiles).around(registryCleanup).around(ui)
 
     // Use the same OpenDocument result and ContentResolver reader as the real sheet,
     // without invoking a system DocumentsUI whose layout varies between devices.
@@ -42,7 +92,10 @@ class CompatibleInstallUiTest {
                 }
             }
         }
+        effectClock = ui.mainClock
         ui.setContent {
+            val ownerJob = rememberCompositionContext().effectCoroutineContext.job
+            SideEffect { effectOwner.set(ownerJob) }
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                 MaterialTheme { PluginManager(lib) {} }
             }
@@ -55,27 +108,21 @@ class CompatibleInstallUiTest {
     }
 
     private fun withZip(unsupported: Boolean = false, invalidNative:Boolean=false, check: (PluginLibrary, PluginRegistry) -> Unit) {
-        val root = Files.createTempDirectory(app.cacheDir.toPath(), "compat-import").toFile()
-        val registry = PluginRegistry()
-        try {
-            val zip = File(root, "local.zip")
-            ZipOutputStream(zip.outputStream()).use { out ->
-                fun put(path: String, text: String) {
-                    out.putNextEntry(ZipEntry(path)); out.write(text.toByteArray()); out.closeEntry()
-                }
-                if(invalidNative) put("plugin.json", """{"id":"broken"}""") else {
-                    put(".claude-plugin/plugin.json", """{"name":"local-manual","version":"1.0.0"}""")
-                    put("skills/read-note/SKILL.md", "---\nname: read-note\ndescription: Read a note\n---\nSummarize the supplied note.")
-                    if (unsupported) put("hooks/hooks.json", "{}")
-                }
+        val root = fixtureFiles.newFolder("compat-import")
+        val zip = File(root, "local.zip")
+        ZipOutputStream(zip.outputStream()).use { out ->
+            fun put(path: String, text: String) {
+                out.putNextEntry(ZipEntry(path)); out.write(text.toByteArray()); out.closeEntry()
             }
-            val lib = PluginLibrary(File(root, "store"), registry, ScriptRuntime(app, registry))
-            showManager(lib, zip)
-            check(lib, registry)
-        } finally {
-            registry.disableAll()
-            root.deleteRecursively()
+            if(invalidNative) put("plugin.json", """{"id":"broken"}""") else {
+                put(".claude-plugin/plugin.json", """{"name":"local-manual","version":"1.0.0"}""")
+                put("skills/read-note/SKILL.md", "---\nname: read-note\ndescription: Read a note\n---\nSummarize the supplied note.")
+                if (unsupported) put("hooks/hooks.json", "{}")
+            }
         }
+        val lib = PluginLibrary(File(root, "store"), registry, ScriptRuntime(app, registry))
+        showManager(lib, zip)
+        check(lib, registry)
     }
 
     @Test fun localCompatiblePreviewThenInstall() = withZip { lib, registry ->
