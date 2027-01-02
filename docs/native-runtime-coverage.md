@@ -64,3 +64,5 @@ B5 combined ordinary regression enlargement: the 1219/124 B4 source identities r
 Task 2 / 1 candidate source-only addition: 22 ordinary AI identities for exact virtual-time retry, same-turn/tool/usage/credential ownership, real decoders and terminal local interceptor; current source gate 1800 JVM / 150 Android. Prior CI evidence and all 63 held boundaries remain unchanged; candidate CI still required.
 
 Task 2 / 2 source-only candidate: add 28 ordinary JVM and 2 Android identities for safe insertion, selected history and queue receipt ownership, and actual provider request role ordering. Exact current source gate 1828 JVM / 152 Android; old 1800/150 and 63 held preserved. Real Android and full candidate CI remain pending.
+
+Task 2 / 3 source-only candidate: add 19 app JVM routing identities, 3 AI request-shape identities and 2 Android picker identities. Exact current source gate 1850 JVM / 154 Android; prior 1828/152 and all 63 held preserved. Local metadata/request construction uses no real service; device UI awaits candidate CI.

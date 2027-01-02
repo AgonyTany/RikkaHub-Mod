@@ -261,10 +261,124 @@ index d8aa1810d1da2d5b657e7c559eaae22a37fbd587..d12a2e1c99bc40506b9da42ca4f5e5ed
  }
  
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/FilesPicker.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/FilesPicker.kt
-index 47b4f417e755c16d7b7390eb26dafb6952c1dddc..5619179c0edea44bab2a60564c85aaa64b1e0a6f 100644
+index 47b4f417e755c16d7b7390eb26dafb6952c1dddc..f8b72793b0c06d65111ba894cdb08cce575e4445 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/FilesPicker.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/FilesPicker.kt
-@@ -367,6 +367,7 @@ internal fun FilesPicker(
+@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.SegmentedListItem
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+@@ -75,6 +76,9 @@ import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+ import me.rerere.rikkahub.data.model.Assistant
+ import me.rerere.rikkahub.data.model.boundWorkspaces
+ import me.rerere.rikkahub.data.model.Conversation
++import me.rerere.rikkahub.data.model.SearchMode
++import me.rerere.rikkahub.data.model.SearchTarget
++import me.rerere.rikkahub.data.model.resolveChatSearch
+ import me.rerere.rikkahub.data.model.lastContextTokens
+ import me.rerere.rikkahub.data.repository.WorkspaceRepository
+ import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
+@@ -84,6 +88,7 @@ import me.rerere.rikkahub.ui.hooks.ChatInputState
+ import me.rerere.rikkahub.utils.formatNumber
+ import me.rerere.workspace.WorkspaceShellStatus
+ import org.koin.compose.koinInject
++import kotlin.uuid.Uuid
+ 
+ // 顺序决定切换方向：往后是进入下一级，往前是返回
+ private enum class FilesPickerPage {
+@@ -111,8 +116,8 @@ internal fun FilesPicker(
+     onCompressContext: (additionalPrompt: String, keepRecentMessages: Int) -> Unit,
+     onUpdateAssistant: (Assistant) -> Unit,
+     onUpdateWorkspaceCwd: (String?) -> Unit,
+-    onUpdateSearchMode: (SearchMode) -> Unit,
+-    onUpdateSearchService: (Int) -> Unit,
++    onUpdateSearchMode: (SearchTarget, SearchMode) -> Unit,
++    onUpdateSearchService: (SearchTarget, Uuid) -> Unit,
+     showCompressDialog: Boolean,
+     onShowCompressDialogChange: (Boolean) -> Unit,
+     onDismiss: () -> Unit,
+@@ -125,6 +130,8 @@ internal fun FilesPicker(
+     onStartVoiceMode: (() -> Unit)? = null,
+ ) {
+     val settings = LocalSettings.current
++    // Do not combine independently emitted assistant/model flows for search.
++    val searchRoute = settings.resolveChatSearch(conversation)
+     val provider = chatModel?.findProvider(providers = settings.providers)
+     val navController = LocalNavController.current
+     val workspaceRepository: WorkspaceRepository = koinInject()
+@@ -137,6 +144,13 @@ internal fun FilesPicker(
+     var showCwdSheet by remember { mutableStateOf(false) }
+ 
+     var page by remember { mutableStateOf(FilesPickerPage.MAIN) }
++    var externalPickerTarget by remember { mutableStateOf<SearchTarget?>(null) }
++    LaunchedEffect(page, searchRoute.target, externalPickerTarget) {
++        if (page == FilesPickerPage.SEARCH_PROVIDER &&
++            (searchRoute.mode != SearchMode.LOCAL || externalPickerTarget != searchRoute.target)) {
++            page = FilesPickerPage.SEARCH
++        }
++    }
+     // 在子页面时，返回键回到上一级而不是关闭 sheet
+     BackHandler(enabled = page != FilesPickerPage.MAIN) {
+         page = page.parent
+@@ -172,23 +186,29 @@ internal fun FilesPicker(
+             )
+ 
+             FilesPickerPage.SEARCH -> SearchPickerPage(
+-                enableSearch = assistant.enableWebSearch,
+-                settings = settings,
+-                model = chatModel,
+-                onUpdateSearchMode = onUpdateSearchMode,
+-                onSelectProvider = { page = FilesPickerPage.SEARCH_PROVIDER },
++                route = searchRoute,
++                onUpdateSearchMode = { mode -> onUpdateSearchMode(searchRoute.target, mode) },
++                onSelectProvider = {
++                    externalPickerTarget = searchRoute.target
++                    page = FilesPickerPage.SEARCH_PROVIDER
++                },
+                 onBack = { page = FilesPickerPage.MAIN },
+                 onDismissAll = onDismiss,
+             )
+ 
+-            FilesPickerPage.SEARCH_PROVIDER -> SearchProviderPicker(
+-                settings = settings,
+-                onUpdateSearchService = { index ->
+-                    onUpdateSearchService(index)
+-                    page = FilesPickerPage.SEARCH
+-                },
+-                onBack = { page = FilesPickerPage.SEARCH },
+-            )
++            FilesPickerPage.SEARCH_PROVIDER -> {
++                val target = externalPickerTarget
++                if (target != null && target == searchRoute.target && searchRoute.mode == SearchMode.LOCAL) {
++                    SearchProviderPicker(
++                        settings = settings,
++                        onUpdateSearchService = { id ->
++                            onUpdateSearchService(target, id)
++                            page = FilesPickerPage.SEARCH
++                        },
++                        onBack = { page = FilesPickerPage.SEARCH },
++                    )
++                }
++            }
+ 
+             // 矮屏上放不下时可以滚动，避免底部的压缩对话等入口被挤出屏幕
+             FilesPickerPage.MAIN -> Column(
+@@ -226,9 +246,7 @@ internal fun FilesPicker(
+                     verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                 ) {
+                     SearchPickerListItem(
+-                        enableSearch = assistant.enableWebSearch,
+-                        settings = settings,
+-                        model = chatModel,
++                        route = searchRoute,
+                         shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
+                         onClick = { page = FilesPickerPage.SEARCH },
+                     )
+@@ -367,6 +385,7 @@ internal fun FilesPicker(
              workspaceId = boundWorkspace.id,
              workspaceDir = boundWorkspace.workspaceDir(),
              currentCwd = conversation.workspaceCwd,
@@ -272,7 +386,7 @@ index 47b4f417e755c16d7b7390eb26dafb6952c1dddc..5619179c0edea44bab2a60564c85aaa6
              onSelectCwd = { newCwd ->
                  onUpdateWorkspaceCwd(newCwd)
              },
-@@ -495,6 +496,10 @@ private fun ExtensionPickerPage(
+@@ -495,6 +514,10 @@ private fun ExtensionPickerPage(
                  onDismissAll()
                  navController.navigate(Screen.Prompts)
              },

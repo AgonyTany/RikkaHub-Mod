@@ -28,10 +28,12 @@ class DeviceReportsTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return reports.verify(root)
     def test_all_original_and_new_device_tests_required(self):
-        self.assertEqual(152,sum(map(len,reports.REQUIRED.values())))
+        self.assertEqual(154,sum(map(len,reports.REQUIRED.values())))
         self.assertEqual(5,len(reports.REQUIRED['plugin-runtime']))
         self.assertEqual(47,len(reports.REQUIRED['host']))
-        self.assertEqual(73,len(reports.REQUIRED['app']))
+        self.assertEqual(75,len(reports.REQUIRED['app']))
+        self.assertIn('me.rerere.rikkahub.ui.components.ai.SubscriptionSearchPickerUiTest.firstLevelLabelFollowsModelAndRestoresLocalDefault', reports.REQUIRED['app'])
+        self.assertIn('me.rerere.rikkahub.ui.components.ai.SubscriptionSearchPickerUiTest.officialPageHasNoLocalProviderChoiceAndOffRemainsOff', reports.REQUIRED['app'])
         self.assertIn('me.rerere.rikkahub.ui.components.ai.QueueSendMenuUiTest.choicesKeepCapturedTaskAndDisableStaleInsertion', reports.REQUIRED['app'])
         self.assertIn('me.rerere.rikkahub.ui.components.ai.QueueSendMenuUiTest.queueRowsDisplayWaitAndMatchingInsertionButStaleTargetReturnsToWait', reports.REQUIRED['app'])
         self.assertIn('me.rerere.rikkahub.ui.pages.setting.DisplayFontUiTest.restoredCustomFontAvailabilityKeepsPreferenceAndOffersReimport',reports.REQUIRED['app'])

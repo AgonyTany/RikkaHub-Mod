@@ -1,0 +1,980 @@
+diff --git a/ai/src/test/java/me/rerere/ai/provider/providers/openai/SubscriptionSearchRequestTest.kt b/ai/src/test/java/me/rerere/ai/provider/providers/openai/SubscriptionSearchRequestTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..0bbf64a404896d99676069a1cbe3cd53f39b9ffa
+--- /dev/null
++++ b/ai/src/test/java/me/rerere/ai/provider/providers/openai/SubscriptionSearchRequestTest.kt
+@@ -0,0 +1,54 @@
++package me.rerere.ai.provider.providers.openai
++
++import kotlinx.serialization.json.*
++import me.rerere.ai.core.InputSchema
++import me.rerere.ai.core.Tool
++import me.rerere.ai.provider.BuiltInTools
++import me.rerere.ai.provider.Model
++import me.rerere.ai.provider.ModelAbility
++import me.rerere.ai.provider.TextGenerationParams
++import me.rerere.ai.provider.providers.chatgpt.CHATGPT_CAPABILITIES
++import me.rerere.ai.provider.providers.chatgpt.CODEX_CAPABILITIES
++import me.rerere.ai.provider.providers.grok.GROK_CAPABILITIES
++import me.rerere.ai.ui.UIMessage
++import okhttp3.OkHttpClient
++import org.junit.Assert.*
++import org.junit.Test
++
++/** The app routing fixtures supply this exact model flag and omit the local search functions. */
++class SubscriptionSearchRequestTest {
++    private val api = ResponseAPI(OkHttpClient())
++    private val helper = Tool(
++        name = "ordinary_helper",
++        description = "Synthetic non-search helper",
++        parameters = { InputSchema.Obj(properties = buildJsonObject {}) },
++        execute = { error("Request construction must not execute a tool") },
++    )
++    private fun body(capabilities: ResponseProviderCapabilities, search: Boolean) =
++        api.buildRequestBody(capabilities, listOf(UIMessage.user("Ordinary fixture")), TextGenerationParams(
++            model = Model(modelId = "fixture-model", abilities = listOf(ModelAbility.TOOL),
++                tools = if (search) setOf(BuiltInTools.Search) else emptySet()),
++            tools = listOf(helper),
++        ), stream = true)
++
++    private fun assertRoute(capabilities: ResponseProviderCapabilities, functionInInput: Boolean) {
++        val enabled = body(capabilities, true)
++        val disabled = body(capabilities, false)
++        fun topTools(body: JsonObject) = body["tools"]?.jsonArray.orEmpty().map { it.jsonObject }
++        assertEquals(1, topTools(enabled).count { it["type"]?.jsonPrimitive?.content == "web_search" })
++        assertEquals(0, topTools(disabled).count { it["type"]?.jsonPrimitive?.content == "web_search" })
++        for (payload in listOf(enabled, disabled)) {
++            val functions = if (functionInInput) {
++                payload["input"]!!.jsonArray.map { it.jsonObject }
++                    .single { it["type"]?.jsonPrimitive?.content == "additional_tools" }["tools"]!!.jsonArray.map { it.jsonObject }
++            } else topTools(payload).filter { it["type"]?.jsonPrimitive?.content == "function" }
++            assertEquals(listOf("ordinary_helper"), functions.map { it["name"]!!.jsonPrimitive.content })
++            assertFalse(payload.toString().contains("search_web"))
++            assertFalse(payload.toString().contains("scrape_web"))
++        }
++    }
++
++    @Test fun `official chatgpt native search stays top level beside additional tools`() = assertRoute(CHATGPT_CAPABILITIES, true)
++    @Test fun `codex native search stays beside ordinary top level functions`() = assertRoute(CODEX_CAPABILITIES, false)
++    @Test fun `grok native search stays beside ordinary top level functions`() = assertRoute(GROK_CAPABILITIES, false)
++}
+diff --git a/app/src/androidTest/java/me/rerere/rikkahub/ui/components/ai/SubscriptionSearchPickerUiTest.kt b/app/src/androidTest/java/me/rerere/rikkahub/ui/components/ai/SubscriptionSearchPickerUiTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..72794e2fffa8ab05a2505d73d19cb30940ecb0a2
+--- /dev/null
++++ b/app/src/androidTest/java/me/rerere/rikkahub/ui/components/ai/SubscriptionSearchPickerUiTest.kt
+@@ -0,0 +1,114 @@
++package me.rerere.rikkahub.ui.components.ai
++
++import android.content.Context
++import androidx.compose.foundation.layout.Column
++import androidx.compose.material3.ListItemDefaults
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.runtime.CompositionLocalProvider
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.ui.test.*
++import androidx.compose.ui.test.junit4.createComposeRule
++import androidx.test.core.app.ApplicationProvider
++import me.rerere.ai.provider.ChatGPTRegistration
++import me.rerere.ai.provider.ChatGPTLoginMethod
++import me.rerere.ai.provider.Model
++import me.rerere.ai.provider.ModelAbility
++import me.rerere.ai.provider.OAuthCredential
++import me.rerere.ai.provider.ProviderSetting
++import me.rerere.rikkahub.R
++import me.rerere.rikkahub.data.datastore.Settings
++import me.rerere.rikkahub.data.model.Assistant
++import me.rerere.rikkahub.data.model.Conversation
++import me.rerere.rikkahub.data.model.SearchMode
++import me.rerere.rikkahub.data.model.bindConfig
++import me.rerere.rikkahub.data.model.getAssistantOf
++import me.rerere.rikkahub.data.model.resolveChatSearch
++import me.rerere.rikkahub.data.model.withAssistantUpdate
++import me.rerere.rikkahub.ui.context.LocalNavController
++import me.rerere.rikkahub.ui.context.Navigator
++import me.rerere.search.SearchServiceOptions
++import org.junit.Assert.*
++import org.junit.Rule
++import org.junit.Test
++import kotlin.uuid.Uuid
++
++class SubscriptionSearchPickerUiTest {
++    @get:Rule val ui = createComposeRule()
++    private val context = ApplicationProvider.getApplicationContext<Context>()
++    private val local = Model(modelId = "ordinary", abilities = listOf(ModelAbility.TOOL))
++    private val gpt = local.copy(id = Uuid.random(), modelId = "fixture-gpt")
++    private val grok = local.copy(id = Uuid.random(), modelId = "fixture-grok")
++    private val codex = local.copy(id = Uuid.random(), modelId = "fixture-codex")
++    private val assistant = Assistant(chatModelId = local.id, enableWebSearch = true)
++    private val settings = Settings(
++        assistantId = assistant.id, assistants = listOf(assistant), chatModelId = local.id,
++        providers = listOf(ProviderSetting.OpenAI(models = listOf(local)),
++            ProviderSetting.ChatGPT(models = listOf(gpt), credential = OAuthCredential("fixture-only"),
++                registration = ChatGPTRegistration("fixture-client", subject = "fixture-user")),
++            ProviderSetting.ChatGPT(models = listOf(codex), credential = OAuthCredential("fixture-only"),
++                loginMethod = ChatGPTLoginMethod.CODEX),
++            ProviderSetting.Grok(models = listOf(grok), credential = OAuthCredential("fixture-only"))),
++        searchServices = listOf(SearchServiceOptions.BingLocalOptions(), SearchServiceOptions.ExaOptions()),
++        searchServiceSelected = 1,
++    )
++    private val conversation = mutableStateOf(Conversation(assistantId = assistant.id, messageNodes = emptyList()).bindConfig(settings))
++    private fun switch(model: Model) = ui.runOnIdle {
++        conversation.value = conversation.value.withAssistantUpdate(settings.getAssistantOf(conversation.value).copy(chatModelId = model.id), settings)
++    }
++    private fun label(brand: String) = context.getString(R.string.search_picker_official_provider, brand)
++
++    @Test fun firstLevelLabelFollowsModelAndRestoresLocalDefault() {
++        ui.setContent {
++            MaterialTheme {
++                SearchPickerListItem(settings.resolveChatSearch(conversation.value),
++                    ListItemDefaults.segmentedShapes(index = 0, count = 1), onClick = {})
++            }
++        }
++        ui.onNodeWithText("Exa").assertIsDisplayed()
++        switch(gpt)
++        ui.onNodeWithText(label("ChatGPT")).assertIsDisplayed()
++        switch(codex)
++        ui.onNodeWithText(label("Codex")).assertIsDisplayed()
++        switch(grok)
++        ui.onNodeWithText(label("Grok")).assertIsDisplayed()
++        switch(local)
++        ui.onNodeWithText("Exa").assertIsDisplayed()
++        ui.runOnIdle { assertEquals(1, settings.searchServiceSelected) }
++    }
++
++    @Test fun officialPageHasNoLocalProviderChoiceAndOffRemainsOff() {
++        conversation.value = conversation.value.withAssistantUpdate(settings.getAssistantOf(conversation.value).copy(chatModelId = gpt.id), settings)
++        var providerSelections = 0
++        ui.setContent {
++            MaterialTheme {
++                CompositionLocalProvider(LocalNavController provides Navigator(mutableListOf())) {
++                    Column {
++                        val route = settings.resolveChatSearch(conversation.value)
++                        SearchPickerPage(route = route, onUpdateSearchMode = { mode ->
++                            val change = route.changeFor(mode)!!
++                            val config = conversation.value.config!!
++                            conversation.value = conversation.value.copy(config = config.copy(
++                                enableWebSearch = change.enableWebSearch,
++                                builtInSearch = change.builtInSearch ?: config.builtInSearch,
++                            ))
++                        }, onSelectProvider = { providerSelections++ }, onBack = {}, onDismissAll = {})
++                    }
++                }
++            }
++        }
++        ui.onAllNodesWithText(label("ChatGPT")).onFirst().assertIsDisplayed()
++        ui.onAllNodesWithText(context.getString(R.string.search_picker_local_title)).assertCountEquals(0)
++        switch(grok)
++        ui.onAllNodesWithText(label("Grok")).onFirst().assertIsDisplayed()
++        ui.onAllNodesWithText(context.getString(R.string.search_picker_local_title)).assertCountEquals(0)
++        ui.onNodeWithText(context.getString(R.string.search_picker_off)).performClick()
++        ui.waitForIdle()
++        ui.runOnIdle { assertEquals(SearchMode.OFF, settings.resolveChatSearch(conversation.value).mode) }
++        switch(local)
++        ui.runOnIdle {
++            assertEquals(SearchMode.OFF, settings.resolveChatSearch(conversation.value).mode)
++            assertEquals(0, providerSelections)
++            assertEquals(1, settings.searchServiceSelected)
++        }
++    }
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SearchTools.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SearchTools.kt
+index 8478d16f84a8be48677533b560695fffb01a9df7..7d3b71753651af5aed72b4af5e03929a392e1078 100644
+--- a/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SearchTools.kt
++++ b/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SearchTools.kt
+@@ -12,7 +12,7 @@ import me.rerere.rikkahub.data.datastore.Settings
+ import me.rerere.rikkahub.utils.JsonInstantPretty
+ import me.rerere.rikkahub.utils.toLocalString
+ import me.rerere.search.SearchService
+-import me.rerere.search.SearchServiceOptions
++import me.rerere.rikkahub.data.model.selectedExternalSearchService
+ import java.time.LocalDate
+ import kotlin.time.Clock
+ import kotlin.uuid.Uuid
+@@ -53,16 +53,12 @@ fun createSearchTools(settings: Settings): Set<Tool> {
+                     The population is about 2.1 million. [citation,example.com](abc123) [citation,example2.com](def456)
+                     """.trimIndent(),
+                 parameters = {
+-                    val options = settings.searchServices.getOrElse(
+-                        index = settings.searchServiceSelected,
+-                        defaultValue = { SearchServiceOptions.DEFAULT })
++                    val options = settings.selectedExternalSearchService()
+                     val service = SearchService.getService(options)
+                     service.parameters(options)
+                 },
+                 execute = {
+-                    val options = settings.searchServices.getOrElse(
+-                        index = settings.searchServiceSelected,
+-                        defaultValue = { SearchServiceOptions.DEFAULT })
++                    val options = settings.selectedExternalSearchService()
+                     val service = SearchService.getService(options)
+                     val result = service.search(
+                         params = it.jsonObject,
+@@ -86,9 +82,7 @@ fun createSearchTools(settings: Settings): Set<Tool> {
+             )
+         )
+ 
+-        val options = settings.searchServices.getOrElse(
+-            index = settings.searchServiceSelected,
+-            defaultValue = { SearchServiceOptions.DEFAULT })
++        val options = settings.selectedExternalSearchService()
+         val service = SearchService.getService(options)
+         if (service.scrapingParameters(options) != null) {
+             add(
+@@ -101,16 +95,12 @@ fun createSearchTools(settings: Settings): Set<Tool> {
+                         Avoid using it for common questions unless the user asks.
+                         """.trimIndent(),
+                     parameters = {
+-                        val options = settings.searchServices.getOrElse(
+-                            index = settings.searchServiceSelected,
+-                            defaultValue = { SearchServiceOptions.DEFAULT })
++                        val options = settings.selectedExternalSearchService()
+                         val service = SearchService.getService(options)
+                         service.scrapingParameters(options)
+                     },
+                     execute = {
+-                        val options = settings.searchServices.getOrElse(
+-                            index = settings.searchServiceSelected,
+-                            defaultValue = { SearchServiceOptions.DEFAULT })
++                        val options = settings.selectedExternalSearchService()
+                         val service = SearchService.getService(options)
+                         val result = service.scrape(
+                             params = it.jsonObject,
+diff --git a/app/src/main/java/me/rerere/rikkahub/data/model/ChatSearchRouting.kt b/app/src/main/java/me/rerere/rikkahub/data/model/ChatSearchRouting.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..05430d8a40c3faafa76d9cef5a795d84dfa2b1fe
+--- /dev/null
++++ b/app/src/main/java/me/rerere/rikkahub/data/model/ChatSearchRouting.kt
+@@ -0,0 +1,182 @@
++package me.rerere.rikkahub.data.model
++
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.JsonPrimitive
++import me.rerere.ai.provider.BuiltInTools
++import me.rerere.ai.provider.ChatGPTLoginMethod
++import me.rerere.ai.provider.Modality
++import me.rerere.ai.provider.Model
++import me.rerere.ai.provider.ModelAbility
++import me.rerere.ai.provider.ModelType
++import me.rerere.ai.provider.ProviderSetting
++import me.rerere.ai.provider.supportsBuiltInSearch
++import me.rerere.ai.util.mergeCustomBody
++import me.rerere.rikkahub.data.datastore.Settings
++import me.rerere.rikkahub.data.datastore.findProvider
++import me.rerere.search.SearchServiceOptions
++import java.security.MessageDigest
++import kotlin.uuid.Uuid
++
++internal enum class SearchMode { OFF, LOCAL, BUILT_IN }
++internal enum class OfficialSearchProvider { CHATGPT, CODEX, GROK }
++
++/** Non-secret identity of the picker snapshot. A sign-in change or model switch invalidates a pending choice. */
++internal data class SearchTarget(
++    val conversationId: Uuid,
++    val assistantId: Uuid,
++    val bound: Boolean,
++    val modelId: Uuid?,
++    val modelWireId: String?,
++    // Only mismatched effective body values need a digest; do not expose arbitrary advanced JSON.
++    val actualWireOverrideFingerprint: String?,
++    val enableWebSearch: Boolean,
++    val manualBuiltInSearch: Boolean,
++    val providerId: Uuid?,
++    val loginMethod: ChatGPTLoginMethod?,
++    val sessionGeneration: Uuid?,
++    val accountId: String?,
++    val registrationClientId: String?,
++    val registrationSubject: String?,
++    val officialProvider: OfficialSearchProvider?,
++    val mode: SearchMode,
++    val showModelSearch: Boolean,
++)
++
++internal data class SearchChange(val enableWebSearch: Boolean, val builtInSearch: Boolean?)
++
++internal data class ChatSearchRoute(
++    val model: Model?,
++    val mode: SearchMode,
++    val officialProvider: OfficialSearchProvider?,
++    val externalService: SearchServiceOptions,
++    val target: SearchTarget,
++) {
++    val availableModes: List<SearchMode>
++        get() = if (officialProvider != null) listOf(SearchMode.OFF, SearchMode.BUILT_IN)
++        else buildList {
++            add(SearchMode.OFF)
++            add(SearchMode.LOCAL)
++            if (target.showModelSearch) add(SearchMode.BUILT_IN)
++        }
++
++    /** Only explicit picker actions save flags. Official ON keeps the portable assistant/conversation intent. */
++    fun changeFor(mode: SearchMode): SearchChange? {
++        if (mode !in availableModes) return null
++        return when (mode) {
++            SearchMode.OFF -> SearchChange(false, false)
++            SearchMode.LOCAL -> SearchChange(true, false)
++            SearchMode.BUILT_IN -> if (officialProvider != null) SearchChange(true, null) else SearchChange(false, true)
++        }
++    }
++}
++
++/** Same fallback used by the original external search tools. Does not change saved selection. */
++internal fun Settings.selectedExternalSearchService(): SearchServiceOptions =
++    searchServices.getOrElse(searchServiceSelected) { SearchServiceOptions.DEFAULT }
++
++/**
++ * Resolve one chat snapshot, not the saved model. The existing account providers use Responses
++ * and the real model metadata declares TOOL for supported chat models. No model name heuristic.
++ * An account override is not a real sign-in: the existing account editor does not create one.
++ * The provider keeps its original credential validation and refresh behaviour at request time.
++ */
++internal fun Settings.resolveChatSearch(
++    conversation: Conversation,
++    nowMillis: Long = System.currentTimeMillis(),
++): ChatSearchRoute {
++    val assistant = getAssistantOf(conversation)
++    val rawModel = getChatModelOf(conversation)
++    val provider = rawModel?.findProvider(providers)
++    val account = provider as? ProviderSetting.Account
++    val chatGPT = account as? ProviderSetting.ChatGPT
++    val credential = account?.credential
++    val registration = chatGPT?.registration
++
++    // ResponsesAPI writes the selected model first and then merges customBody in
++    // the same assistant -> model order as ChatRequestFactory. Check the actual
++    // final value, not a configured name, and do not modify the user's custom body.
++    val selectedWire = rawModel?.modelId?.let { JsonPrimitive(it) }
++    val actualWire = selectedWire?.let { wire ->
++        val modelOverrides = (assistant.customBodies + rawModel.customBodies).filter { it.key == "model" }
++        if (modelOverrides.isEmpty()) wire
++        else JsonObject(mapOf("model" to wire)).mergeCustomBody(modelOverrides)["model"]
++    }
++    val wireMatchesSelection = rawModel != null && rawModel.modelId.isNotBlank() && actualWire == selectedWire
++    val wireOverrideFingerprint = actualWire?.takeIf { it != selectedWire }?.let { wire ->
++        MessageDigest.getInstance("SHA-256").digest(wire.toString().encodeToByteArray())
++            .joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
++    }
++
++    val official = if (
++        rawModel != null && wireMatchesSelection && rawModel.providerOverwrite == null && rawModel.type == ModelType.CHAT &&
++        Modality.TEXT in rawModel.outputModalities && ModelAbility.TOOL in rawModel.abilities &&
++        account?.enabled == true && account.supportsBuiltInSearch &&
++        providers.count { it.id == account.id } == 1 &&
++        credential != null && credential.accessToken.isNotBlank() &&
++        // Match the existing five-minute refresh window; do not start any refresh here.
++        (credential.expiresAt <= 0 || credential.expiresAt - nowMillis > 5 * 60_000L || !credential.refreshToken.isNullOrBlank()) &&
++        // An explicit advanced request-body override must retain the original precedence.
++        assistant.customBodies.none { it.key == "tools" } && rawModel.customBodies.none { it.key == "tools" }
++    ) {
++        when (account) {
++            is ProviderSetting.ChatGPT -> when (account.loginMethod) {
++                ChatGPTLoginMethod.OFFICIAL -> OfficialSearchProvider.CHATGPT.takeIf {
++                    registration?.planUsageGranted == true && registration.clientId.isNotBlank() &&
++                        !registration.subject.isNullOrBlank()
++                }
++                ChatGPTLoginMethod.CODEX -> OfficialSearchProvider.CODEX
++            }
++            is ProviderSetting.Grok -> OfficialSearchProvider.GROK
++        }
++    } else null
++
++    val model = if (official != null && assistant.enableWebSearch && rawModel != null && BuiltInTools.Search !in rawModel.tools) {
++        rawModel.copy(tools = rawModel.tools + BuiltInTools.Search)
++    } else rawModel
++    // Preserve the existing manual model-search precedence, including old orphaned switches.
++    val mode = when {
++        model?.tools?.contains(BuiltInTools.Search) == true -> SearchMode.BUILT_IN
++        assistant.enableWebSearch -> SearchMode.LOCAL
++        else -> SearchMode.OFF
++    }
++    val showModelSearch = rawModel != null && (provider?.supportsBuiltInSearch == true || mode == SearchMode.BUILT_IN)
++    return ChatSearchRoute(
++        model = model,
++        mode = mode,
++        officialProvider = official,
++        externalService = selectedExternalSearchService(),
++        target = SearchTarget(
++            conversationId = conversation.id,
++            assistantId = assistant.id,
++            bound = conversation.config != null,
++            modelId = rawModel?.id,
++            modelWireId = rawModel?.modelId,
++            actualWireOverrideFingerprint = wireOverrideFingerprint,
++            enableWebSearch = assistant.enableWebSearch,
++            manualBuiltInSearch = rawModel?.tools?.contains(BuiltInTools.Search) == true,
++            providerId = provider?.id,
++            loginMethod = chatGPT?.loginMethod,
++            sessionGeneration = credential?.sessionGeneration,
++            accountId = credential?.accountId,
++            registrationClientId = registration?.clientId,
++            registrationSubject = registration?.subject,
++            officialProvider = official,
++            mode = mode,
++            showModelSearch = showModelSearch,
++        ),
++    )
++}
++
++/** The local provider list can change order while open. Admit only a still-current local selection. */
++internal fun Settings.selectChatSearchService(
++    conversation: Conversation,
++    expected: SearchTarget,
++    serviceId: Uuid,
++    nowMillis: Long = System.currentTimeMillis(),
++): Settings {
++    val route = resolveChatSearch(conversation, nowMillis)
++    if (route.target != expected || route.mode != SearchMode.LOCAL) return this
++    val index = searchServices.indexOfFirst { it.id == serviceId }
++    if (index < 0 || index == searchServiceSelected) return this
++    return copy(searchServiceSelected = index)
++}
+diff --git a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/SearchPicker.kt b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/SearchPicker.kt
+index 14351c67d70900c01d6637a2cfdad2398b6eb154..4f54fcae3e7dc07eb769d4f66b014fa156f73404 100644
+--- a/app/src/main/java/me/rerere/rikkahub/ui/components/ai/SearchPicker.kt
++++ b/app/src/main/java/me/rerere/rikkahub/ui/components/ai/SearchPicker.kt
+@@ -50,9 +50,6 @@ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import androidx.graphics.shapes.RoundedPolygon
+ import androidx.compose.ui.util.fastForEachIndexed
+-import me.rerere.ai.provider.BuiltInTools
+-import me.rerere.ai.provider.Model
+-import me.rerere.ai.provider.supportsBuiltInSearch
+ import me.rerere.hugeicons.HugeIcons
+ import me.rerere.hugeicons.stroke.AiSearch02
+ import me.rerere.hugeicons.stroke.ArrowLeft01
+@@ -63,45 +60,43 @@ import me.rerere.hugeicons.stroke.Settings03
+ import me.rerere.rikkahub.R
+ import me.rerere.rikkahub.Screen
+ import me.rerere.rikkahub.data.datastore.Settings
+-import me.rerere.rikkahub.data.datastore.findProvider
++import me.rerere.rikkahub.data.model.ChatSearchRoute
++import me.rerere.rikkahub.data.model.OfficialSearchProvider
++import me.rerere.rikkahub.data.model.SearchMode
+ import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
+ import me.rerere.rikkahub.ui.context.LocalNavController
+ import me.rerere.rikkahub.ui.pages.setting.SearchAbilityTagLine
+-
+-enum class SearchMode {
+-    OFF,
+-    LOCAL,
+-    BUILT_IN,
+-}
++import kotlin.uuid.Uuid
+ 
+ private val modeShapes = SearchMode.entries.map { it.shape() }
+ 
+-internal fun searchModeOf(enableSearch: Boolean, model: Model?): SearchMode = when {
+-    // 模型已开启内置搜索（可能是不支持的模型残留的孤儿状态）
+-    model?.tools?.contains(BuiltInTools.Search) == true -> SearchMode.BUILT_IN
+-    enableSearch -> SearchMode.LOCAL
+-    else -> SearchMode.OFF
+-}
++@Composable
++private fun ChatSearchRoute.modelSearchLabel(): String = officialProvider?.let {
++    val name = when (it) {
++        OfficialSearchProvider.CHATGPT -> "ChatGPT"
++        OfficialSearchProvider.CODEX -> "Codex"
++        OfficialSearchProvider.GROK -> "Grok"
++    }
++    stringResource(R.string.search_picker_official_provider, name)
++} ?: stringResource(R.string.search_picker_model_title)
+ 
+ // 加号 sheet 里的联网搜索入口
+ @Composable
+ internal fun SearchPickerListItem(
+-    enableSearch: Boolean,
+-    settings: Settings,
+-    model: Model?,
++    route: ChatSearchRoute,
+     shapes: ListItemShapes,
+     modifier: Modifier = Modifier,
+     onClick: () -> Unit,
+ ) {
+-    val mode = searchModeOf(enableSearch, model)
+-    val currentService = settings.searchServices.getOrNull(settings.searchServiceSelected)
++    val mode = route.mode
++    val currentService = route.externalService
+ 
+     SegmentedListItem(
+         onClick = onClick,
+         shapes = shapes,
+         modifier = modifier,
+         leadingContent = {
+-            if (mode == SearchMode.LOCAL && currentService != null) {
++            if (mode == SearchMode.LOCAL) {
+                 AutoAIIcon(
+                     name = currentService.displayName,
+                     modifier = Modifier.size(24.dp),
+@@ -117,10 +112,9 @@ internal fun SearchPickerListItem(
+             Text(
+                 text = when (mode) {
+                     SearchMode.OFF -> stringResource(R.string.search_picker_status_off)
+-                    SearchMode.LOCAL -> currentService?.displayName
+-                        ?: stringResource(R.string.search_picker_local_title)
++                    SearchMode.LOCAL -> currentService.displayName
+ 
+-                    SearchMode.BUILT_IN -> stringResource(R.string.search_picker_model_title)
++                    SearchMode.BUILT_IN -> route.modelSearchLabel()
+                 },
+                 maxLines = 1,
+                 overflow = TextOverflow.Ellipsis,
+@@ -134,9 +128,7 @@ internal fun SearchPickerListItem(
+ // 联网搜索页，作为子页面嵌在加号 sheet 里
+ @Composable
+ internal fun SearchPickerPage(
+-    enableSearch: Boolean,
+-    settings: Settings,
+-    model: Model?,
++    route: ChatSearchRoute,
+     onUpdateSearchMode: (SearchMode) -> Unit,
+     onSelectProvider: () -> Unit,
+     onBack: () -> Unit,
+@@ -156,9 +148,7 @@ internal fun SearchPickerPage(
+             },
+         )
+         SearchPicker(
+-            enableSearch = enableSearch,
+-            settings = settings,
+-            model = model,
++            route = route,
+             onUpdateSearchMode = onUpdateSearchMode,
+             onSelectProvider = onSelectProvider,
+             onDismiss = onDismissAll,
+@@ -168,27 +158,16 @@ internal fun SearchPickerPage(
+ 
+ @Composable
+ private fun SearchPicker(
+-    enableSearch: Boolean,
+-    settings: Settings,
+-    model: Model?,
++    route: ChatSearchRoute,
+     onUpdateSearchMode: (SearchMode) -> Unit,
+     onSelectProvider: () -> Unit,
+     onDismiss: () -> Unit,
+ ) {
+     val navBackStack = LocalNavController.current
+ 
+-    val provider = model?.findProvider(settings.providers)
+-    val supportsBuiltInSearch = provider?.supportsBuiltInSearch == true
+-    val currentMode = searchModeOf(enableSearch, model)
+-    // 模型支持内置搜索，或已开启内置搜索（后者保证残留状态也能被关闭）时显示模型搜索选项
+-    val showModelSearch = model != null && (supportsBuiltInSearch || currentMode == SearchMode.BUILT_IN)
+-    val modes = buildList {
+-        add(SearchMode.OFF)
+-        add(SearchMode.LOCAL)
+-        if (showModelSearch) add(SearchMode.BUILT_IN)
+-    }
+-
+-    val currentService = settings.searchServices.getOrNull(settings.searchServiceSelected)
++    val currentMode = route.mode
++    val modes = route.availableModes
++    val currentService = route.externalService
+ 
+     Column(
+         modifier = Modifier
+@@ -211,7 +190,7 @@ private fun SearchPicker(
+                 when (it) {
+                     SearchMode.OFF -> stringResource(R.string.search_picker_status_off)
+                     SearchMode.LOCAL -> stringResource(R.string.search_picker_local_title)
+-                    SearchMode.BUILT_IN -> stringResource(R.string.search_picker_model_title)
++                    SearchMode.BUILT_IN -> route.modelSearchLabel()
+                 }
+             },
+         ) {
+@@ -280,7 +259,7 @@ private fun SearchPicker(
+                         text = when (mode) {
+                             SearchMode.OFF -> stringResource(R.string.search_picker_off)
+                             SearchMode.LOCAL -> stringResource(R.string.search_picker_local_title)
+-                            SearchMode.BUILT_IN -> stringResource(R.string.search_picker_model_title)
++                            SearchMode.BUILT_IN -> route.modelSearchLabel()
+                         },
+                         // 三个按钮并排时较长的译文放不下，自动缩小字号
+                         autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp),
+@@ -302,18 +281,12 @@ private fun SearchPicker(
+                 shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+                 modifier = Modifier.padding(top = 12.dp),
+                 leadingContent = {
+-                    if (currentService != null) {
+-                        AutoAIIcon(
+-                            name = currentService.displayName,
+-                            modifier = Modifier.size(24.dp),
+-                        )
+-                    } else {
+-                        Icon(HugeIcons.GlobalSearch, contentDescription = null)
+-                    }
+-                },
+-                supportingContent = currentService?.let {
+-                    { SearchAbilityTagLine(options = it) }
++                    AutoAIIcon(
++                        name = currentService.displayName,
++                        modifier = Modifier.size(24.dp),
++                    )
+                 },
++                supportingContent = { SearchAbilityTagLine(options = currentService) },
+                 trailingContent = {
+                     Row(verticalAlignment = Alignment.CenterVertically) {
+                         // 搜索设置只和本地搜索的服务商有关，跟着这一行一起出现
+@@ -333,8 +306,7 @@ private fun SearchPicker(
+                 },
+             ) {
+                 Text(
+-                    text = currentService?.displayName
+-                        ?: stringResource(R.string.search_picker_select_provider)
++                    text = currentService.displayName
+                 )
+             }
+         }
+@@ -356,7 +328,7 @@ private fun SearchMode.shape(): RoundedPolygon = when (this) {
+ @Composable
+ internal fun SearchProviderPicker(
+     settings: Settings,
+-    onUpdateSearchService: (Int) -> Unit,
++    onUpdateSearchService: (Uuid) -> Unit,
+     onBack: () -> Unit,
+ ) {
+     val services = settings.searchServices
+@@ -385,7 +357,7 @@ internal fun SearchProviderPicker(
+                 val selected = settings.searchServiceSelected == index
+                 SegmentedListItem(
+                     selected = selected,
+-                    onClick = { onUpdateSearchService(index) },
++                    onClick = { onUpdateSearchService(service.id) },
+                     shapes = ListItemDefaults.segmentedShapes(index = index, count = services.size),
+                     leadingContent = {
+                         AutoAIIcon(
+diff --git a/app/src/test/java/me/rerere/rikkahub/data/model/ChatSearchRoutingTest.kt b/app/src/test/java/me/rerere/rikkahub/data/model/ChatSearchRoutingTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..171377f543e46d52f9069976b1220e601ccc8030
+--- /dev/null
++++ b/app/src/test/java/me/rerere/rikkahub/data/model/ChatSearchRoutingTest.kt
+@@ -0,0 +1,330 @@
++package me.rerere.rikkahub.data.model
++
++import kotlinx.serialization.json.JsonArray
++import kotlinx.serialization.json.JsonNull
++import kotlinx.serialization.json.JsonPrimitive
++import kotlinx.serialization.json.buildJsonObject
++import kotlinx.serialization.json.put
++import me.rerere.ai.provider.BuiltInTools
++import me.rerere.ai.provider.ChatGPTLoginMethod
++import me.rerere.ai.provider.ChatGPTRegistration
++import me.rerere.ai.provider.CustomBody
++import me.rerere.ai.provider.Modality
++import me.rerere.ai.provider.Model
++import me.rerere.ai.provider.ModelAbility
++import me.rerere.ai.provider.ModelType
++import me.rerere.ai.provider.OAuthCredential
++import me.rerere.ai.provider.ProviderSetting
++import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
++import me.rerere.rikkahub.data.datastore.Settings
++import me.rerere.search.SearchServiceOptions
++import org.junit.Assert.*
++import org.junit.Test
++import kotlin.uuid.Uuid
++
++class ChatSearchRoutingTest {
++    private val now = 1_000_000L
++    private val credential = OAuthCredential(accessToken = "fixture-only", sessionGeneration = Uuid.random())
++    private val registration = ChatGPTRegistration(clientId = "fixture-client", subject = "fixture-subject")
++    private val normal = Model(modelId = "chat", abilities = listOf(ModelAbility.TOOL))
++    private val manual = normal.copy(id = Uuid.random(), tools = setOf(BuiltInTools.Search))
++    private val official = normal.copy(id = Uuid.random(), modelId = "fixture-official", tools = setOf(BuiltInTools.UrlContext))
++    private val codex = normal.copy(id = Uuid.random(), modelId = "fixture-codex")
++    private val grok = normal.copy(id = Uuid.random(), modelId = "fixture-grok")
++    private val local = ProviderSetting.OpenAI(name = "ChatGPT", models = listOf(normal, manual))
++    private val gptProvider = ProviderSetting.ChatGPT(name = "renamed", models = listOf(official), credential = credential, registration = registration)
++    private val codexProvider = ProviderSetting.ChatGPT(name = "renamed", models = listOf(codex), credential = credential, loginMethod = ChatGPTLoginMethod.CODEX)
++    private val grokProvider = ProviderSetting.Grok(name = "renamed", models = listOf(grok), credential = credential)
++    private val bing = SearchServiceOptions.BingLocalOptions()
++    private val exa = SearchServiceOptions.ExaOptions()
++    private val assistant = Assistant(chatModelId = normal.id, enableWebSearch = true)
++    private val settings = Settings(
++        assistantId = assistant.id, assistants = listOf(assistant), chatModelId = normal.id,
++        providers = listOf(local, gptProvider, codexProvider, grokProvider),
++        searchServices = listOf(bing, exa), searchServiceSelected = 1,
++    )
++    private val conversation = Conversation(assistantId = assistant.id, messageNodes = emptyList())
++    private fun Settings.route(conversation: Conversation = this@ChatSearchRoutingTest.conversation) = resolveChatSearch(conversation, now)
++
++    private fun pick(model: Model, enabled: Boolean = true, settings: Settings = this.settings): Settings =
++        settings.copy(assistants = listOf(settings.assistants.single().copy(chatModelId = model.id, enableWebSearch = enabled)))
++
++    @Test fun `all three subscription routes project exactly one native search without mutating models`() {
++        for ((model, source) in listOf(
++            official to OfficialSearchProvider.CHATGPT, codex to OfficialSearchProvider.CODEX, grok to OfficialSearchProvider.GROK,
++        )) {
++            val selected = pick(model)
++            val route = selected.route()
++            assertEquals(source, route.officialProvider)
++            assertEquals(SearchMode.BUILT_IN, route.mode)
++            assertEquals(model.copy(tools = model.tools + BuiltInTools.Search), route.model)
++            assertEquals(model, selected.getChatModelOf(conversation))
++            assertFalse(shouldUseExternalWebSearch(selected.getAssistantOf(conversation), route.model!!))
++            assertEquals(1, selected.searchServiceSelected)
++            assertEquals(listOf(bing, exa), selected.searchServices)
++        }
++    }
++
++    @Test fun `disabled search does not enable an eligible subscription`() {
++        for (model in listOf(official, codex, grok)) {
++            val selected = pick(model, enabled = false)
++            val route = selected.route()
++            assertNotNull(route.officialProvider)
++            assertEquals(SearchMode.OFF, route.mode)
++            assertEquals(model, route.model)
++            assertFalse(shouldUseExternalWebSearch(selected.getAssistantOf(conversation), route.model!!))
++        }
++    }
++
++    @Test fun `ordinary and renamed providers are not classified as subscriptions`() {
++        for (provider in listOf(
++            ProviderSetting.OpenAI(name = "Grok", models = listOf(normal), useResponseApi = true),
++            ProviderSetting.OpenAI(name = "ChatGPT", models = listOf(normal)),
++            ProviderSetting.Claude(models = listOf(normal)),
++            ProviderSetting.Google(models = listOf(normal)),
++        )) {
++            val selected = settings.copy(providers = listOf(provider))
++            val route = selected.route()
++            assertNull(route.officialProvider)
++            assertEquals(SearchMode.LOCAL, route.mode)
++            assertEquals(exa, route.externalService)
++            assertEquals(normal, route.model)
++            assertTrue(shouldUseExternalWebSearch(selected.getAssistantOf(conversation), route.model!!))
++        }
++    }
++
++    @Test fun `unavailable sign in and unsupported model declarations do not auto route`() {
++        val unusable = listOf(
++            gptProvider.copy(credential = null),
++            gptProvider.copy(credential = credential.copy(accessToken = "")),
++            gptProvider.copy(credential = credential.copy(expiresAt = now + 1_000)),
++            gptProvider.copy(registration = registration.copy(planUsageGranted = false)),
++            gptProvider.copy(registration = null),
++            gptProvider.copy(registration = registration.copy(subject = null)),
++            gptProvider.copy(enabled = false),
++            gptProvider.copy(models = listOf(official.copy(abilities = emptyList()))),
++            gptProvider.copy(models = listOf(official.copy(type = ModelType.IMAGE))),
++            gptProvider.copy(models = listOf(official.copy(outputModalities = listOf(Modality.IMAGE)))),
++        )
++        for (provider in unusable) {
++            val selected = pick(official, settings = settings.copy(providers = listOf(provider)))
++            val route = selected.route()
++            assertNull(route.officialProvider)
++            assertEquals(SearchMode.LOCAL, route.mode)
++            assertFalse(BuiltInTools.Search in route.model!!.tools)
++        }
++    }
++
++    @Test fun `refreshable ordinary stored sign in retains routing metadata`() {
++        val selected = pick(grok, settings = settings.copy(providers = listOf(
++            grokProvider.copy(credential = credential.copy(expiresAt = now - 1, refreshToken = "fixture-refresh")),
++        )))
++        assertEquals(OfficialSearchProvider.GROK, selected.route().officialProvider)
++        assertEquals(SearchMode.BUILT_IN, selected.route().mode)
++    }
++
++    @Test fun `api and account overwrite copies never borrow a subscription identity`() {
++        val actualApi = official.copy(providerOverwrite = ProviderSetting.OpenAI(name = "ChatGPT"))
++        val malformedAccount = normal.copy(providerOverwrite = gptProvider.copy(models = emptyList()))
++        for ((model, provider) in listOf(
++            actualApi to gptProvider.copy(models = listOf(actualApi)),
++            malformedAccount to local.copy(models = listOf(malformedAccount)),
++        )) {
++            val selected = pick(model, settings = settings.copy(providers = listOf(provider)))
++            assertNull(selected.route().officialProvider)
++            assertEquals(SearchMode.LOCAL, selected.route().mode)
++            assertFalse(BuiltInTools.Search in selected.route().model!!.tools)
++        }
++    }
++
++    @Test fun `explicit top level tools custom body keeps its original precedence`() {
++        val custom = CustomBody("tools", JsonArray(emptyList()))
++        val modelOverride = official.copy(customBodies = listOf(custom))
++        val fromModel = pick(modelOverride, settings = settings.copy(providers = listOf(gptProvider.copy(models = listOf(modelOverride)))))
++        val fromAssistant = pick(official).let { it.copy(assistants = listOf(it.assistants.single().copy(customBodies = listOf(custom)))) }
++        for (selected in listOf(fromModel, fromAssistant)) {
++            assertNull(selected.route().officialProvider)
++            assertEquals(SearchMode.LOCAL, selected.route().mode)
++            assertFalse(BuiltInTools.Search in selected.route().model!!.tools)
++        }
++    }
++
++    @Test fun `bound model switching restores original configured local search without saving projection`() {
++        val bound = conversation.bindConfig(settings)
++        assertEquals(SearchMode.LOCAL, settings.route(bound).mode)
++        var current = bound
++        for ((model, mode) in listOf(official to SearchMode.BUILT_IN, grok to SearchMode.BUILT_IN, normal to SearchMode.LOCAL)) {
++            current = current.withAssistantUpdate(settings.getAssistantOf(current).copy(chatModelId = model.id), settings)
++            assertEquals(mode, settings.route(current).mode)
++            assertEquals(false, current.config!!.builtInSearch)
++            assertEquals(true, current.config!!.enableWebSearch)
++            assertEquals(model, settings.getChatModelOf(current))
++            assertEquals(exa, settings.route(current).externalService)
++        }
++        assertEquals(1, settings.searchServiceSelected)
++        assertEquals(listOf(bing, exa), settings.searchServices)
++    }
++
++    @Test fun `official enable stores the existing portable intent and off clears both flags`() {
++        val selected = pick(official, enabled = false)
++        val bound = conversation.bindConfig(selected)
++        val route = selected.route(bound)
++        val enabled = route.changeFor(SearchMode.BUILT_IN)!!
++        assertEquals(true, enabled.enableWebSearch)
++        assertNull(enabled.builtInSearch)
++        assertNull(route.changeFor(SearchMode.LOCAL))
++        val active = bound.copy(config = bound.config!!.copy(enableWebSearch = enabled.enableWebSearch))
++        assertEquals(SearchMode.BUILT_IN, selected.route(active).mode)
++        val back = active.withAssistantUpdate(selected.getAssistantOf(active).copy(chatModelId = normal.id), selected)
++        assertEquals(SearchMode.LOCAL, selected.route(back).mode)
++        val off = selected.route(active).changeFor(SearchMode.OFF)!!
++        assertEquals(false, off.enableWebSearch)
++        assertEquals(false, off.builtInSearch)
++        val disabled = active.copy(config = active.config!!.copy(enableWebSearch = off.enableWebSearch, builtInSearch = off.builtInSearch!!))
++        assertEquals(SearchMode.OFF, selected.route(disabled).mode)
++    }
++
++    @Test fun `existing manual model search remains native without making portable external intent`() {
++        val manualSelected = pick(manual, enabled = false)
++        val bound = conversation.bindConfig(manualSelected)
++        assertEquals(SearchMode.BUILT_IN, manualSelected.route(bound).mode)
++        assertNull(manualSelected.route(bound).officialProvider)
++        val next = bound.withAssistantUpdate(manualSelected.getAssistantOf(bound).copy(chatModelId = official.id), manualSelected)
++        assertFalse(next.config!!.enableWebSearch)
++        assertEquals(SearchMode.OFF, manualSelected.route(next).mode)
++        // A legacy subscription manual-only state stays manually on, not converted during resolution.
++        val legacyModel = official.copy(tools = official.tools + BuiltInTools.Search)
++        val legacy = pick(legacyModel, enabled = false, settings = settings.copy(providers = listOf(gptProvider.copy(models = listOf(legacyModel)), local)))
++        val legacyBound = conversation.bindConfig(legacy)
++        assertEquals(SearchMode.BUILT_IN, legacy.route(legacyBound).mode)
++        assertFalse(legacyBound.config!!.enableWebSearch)
++    }
++
++    @Test fun `stale picker target and account session changes reject old selection`() {
++        val selected = pick(official)
++        val original = selected.route().target
++        assertNotEquals(original, pick(grok).route().target)
++        assertNotEquals(original, pick(normal).route().target)
++        assertNotEquals(original, pick(official, enabled = false).route().target)
++        val relogged = selected.copy(providers = listOf(
++            gptProvider.copy(credential = credential.copy(sessionGeneration = Uuid.random())), local,
++        ))
++        assertNotEquals(original, relogged.route().target)
++    }
++
++    @Test fun `local provider edit follows stable service identity only for current local route`() {
++        val target = settings.route().target
++        val reordered = settings.copy(searchServices = listOf(exa, bing))
++        val updated = reordered.selectChatSearchService(conversation, target, exa.id, now)
++        assertEquals(0, updated.searchServiceSelected)
++        assertEquals(listOf(exa, bing), updated.searchServices)
++        val switched = pick(grok)
++        assertSame(switched, switched.selectChatSearchService(conversation, target, bing.id, now))
++        val deleted = settings.copy(searchServices = listOf(bing))
++        assertSame(deleted, deleted.selectChatSearchService(conversation, target, exa.id, now))
++    }
++
++    @Test fun `missing configured service uses the original dispatch default without writing settings`() {
++        val missing = settings.copy(searchServices = emptyList(), searchServiceSelected = 9)
++        assertEquals(SearchServiceOptions.DEFAULT, missing.route().externalService)
++        assertEquals(9, missing.searchServiceSelected)
++        assertTrue(missing.searchServices.isEmpty())
++        val noModel = settings.copy(providers = emptyList())
++        assertNull(noModel.route().model)
++        assertNull(noModel.route().officialProvider)
++    }
++
++    @Test fun `ambiguous duplicate stored account identity is not automatically selected`() {
++        val earlier = gptProvider.copy(models = emptyList(), credential = null)
++        val selected = pick(official, settings = settings.copy(providers = listOf(earlier, gptProvider)))
++        assertNull(selected.route().officialProvider)
++        assertEquals(SearchMode.LOCAL, selected.route().mode)
++    }
++
++    @Test fun `changed model wire identity or raw search intent invalidates a picker snapshot`() {
++        val selected = pick(official)
++        val original = selected.route().target
++        val edited = selected.copy(providers = listOf(gptProvider.copy(models = listOf(official.copy(modelId = "changed-fixture")))))
++        assertNotEquals(original, edited.route().target)
++        val manualModel = official.copy(tools = official.tools + BuiltInTools.Search)
++        val legacy = pick(manualModel, enabled = false, settings = settings.copy(providers = listOf(gptProvider.copy(models = listOf(manualModel)))))
++        assertEquals(SearchMode.BUILT_IN, legacy.route().mode)
++        assertNotEquals(original, legacy.route().target)
++        val otherAssistant = assistant.copy(id = Uuid.random(), chatModelId = official.id)
++        val switchedAssistant = selected.copy(assistantId = otherAssistant.id, assistants = listOf(otherAssistant))
++        assertNotEquals(original, switchedAssistant.route(conversation.copy(assistantId = otherAssistant.id)).target)
++        assertNotEquals(original, selected.route(conversation.bindConfig(selected)).target)
++    }
++
++    @Test fun `binding an automatic route stores only original flags and fallback uses current actual model`() {
++        val selected = pick(official)
++        assertEquals(SearchMode.BUILT_IN, selected.route().mode)
++        val bound = conversation.bindConfig(selected)
++        assertEquals(true, bound.config!!.enableWebSearch)
++        assertEquals(false, bound.config!!.builtInSearch)
++        assertEquals(official.id, bound.config!!.chatModelId)
++        val removed = settings.copy(providers = listOf(local))
++        assertEquals(SearchMode.LOCAL, removed.route(bound).mode)
++        assertEquals(normal, removed.route(bound).model)
++        assertEquals(exa, removed.route(bound).externalService)
++    }
++
++    @Test fun `automatic subscription requires the final actual wire model to equal its selected declaration`() {
++        val known = CustomBody("model", JsonPrimitive(official.modelId))
++        val unknown = CustomBody("model", JsonPrimitive("fixture-other-model"))
++        for ((assistantBodies, modelBodies, eligible) in listOf(
++            Triple(listOf(known), emptyList<CustomBody>(), true),
++            Triple(listOf(unknown), emptyList<CustomBody>(), false),
++            Triple(emptyList<CustomBody>(), listOf(unknown), false),
++            Triple(listOf(unknown), listOf(known), true),
++            Triple(listOf(known), listOf(unknown), false),
++            Triple(listOf(unknown, known), emptyList<CustomBody>(), true),
++            Triple(emptyList<CustomBody>(), listOf(known, unknown), false),
++            Triple(emptyList<CustomBody>(), listOf(CustomBody("model", JsonNull)), false),
++            Triple(emptyList<CustomBody>(), listOf(CustomBody("model", JsonPrimitive(17))), false),
++            Triple(emptyList<CustomBody>(), listOf(CustomBody("model", JsonPrimitive(""))), false),
++        )) {
++            val model = official.copy(customBodies = modelBodies)
++            val selected = pick(model, settings = settings.copy(providers = listOf(gptProvider.copy(models = listOf(model)))))
++                .let { it.copy(assistants = listOf(it.assistants.single().copy(customBodies = assistantBodies))) }
++            val route = selected.route()
++            assertEquals(if (eligible) OfficialSearchProvider.CHATGPT else null, route.officialProvider)
++            assertEquals(if (eligible) SearchMode.BUILT_IN else SearchMode.LOCAL, route.mode)
++            assertEquals(eligible, BuiltInTools.Search in route.model!!.tools)
++            assertEquals(modelBodies, route.model.customBodies)
++            assertEquals(assistantBodies, selected.getAssistantOf(conversation).customBodies)
++        }
++    }
++
++    @Test fun `effective wire model identity rejects stale native choices and distinct unknown values`() {
++        val selected = pick(official)
++        fun withBody(vararg bodies: CustomBody, modelBodies: List<CustomBody> = emptyList()): Settings =
++            selected.copy(assistants = listOf(selected.assistants.single().copy(customBodies = bodies.toList())),
++                providers = listOf(gptProvider.copy(models = listOf(official.copy(customBodies = modelBodies)))))
++        val old = selected.route().target
++        val same = withBody(CustomBody("model", JsonPrimitive(official.modelId))).route().target
++        val unknownA = withBody(CustomBody("model", JsonPrimitive("fixture-wire-a"))).route().target
++        val unknownB = withBody(CustomBody("model", JsonPrimitive("fixture-wire-b"))).route().target
++        assertEquals(old, same)
++        assertNotEquals(old, unknownA)
++        assertNotEquals(unknownA, unknownB)
++        val finalPart = CustomBody("model", buildJsonObject { put("b", 1) })
++        val objectA = withBody(CustomBody("model", buildJsonObject { put("a", 1) }), modelBodies = listOf(finalPart))
++        val objectB = withBody(CustomBody("model", buildJsonObject { put("a", 2) }), modelBodies = listOf(finalPart))
++        assertNull(objectA.route().officialProvider)
++        assertNull(objectB.route().officialProvider)
++        assertNotEquals(objectA.route().target, objectB.route().target)
++        assertSame(objectB, objectB.selectChatSearchService(conversation, objectA.route().target, bing.id, now))
++    }
++
++    @Test fun `explicit manual native search and custom model body keep original precedence`() {
++        val body = CustomBody("model", JsonPrimitive("fixture-other-model"))
++        val model = official.copy(tools = official.tools + BuiltInTools.Search, customBodies = listOf(body))
++        val selected = pick(model, enabled = false, settings = settings.copy(providers = listOf(gptProvider.copy(models = listOf(model)))))
++        val route = selected.route()
++        assertNull(route.officialProvider)
++        assertEquals(SearchMode.BUILT_IN, route.mode)
++        assertEquals(model, route.model)
++        assertEquals(listOf(body), route.model!!.customBodies)
++    }
++}

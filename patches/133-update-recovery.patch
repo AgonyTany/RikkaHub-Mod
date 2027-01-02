@@ -319,7 +319,7 @@ diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/home/ProfileVM.kt b/a
      fun updateDisplaySetting(transform: (DisplaySetting) -> DisplaySetting) {
          viewModelScope.launch {
 diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
-index 7c849a9..414be40 100644
+index 7c849a984cd8eb442f965787fdc00d2953b2fafa..c28c030c03cadb6c05db2471ed6c5e1ac70fb7ea 100644
 --- a/app/src/main/res/values-ar/strings.xml
 +++ b/app/src/main/res/values-ar/strings.xml
 @@ -330,6 +330,11 @@
@@ -334,7 +334,15 @@ index 7c849a9..414be40 100644
    <string name="chat_page_queue_pending_count">في قائمة الانتظار · %1$d</string>
    <string name="chat_page_queue_remove">إزالة</string>
    <string name="chat_page_queue_resume">استئناف الإرسال</string>
-@@ -771,6 +776,7 @@
+@@ -685,6 +690,7 @@
+   <string name="search_picker_local_title">البحث المحلي</string>
+   <string name="search_picker_model_description">بحث سحابي مدمج في مزوّد النموذج</string>
+   <string name="search_picker_model_title">بحث النموذج</string>
++  <string name="search_picker_official_provider">%1$s (رسمي)</string>
+   <string name="search_picker_select_provider">اختر مزوّد البحث</string>
+   <string name="search_picker_title">إعدادات البحث</string>
+   <string name="search_picker_turn_off">إيقاف البحث</string>
+@@ -771,6 +777,7 @@
    <string name="setting_display_page_custom_font_import_failed">فشل استيراد الخط: %1$s</string>
    <string name="setting_display_page_custom_font_import_success">تم استيراد الخط المخصص</string>
    <string name="setting_display_page_custom_font_not_imported">لم يتم استيراد أي خط مخصص. يدعم ملفات .ttf و.otf و.ttc.</string>
@@ -342,7 +350,7 @@ index 7c849a9..414be40 100644
    <string name="setting_display_page_custom_font_remove">إزالة الخط المخصص</string>
    <string name="setting_display_page_custom_font_title">خط مخصص</string>
    <string name="setting_display_page_enable_blur_effect_desc">تفعيل تأثير الضبابية على شريط إدخال الدردشة</string>
-@@ -1282,6 +1288,7 @@
+@@ -1282,6 +1289,7 @@
    <string name="unpin_chat">إلغاء تثبيت الدردشة</string>
    <string name="update_card_check_failed">فشل التحقق من التحديث</string>
    <string name="update_card_close">إغلاق</string>
@@ -350,7 +358,7 @@ index 7c849a9..414be40 100644
    <string name="update_card_downloading">جارٍ التنزيل، يرجى التحقق من شريط الحالة لمتابعة التقدم</string>
    <string name="update_card_new_version_found">تم العثور على إصدار جديد %s</string>
    <string name="update_card_unknown_error">خطأ غير معروف</string>
-@@ -1986,6 +1993,7 @@
+@@ -1986,6 +1994,7 @@
    <string name="workspace_detail_exit_selection">إنهاء التحديد</string>
    <string name="workspace_detail_name_exists">يوجد ملف أو مجلد بهذا الاسم بالفعل</string>
    <string name="chat_generation_provider_busy">المزوّد مشغول مؤقتًا</string>
@@ -359,10 +367,18 @@ index 7c849a9..414be40 100644
    <string name="setting_provider_page_chatgpt_other_account">استخدام حساب ChatGPT آخر</string>
    <string name="setting_provider_page_chatgpt_manage_usage">إدارة الاستخدام</string>
 diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
-index f9a1f69..92654b3 100644
+index f9a1f69ffd44fbb5479d9dc7cb9a41df3503df79..3c20976c85bd79cf04b42f7302a0200055aa791c 100644
 --- a/app/src/main/res/values-de/strings.xml
 +++ b/app/src/main/res/values-de/strings.xml
-@@ -660,6 +660,7 @@
+@@ -568,6 +568,7 @@
+   <string name="search_picker_local_title">Lokale Suche</string>
+   <string name="search_picker_local_description">Verbinde dich mit verschiedenen Drittanbieter-Suchanbietern</string>
+   <string name="search_picker_model_title">Modellsuche</string>
++  <string name="search_picker_official_provider">%1$s (offiziell)</string>
+   <string name="setting_asr_configure_language_code_desc">Optionaler Sprachcode, z. B. zh-CN, en-US, ja-JP</string>
+   <string name="setting_asr_configure_language_iso_desc">Optionaler ISO-Sprachcode, z. B. zh oder en</string>
+   <string name="setting_asr_configure_model">Modell</string>
+@@ -660,6 +661,7 @@
    <string name="no_text_content_to_copy">Kein Textinhalt zum Kopieren verfügbar</string>
    <string name="setting_display_page_custom_font_import_success">Eigene Schriftart importiert</string>
    <string name="setting_display_page_custom_font_not_imported">Keine eigene Schriftart importiert. Unterstützt .ttf-, .otf- und .ttc-Dateien.</string>
@@ -370,7 +386,7 @@ index f9a1f69..92654b3 100644
    <string name="setting_display_page_custom_font_remove">Eigene Schriftart entfernen</string>
    <string name="setting_display_page_custom_font_title">Eigene Schriftart</string>
    <string name="setting_display_page_enable_blur_effect_desc">Aktiviert den Weichzeichner-Effekt auf der Chat-Eingabeleiste</string>
-@@ -1092,6 +1093,7 @@
+@@ -1092,6 +1094,7 @@
    <string name="unpin_chat">Chat loslösen</string>
    <string name="update_card_check_failed">Updateprüfung fehlgeschlagen</string>
    <string name="update_card_close">Schließen</string>
@@ -378,7 +394,7 @@ index f9a1f69..92654b3 100644
    <string name="update_card_downloading">Wird heruntergeladen, den Fortschritt findest du in der Statusleiste</string>
    <string name="update_card_new_version_found">Neue Version gefunden: %s</string>
    <string name="update_card_unknown_error">Unbekannter Fehler</string>
-@@ -1295,6 +1297,11 @@
+@@ -1295,6 +1298,11 @@
    <string name="tool_ui_shell_timeout">Zeitüberschreitung</string>
    <string name="tool_ui_shell_exit">Exit %s</string>
    <string name="chat_page_queue_paused_count">Warteschlange pausiert · %1$d</string>
@@ -390,7 +406,7 @@ index f9a1f69..92654b3 100644
    <string name="chat_page_queue_pending_count">In Warteschlange · %1$d</string>
    <string name="assistant_page_time_reminder_interval">Intervall für Zeiterinnerung</string>
    <string name="assistant_page_time_reminder_interval_label">Intervall (Minuten)</string>
-@@ -1986,6 +1993,7 @@
+@@ -1986,6 +1994,7 @@
    <string name="workspace_detail_exit_selection">Auswahl beenden</string>
    <string name="workspace_detail_name_exists">Eine Datei oder ein Ordner mit diesem Namen existiert bereits</string>
    <string name="chat_generation_provider_busy">Anbieter ist vorübergehend ausgelastet</string>
@@ -399,7 +415,7 @@ index f9a1f69..92654b3 100644
    <string name="setting_provider_page_chatgpt_other_account">Ein anderes ChatGPT-Konto verwenden</string>
    <string name="setting_provider_page_chatgpt_manage_usage">Nutzung verwalten</string>
 diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
-index 31dd21e..03a60fb 100644
+index 31dd21e33225403fddcb973b72d79c4dcd88daee..89eb8833574b672183effe0222cac1c8cd0aaf95 100644
 --- a/app/src/main/res/values-ja/strings.xml
 +++ b/app/src/main/res/values-ja/strings.xml
 @@ -1051,6 +1051,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
@@ -418,7 +434,15 @@ index 31dd21e..03a60fb 100644
    <string name="setting_display_page_custom_font_remove">カスタムフォントを削除</string>
    <string name="setting_display_page_custom_font_title">カスタムフォント</string>
    <string name="setting_page_preferences">設定</string>
-@@ -1316,6 +1318,11 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
+@@ -1256,6 +1258,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
+   <string name="search_picker_local_title">ローカル検索</string>
+   <string name="search_picker_local_description">各種サードパーティの検索プロバイダーに接続します</string>
+   <string name="search_picker_model_title">モデル内蔵検索</string>
++  <string name="search_picker_official_provider">%1$s（公式）</string>
+   <string name="search_picker_model_description">モデルプロバイダー内蔵のクラウド検索</string>
+   <string name="search_picker_select_provider">検索プロバイダを選択</string>
+   <string name="search_picker_turn_off">検索をオフにする</string>
+@@ -1316,6 +1319,11 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
    <string name="chat_page_queue_remove">削除</string>
    <string name="chat_page_queue_edit_title">送信待ちメッセージを編集</string>
    <string name="chat_page_queue_paused_count">送信一時停止中 · %1$d</string>
@@ -430,7 +454,7 @@ index 31dd21e..03a60fb 100644
    <string name="chat_page_queue_pending_count">送信待ち · %1$d</string>
    <string name="chat_page_voice_select_model">最初にチャットモデルを選択してください</string>
    <string name="chat_page_voice_finish_dictation">先に現在の音声入力を終了してください</string>
-@@ -1988,6 +1995,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
+@@ -1988,6 +1996,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
    <string name="workspace_detail_exit_selection">選択を終了</string>
    <string name="workspace_detail_name_exists">この名前のファイルまたはフォルダは既に存在します</string>
    <string name="chat_generation_provider_busy">プロバイダーが一時的に混雑しています</string>
@@ -439,7 +463,7 @@ index 31dd21e..03a60fb 100644
    <string name="setting_provider_page_chatgpt_other_account">別のChatGPTアカウントを使用する</string>
    <string name="setting_provider_page_chatgpt_manage_usage">使用量を管理</string>
 diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
-index 35a387a..b9c1a8d 100644
+index 35a387a234d5f7d186b80f1b6e7b723cea52d951..d46aa183aa214dfdb20b979269ae42c8b4cc4ce6 100644
 --- a/app/src/main/res/values-ko-rKR/strings.xml
 +++ b/app/src/main/res/values-ko-rKR/strings.xml
 @@ -1051,6 +1051,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
@@ -458,7 +482,15 @@ index 35a387a..b9c1a8d 100644
    <string name="setting_display_page_custom_font_remove">사용자 지정 글꼴 제거</string>
    <string name="setting_display_page_custom_font_title">사용자 지정 글꼴</string>
    <string name="setting_page_preferences">기본 설정</string>
-@@ -1323,6 +1325,11 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
+@@ -1256,6 +1258,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
+   <string name="search_picker_local_title">로컬 검색</string>
+   <string name="search_picker_local_description">다양한 타사 검색 제공업체에 연결합니다.</string>
+   <string name="search_picker_model_title">모델 내장 검색</string>
++  <string name="search_picker_official_provider">%1$s (공식)</string>
+   <string name="search_picker_model_description">모델 제공자에 내장된 클라우드 검색</string>
+   <string name="search_picker_select_provider">검색 제공자 선택</string>
+   <string name="search_picker_turn_off">검색 끄기</string>
+@@ -1323,6 +1326,11 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
    <string name="chat_page_queue_remove">삭제</string>
    <string name="chat_page_queue_edit_title">대기 중인 메시지 편집</string>
    <string name="chat_page_queue_paused_count">대기열 일시 중지 · %1$d</string>
@@ -470,7 +502,7 @@ index 35a387a..b9c1a8d 100644
    <string name="chat_page_queue_pending_count">대기 중 · %1$d</string>
    <string name="chat_page_voice_tool_approval">도구 사용 승인이 필요합니다. 승인을 처리한 다음 음성 모드를 다시 시작하세요.</string>
    <string name="chat_page_voice_empty">인식된 음성이 없습니다.</string>
-@@ -1988,6 +1995,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
+@@ -1988,6 +1996,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네
    <string name="workspace_detail_exit_selection">선택 종료</string>
    <string name="workspace_detail_name_exists">이 이름의 파일 또는 폴더가 이미 존재합니다</string>
    <string name="chat_generation_provider_busy">제공자가 일시적으로 혼잡합니다</string>
@@ -479,7 +511,7 @@ index 35a387a..b9c1a8d 100644
    <string name="setting_provider_page_chatgpt_other_account">다른 ChatGPT 계정 사용</string>
    <string name="setting_provider_page_chatgpt_manage_usage">사용량 관리</string>
 diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
-index fa690fc..31dacae 100644
+index fa690fc8d8d1f5b565144b5a796c5d453b742dd1..28a117f27adebcf69fe3dd5c861bed87b01442d5 100644
 --- a/app/src/main/res/values-ru/strings.xml
 +++ b/app/src/main/res/values-ru/strings.xml
 @@ -1051,6 +1051,7 @@
@@ -498,7 +530,15 @@ index fa690fc..31dacae 100644
    <string name="setting_display_page_custom_font_remove">Удалить пользовательский шрифт</string>
    <string name="setting_display_page_custom_font_title">Пользовательский шрифт</string>
    <string name="setting_page_preferences">Настройки</string>
-@@ -1313,6 +1315,11 @@
+@@ -1256,6 +1258,7 @@
+   <string name="search_picker_local_title">Локальный поиск</string>
+   <string name="search_picker_local_description">Подключение к различным сторонним поисковым провайдерам</string>
+   <string name="search_picker_model_title">Поиск через модель</string>
++  <string name="search_picker_official_provider">%1$s (официальный)</string>
+   <string name="search_picker_model_description">Облачный поиск, встроенный в провайдера моделей</string>
+   <string name="search_picker_select_provider">Выберите провайдера поиска</string>
+   <string name="search_picker_turn_off">Отключить поиск</string>
+@@ -1313,6 +1316,11 @@
    <string name="chat_page_queue_remove">Удалить</string>
    <string name="chat_page_queue_edit_title">Редактировать сообщение в очереди</string>
    <string name="chat_page_queue_paused_count">Очередь приостановлена · %1$d</string>
@@ -510,7 +550,7 @@ index fa690fc..31dacae 100644
    <string name="chat_page_queue_pending_count">В очереди · %1$d</string>
    <string name="chat_page_voice_connecting">Подключение…</string>
    <string name="chat_page_voice_listening_queued">Слушаю; новые фразы будут поставлены в очередь</string>
-@@ -1988,6 +1995,7 @@
+@@ -1988,6 +1996,7 @@
    <string name="workspace_detail_exit_selection">Выйти из режима выбора</string>
    <string name="workspace_detail_name_exists">Файл или папка с таким именем уже существует</string>
    <string name="chat_generation_provider_busy">Провайдер временно перегружен</string>
@@ -519,10 +559,18 @@ index fa690fc..31dacae 100644
    <string name="setting_provider_page_chatgpt_other_account">Использовать другой аккаунт ChatGPT</string>
    <string name="setting_provider_page_chatgpt_manage_usage">Управление использованием</string>
 diff --git a/app/src/main/res/values-th/strings.xml b/app/src/main/res/values-th/strings.xml
-index d4a9f5e..efcc2d5 100644
+index d4a9f5e81764292fce0cc354ac345233028e14b1..0c128a5125020a2c27b7b840923f1c8c251ffba9 100644
 --- a/app/src/main/res/values-th/strings.xml
 +++ b/app/src/main/res/values-th/strings.xml
-@@ -621,6 +621,7 @@
+@@ -529,6 +529,7 @@
+   <string name="search_picker_local_title">การค้นหาในเครื่อง</string>
+   <string name="search_picker_local_description">เชื่อมต่อกับผู้ให้บริการค้นหาบุคคลที่สามต่างๆ</string>
+   <string name="search_picker_model_title">การค้นหาผ่านโมเดล</string>
++  <string name="search_picker_official_provider">%1$s (ทางการ)</string>
+   <string name="search_detail_unknown_error">เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ</string>
+   <string name="search_detail_username">ชื่อผู้ใช้</string>
+   <string name="search_page_hint">ป้อนคำค้นหาแล้วกดค้นหาเพื่อค้นหาข้อความ</string>
+@@ -621,6 +622,7 @@
    <string name="setting_asr_configure_language">ภาษา</string>
    <string name="setting_display_page_custom_font_import_success">นำเข้าฟอนต์กำหนดเองแล้ว</string>
    <string name="setting_display_page_custom_font_not_imported">ยังไม่ได้นำเข้าฟอนต์กำหนดเอง รองรับไฟล์ .ttf, .otf และ .ttc</string>
@@ -530,7 +578,7 @@ index d4a9f5e..efcc2d5 100644
    <string name="setting_display_page_custom_font_remove">ลบฟอนต์กำหนดเอง</string>
    <string name="setting_display_page_custom_font_title">ฟอนต์กำหนดเอง</string>
    <string name="setting_display_page_enable_blur_effect_desc">เปิดใช้เอฟเฟกต์เบลอที่แถบป้อนแชท</string>
-@@ -1123,6 +1124,7 @@
+@@ -1123,6 +1125,7 @@
    <string name="unpin_chat">เลิกปักหมุดแชท</string>
    <string name="update_card_check_failed">ตรวจสอบการอัปเดตไม่สำเร็จ</string>
    <string name="update_card_close">ปิด</string>
@@ -538,7 +586,7 @@ index d4a9f5e..efcc2d5 100644
    <string name="update_card_downloading">กำลังดาวน์โหลด โปรดดูความคืบหน้าที่แถบสถานะ</string>
    <string name="update_card_new_version_found">พบเวอร์ชันใหม่ %s</string>
    <string name="update_card_unknown_error">เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ</string>
-@@ -1306,6 +1308,11 @@
+@@ -1306,6 +1309,11 @@
    <string name="chat_page_queue_remove">ลบออก</string>
    <string name="chat_page_queue_edit_title">แก้ไขข้อความในคิว</string>
    <string name="chat_page_queue_paused_count">คิวหยุดชั่วคราว · %1$d</string>
@@ -550,7 +598,7 @@ index d4a9f5e..efcc2d5 100644
    <string name="chat_page_queue_pending_count">อยู่ในคิว · %1$d</string>
    <string name="chat_page_voice_paused">หยุดชั่วคราว</string>
    <string name="chat_page_voice_retry">ลองอีกครั้ง</string>
-@@ -1988,6 +1995,7 @@
+@@ -1988,6 +1996,7 @@
    <string name="workspace_detail_exit_selection">ออกจากการเลือก</string>
    <string name="workspace_detail_name_exists">มีไฟล์หรือโฟลเดอร์ชื่อนี้อยู่แล้ว</string>
    <string name="chat_generation_provider_busy">ผู้ให้บริการไม่ว่างชั่วคราว</string>
@@ -559,7 +607,7 @@ index d4a9f5e..efcc2d5 100644
    <string name="setting_provider_page_chatgpt_other_account">ใช้บัญชี ChatGPT อื่น</string>
    <string name="setting_provider_page_chatgpt_manage_usage">จัดการการใช้งาน</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index e0a61c4..7ea3b39 100644
+index e0a61c44051593094dd98fcbf6d219e612c2ead5..4932eec2f1a9a3147630dfea68c163058e04cb61 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
 @@ -1049,6 +1049,7 @@
@@ -578,7 +626,15 @@ index e0a61c4..7ea3b39 100644
    <string name="setting_display_page_custom_font_remove">移除自訂字型</string>
    <string name="setting_display_page_custom_font_title">自訂字型</string>
    <string name="setting_page_preferences">偏好設定</string>
-@@ -1319,6 +1321,11 @@
+@@ -1254,6 +1256,7 @@
+   <string name="search_picker_local_title">本機搜尋</string>
+   <string name="search_picker_local_description">連線至各種第三方搜尋提供者</string>
+   <string name="search_picker_model_title">模型搜尋</string>
++  <string name="search_picker_official_provider">%1$s 官方搜尋</string>
+   <string name="search_picker_model_description">模型提供者內建的雲端搜尋</string>
+   <string name="search_picker_select_provider">選擇搜尋提供者</string>
+   <string name="search_picker_turn_off">關閉搜尋</string>
+@@ -1319,6 +1322,11 @@
    <string name="chat_page_queue_remove">移除</string>
    <string name="chat_page_queue_edit_title">編輯佇列中的訊息</string>
    <string name="chat_page_queue_paused_count">佇列已暫停 · %1$d</string>
@@ -590,7 +646,7 @@ index e0a61c4..7ea3b39 100644
    <string name="chat_page_queue_pending_count">佇列中 · %1$d</string>
    <string name="chat_page_voice_connecting">連線中…</string>
    <string name="chat_page_voice_listening_queued">聆聽中；新的語音將排入佇列</string>
-@@ -1986,6 +1993,7 @@
+@@ -1986,6 +1994,7 @@
    <string name="workspace_detail_exit_selection">退出選取</string>
    <string name="workspace_detail_name_exists">已有相同名稱的檔案或資料夾</string>
    <string name="chat_generation_provider_busy">提供商暫時忙碌</string>
@@ -968,7 +1024,7 @@ index 0000000000000000000000000000000000000000..23d8cb15c8dda50b2a24930e106fe046
 +
 +}
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
-index de6f7de..011d1de 100644
+index de6f7de9dad8623bb6ab879a1ffd86ce3bec86d0..f8b02e70204b0154c8014f1885f53af6f08c6f08 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatPage.kt
 @@ -38,6 +38,7 @@ import androidx.compose.material3.adaptive.currentWindowDpSize
@@ -979,7 +1035,7 @@ index de6f7de..011d1de 100644
  import androidx.compose.runtime.LaunchedEffect
  import androidx.compose.runtime.derivedStateOf
  import androidx.compose.runtime.getValue
-@@ -86,6 +87,8 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
+@@ -86,12 +87,13 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
  import me.rerere.rikkahub.service.BackgroundShellStatus
  import me.rerere.rikkahub.service.ChatError
  import me.rerere.rikkahub.service.SessionActivity
@@ -988,7 +1044,13 @@ index de6f7de..011d1de 100644
  import me.rerere.rikkahub.ui.components.ai.BackgroundTasksSheet
  import me.rerere.rikkahub.ui.components.ai.ChatAttachmentPickerActions
  import me.rerere.rikkahub.ui.components.ai.ChatInput
-@@ -223,7 +226,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
+ import me.rerere.rikkahub.ui.components.ai.ChatTopBarCapsule
+ import me.rerere.rikkahub.ui.components.ai.FilesPicker
+-import me.rerere.rikkahub.ui.components.ai.SearchMode
+ import me.rerere.rikkahub.ui.components.ai.completion.WorkspaceCompletionProvider
+ import me.rerere.rikkahub.ui.components.ai.rememberChatAttachmentPickerActions
+ import me.rerere.rikkahub.ui.context.LocalNavController
+@@ -223,7 +225,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
                          navController = navController,
                          current = conversation,
                          vm = vm,
@@ -998,7 +1060,7 @@ index de6f7de..011d1de 100644
                      )
                  }
              ) {
-@@ -256,7 +260,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
+@@ -256,7 +259,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
                          navController = navController,
                          current = conversation,
                          vm = vm,
@@ -1008,7 +1070,7 @@ index de6f7de..011d1de 100644
                      )
                  }
              ) {
-@@ -332,7 +337,10 @@ private fun ChatPageContent(
+@@ -332,7 +336,10 @@ private fun ChatPageContent(
      val allowAudioVideoAttachments =
          currentChatModel?.findProvider(setting.providers) is ProviderSetting.Google
  
@@ -1020,7 +1082,7 @@ index de6f7de..011d1de 100644
          assistant.workspaceId?.let { workspaceId ->
              listOf(
                  WorkspaceCompletionProvider(
-@@ -341,7 +349,7 @@ private fun ChatPageContent(
+@@ -341,7 +348,7 @@ private fun ChatPageContent(
                      currentCwd = conversation.workspaceCwd,
                  )
              )
@@ -1029,7 +1091,7 @@ index de6f7de..011d1de 100644
      }
  
      // 列表滚到标题栏下面时才显示胶囊背景，空页面或在顶部时按钮直接浮在背景上
-@@ -401,6 +409,7 @@ private fun ChatPageContent(
+@@ -401,6 +408,7 @@ private fun ChatPageContent(
              },
              bottomBar = {
                  val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
@@ -1037,7 +1099,7 @@ index de6f7de..011d1de 100644
                  val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
                  val backgroundTasks by vm.backgroundTasks.collectAsStateWithLifecycle()
                  var showBackgroundTasks by remember { mutableStateOf(false) }
-@@ -411,61 +420,74 @@ private fun ChatPageContent(
+@@ -411,61 +419,74 @@ private fun ChatPageContent(
                          onDismiss = { showBackgroundTasks = false },
                      )
                  }
@@ -1167,11 +1229,37 @@ index de6f7de..011d1de 100644
              },
              containerColor = Color.Transparent,
          ) { innerPadding ->
+@@ -628,15 +649,8 @@ private fun ChatFilesPickerSheet(
+             onCompressContext = vm::handleCompressContext,
+             onUpdateAssistant = vm::updateAssistant,
+             onUpdateWorkspaceCwd = vm::updateWorkspaceCwd,
+-            onUpdateSearchMode = { mode ->
+-                vm.updateSearch(
+-                    enableWebSearch = mode == SearchMode.LOCAL,
+-                    builtInSearch = mode == SearchMode.BUILT_IN,
+-                )
+-            },
+-            onUpdateSearchService = { index ->
+-                vm.updateSettings { it.copy(searchServiceSelected = index) }
+-            },
++            onUpdateSearchMode = vm::updateSearch,
++            onUpdateSearchService = vm::updateSearchService,
+             showCompressDialog = showCompressDialog,
+             onShowCompressDialogChange = { showCompressDialog = it },
+             onDismiss = { dismissAll() },
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
-index df32dd6..6c349e3 100644
+index df32dd6547ffccdb8bbf69e18ae09b9a02f5214a..5f38b01533cd79cf5275b4c6326c2c4795b70a0d 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
-@@ -53,12 +53,12 @@ import me.rerere.rikkahub.service.BackgroundShellTask
+@@ -47,18 +47,20 @@ import me.rerere.rikkahub.data.model.MessageNode
+ import me.rerere.rikkahub.data.model.NodeFavoriteTarget
+ import me.rerere.rikkahub.data.model.getAssistantOf
+ import me.rerere.rikkahub.data.model.getChatModelOf
++import me.rerere.rikkahub.data.model.SearchMode
++import me.rerere.rikkahub.data.model.SearchTarget
+ import me.rerere.rikkahub.data.repository.FavoriteRepository
+ import me.rerere.rikkahub.service.BackgroundShellManager
+ import me.rerere.rikkahub.service.BackgroundShellTask
  import me.rerere.rikkahub.service.ChatError
  import me.rerere.rikkahub.service.ChatService
  import me.rerere.rikkahub.service.SessionActivity
@@ -1185,7 +1273,7 @@ index df32dd6..6c349e3 100644
  import me.rerere.rikkahub.utils.UpdateChecker
  import me.rerere.rikkahub.web.ApiException
  import java.util.Locale
-@@ -75,7 +75,7 @@ class ChatVM(
+@@ -75,7 +77,7 @@ class ChatVM(
      private val settingsStore: SettingsStore,
      private val chatService: ChatService,
      val updateChecker: UpdateChecker,
@@ -1194,7 +1282,7 @@ index df32dd6..6c349e3 100644
      private val filesManager: FilesManager,
      private val favoriteRepository: FavoriteRepository,
      private val backgroundShellManager: BackgroundShellManager,
-@@ -255,12 +255,13 @@ class ChatVM(
+@@ -255,12 +257,13 @@ class ChatVM(
      fun clearAllErrors() = chatService.clearErrors(_conversationId)
  
      val messageQueue = chatService.getInboxFlow(_conversationId)
@@ -1209,11 +1297,25 @@ index df32dd6..6c349e3 100644
          chatService.finishEditQueuedMessage(_conversationId, id, parts)
  
      fun resumeMessageQueue() = chatService.resumeInbox(_conversationId)
-@@ -330,13 +331,8 @@ class ChatVM(
+@@ -324,19 +327,20 @@ class ChatVM(
+     }
+ 
+     // 切换搜索方式
+-    fun updateSearch(enableWebSearch: Boolean, builtInSearch: Boolean) {
++    internal fun updateSearch(target: SearchTarget, mode: SearchMode) {
+         viewModelScope.launch {
+-            chatService.updateChatSearch(_conversationId, enableWebSearch, builtInSearch)
++            chatService.updateChatSearchMode(_conversationId, target, mode)
          }
      }
  
 -    // Update checker
++    internal fun updateSearchService(target: SearchTarget, serviceId: Uuid) {
++        viewModelScope.launch {
++            chatService.updateChatSearchService(_conversationId, target, serviceId)
++        }
++    }
++
 +    // Keep update collection tied to the visible entry, not other VM's 5s state caches.
      val updateState = updateChecker.visibleUpdateState(settingsStore.settingsFlow)
 -        .stateIn(
@@ -1224,7 +1326,7 @@ index df32dd6..6c349e3 100644
  
      /**
       * 处理消息发送
-@@ -344,16 +340,16 @@ class ChatVM(
+@@ -344,16 +348,16 @@ class ChatVM(
       * @param content 消息内容
       * @param answer 是否触发消息生成，如果为false，则仅添加消息到消息列表中
       */
@@ -1246,7 +1348,7 @@ index df32dd6..6c349e3 100644
  
          viewModelScope.launch {
              chatService.editMessage(_conversationId, messageId, parts)
-@@ -391,7 +387,7 @@ class ChatVM(
+@@ -391,7 +395,7 @@ class ChatVM(
      }
  
      fun regenerateAtMessage(message: UIMessage) {
@@ -1255,7 +1357,7 @@ index df32dd6..6c349e3 100644
          chatService.regenerateAtMessage(_conversationId, message.id)
      }
  
-@@ -400,7 +396,7 @@ class ChatVM(
+@@ -400,7 +404,7 @@ class ChatVM(
          approved: Boolean,
          reason: String = ""
      ) {
@@ -1264,7 +1366,7 @@ index df32dd6..6c349e3 100644
          chatService.handleToolApproval(_conversationId, toolCallId, approved, reason)
      }
  
-@@ -408,7 +404,7 @@ class ChatVM(
+@@ -408,7 +412,7 @@ class ChatVM(
          toolCallId: String,
          answer: String,
      ) {
@@ -1274,10 +1376,18 @@ index df32dd6..6c349e3 100644
      }
  
 diff --git a/app/src/main/res/values-zh/strings.xml b/app/src/main/res/values-zh/strings.xml
-index f3aaaab..298030d 100644
+index f3aaaab92da2f27f797ceba879233209622cf032..891f437a267fe5a09b8039fb78efbc98e9ef1356 100644
 --- a/app/src/main/res/values-zh/strings.xml
 +++ b/app/src/main/res/values-zh/strings.xml
-@@ -664,6 +664,7 @@
+@@ -582,6 +582,7 @@
+   <string name="search_picker_local_title">本地搜索</string>
+   <string name="search_picker_local_description">接入各种三方搜索提供商</string>
+   <string name="search_picker_model_title">模型搜索</string>
++  <string name="search_picker_official_provider">%1$s 官方搜索</string>
+   <string name="search_picker_model_description">模型提供商云端自带搜索</string>
+   <string name="search_picker_select_provider">选择搜索服务商</string>
+   <string name="search_picker_turn_off">关闭搜索</string>
+@@ -664,6 +665,7 @@
    <string name="setting_display_page_custom_font_import_failed">导入字体失败：%1$s</string>
    <string name="setting_display_page_custom_font_import_success">自定义字体已导入</string>
    <string name="setting_display_page_custom_font_not_imported">未导入自定义字体。支持 .ttf、.otf 和 .ttc 文件。</string>
@@ -1285,7 +1395,7 @@ index f3aaaab..298030d 100644
    <string name="setting_display_page_custom_font_remove">移除自定义字体</string>
    <string name="setting_display_page_custom_font_title">自定义字体</string>
    <string name="setting_display_page_enable_blur_effect_desc">在聊天输入栏启用模糊效果</string>
-@@ -1099,6 +1100,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+@@ -1099,6 +1101,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
    <string name="unpin_chat">取消置顶聊天</string>
    <string name="update_card_check_failed">检查更新失败</string>
    <string name="update_card_close">关闭</string>
@@ -1293,7 +1403,7 @@ index f3aaaab..298030d 100644
    <string name="update_card_downloading">正在下载，请在状态栏查看进度</string>
    <string name="update_card_new_version_found">发现新版本 %s</string>
    <string name="update_card_unknown_error">未知错误</string>
-@@ -1315,6 +1317,11 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+@@ -1315,6 +1318,11 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
    <string name="chat_page_queue_remove">撤销</string>
    <string name="chat_page_queue_edit_title">编辑待发送消息</string>
    <string name="chat_page_queue_paused_count">队列已暂停 · %1$d</string>
@@ -1305,7 +1415,7 @@ index f3aaaab..298030d 100644
    <string name="chat_page_queue_pending_count">待发送 · %1$d</string>
    <string name="chat_page_voice_select_model">请先选择聊天模型</string>
    <string name="chat_page_voice_finish_dictation">请先完成当前语音输入</string>
-@@ -1990,6 +1997,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+@@ -1990,6 +1998,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
    <string name="workspace_detail_exit_selection">退出选择</string>
    <string name="workspace_detail_name_exists">已存在同名的文件或文件夹</string>
    <string name="chat_generation_provider_busy">提供商暂时繁忙</string>
@@ -1313,7 +1423,7 @@ index f3aaaab..298030d 100644
    <string name="setting_provider_page_continue_with_chatgpt">使用 ChatGPT 继续</string>
    <string name="setting_provider_page_chatgpt_other_account">使用其他 ChatGPT 账号</string>
    <string name="setting_provider_page_chatgpt_manage_usage">管理用量</string>
-@@ -2072,4 +2080,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
+@@ -2072,4 +2081,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过
    <string name="chat_message_link_opening">正在打开文件…</string>
    <string name="chat_message_link_open_failed">无法打开链接：%1$s</string>
    <string name="chat_message_link_no_workspace">当前会话没有绑定工作区，无法打开该文件</string>
@@ -1322,10 +1432,18 @@ index f3aaaab..298030d 100644
 +    <string name="chat_page_queue_edit_save_failed">无法保存此次修改。当前草稿已保留，请重试或取消。</string>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 124dce0..f033398 100644
+index 124dce08eac3aefbc23cb5cb0aea1e740258c20b..53960b4ac336c425ef5921aae0ab537adaf93ece 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -671,6 +671,7 @@
+@@ -589,6 +589,7 @@
+   <string name="search_picker_local_title">Local Search</string>
+   <string name="search_picker_local_description">Connect to various third-party search providers</string>
+   <string name="search_picker_model_title">Model Search</string>
++  <string name="search_picker_official_provider">%1$s (official)</string>
+   <string name="search_picker_model_description">Cloud search built into the model provider</string>
+   <string name="search_picker_select_provider">Select search provider</string>
+   <string name="search_picker_turn_off">Turn off search</string>
+@@ -671,6 +672,7 @@
    <string name="setting_display_page_custom_font_import_failed">Failed to import font: %1$s</string>
    <string name="setting_display_page_custom_font_import_success">Custom font imported</string>
    <string name="setting_display_page_custom_font_not_imported">No custom font imported. Supports .ttf, .otf, and .ttc files.</string>
@@ -1333,7 +1451,7 @@ index 124dce0..f033398 100644
    <string name="setting_display_page_custom_font_remove">Remove custom font</string>
    <string name="setting_display_page_custom_font_title">Custom Font</string>
    <string name="setting_display_page_enable_blur_effect_desc">Enable blur effect on chat input bar</string>
-@@ -1133,6 +1134,7 @@
+@@ -1133,6 +1135,7 @@
    <string name="unpin_chat">Unpin the Chat</string>
    <string name="update_card_check_failed">Check update failed</string>
    <string name="update_card_close">Close</string>
@@ -1341,7 +1459,7 @@ index 124dce0..f033398 100644
    <string name="update_card_downloading">Downloading, please check status bar for progress</string>
    <string name="update_card_new_version_found">New version found %s</string>
    <string name="update_card_unknown_error">Unknown error</string>
-@@ -1346,6 +1348,11 @@
+@@ -1346,6 +1349,11 @@
    <string name="chat_page_queue_remove">Remove</string>
    <string name="chat_page_queue_edit_title">Edit queued message</string>
    <string name="chat_page_queue_paused_count">Queue paused · %1$d</string>
@@ -1353,7 +1471,7 @@ index 124dce0..f033398 100644
    <string name="chat_page_queue_pending_count">Queued · %1$d</string>
    <string name="assistant_page_time_reminder_interval">Time reminder interval</string>
    <string name="assistant_page_time_reminder_interval_label">Interval (minutes)</string>
-@@ -1988,6 +1995,7 @@
+@@ -1988,6 +1996,7 @@
    <string name="workspace_detail_exit_selection">Exit selection</string>
    <string name="workspace_detail_name_exists">A file or folder with this name already exists</string>
    <string name="chat_generation_provider_busy">Provider is temporarily busy</string>
@@ -1361,7 +1479,7 @@ index 124dce0..f033398 100644
    <string name="setting_provider_page_continue_with_chatgpt">Continue with ChatGPT</string>
    <string name="setting_provider_page_chatgpt_other_account">Use a different ChatGPT account</string>
    <string name="setting_provider_page_chatgpt_manage_usage">Manage usage</string>
-@@ -2070,4 +2078,7 @@
+@@ -2070,4 +2079,7 @@
    <string name="chat_message_link_opening">Opening file…</string>
    <string name="chat_message_link_open_failed">Couldn’t open link: %1$s</string>
    <string name="chat_message_link_no_workspace">This conversation has no workspace, so the file cannot be opened</string>

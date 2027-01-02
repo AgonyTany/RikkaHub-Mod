@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
-index 114fbfa..2a943d9 100644
+index 114fbfa71fb623df96808288a295ec489e235d40..9803b27b6c0410a9e4a3dcf860c39581d40cd97c 100644
 --- a/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/data/ai/ChatRequestFactory.kt
 @@ -2,6 +2,16 @@ package me.rerere.rikkahub.data.ai
@@ -35,6 +35,15 @@ index 114fbfa..2a943d9 100644
  import me.rerere.ai.ui.StreamChunk
  import me.rerere.ai.ui.StreamChunkHandler
  import me.rerere.ai.ui.UIMessage
+@@ -55,7 +67,7 @@ import me.rerere.rikkahub.data.model.Assistant
+ import me.rerere.rikkahub.data.model.Conversation
+ import me.rerere.rikkahub.data.model.MemoryFile
+ import me.rerere.rikkahub.data.model.getAssistantOf
+-import me.rerere.rikkahub.data.model.getChatModelOf
++import me.rerere.rikkahub.data.model.resolveChatSearch
+ import me.rerere.rikkahub.data.repository.MemoryRepository
+ import me.rerere.rikkahub.data.repository.WorkspaceRepository
+ import me.rerere.rikkahub.data.repository.memoryId
 @@ -63,6 +75,14 @@ import java.io.IOException
  import kotlin.time.Clock
  import kotlin.uuid.Uuid
@@ -79,7 +88,8 @@ index 114fbfa..2a943d9 100644
      ): ChatTurnContext {
          // 模型、思考级别、搜索、工具等以会话上固定的配置为准
          val assistant = settings.getAssistantOf(conversation)
-         val model = settings.getChatModelOf(conversation)
+-        val model = settings.getChatModelOf(conversation)
++        val model = settings.resolveChatSearch(conversation).model
              ?: throw IllegalStateException("No chat model selected")
          val provider = model.findProvider(settings.providers) ?: error("Provider not found")
 +        val tags = if (activeTurn) TurnTags.read(history) else TurnTags.EMPTY

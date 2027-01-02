@@ -107,7 +107,8 @@
     "app/src/test/java/me/rerere/rikkahub/data/ai/tools/DocumentToolsOrdinarySelectionTest.kt",
     "app/src/test/java/me/rerere/rikkahub/data/ai/tools/SkillsToolsOrdinaryOriginTest.kt",
     "app/src/test/java/me/rerere/rikkahub/ui/components/ai/completion/ExtensionCompletionProviderModeTest.kt",
-    "app/src/test/java/me/rerere/rikkahub/service/QueueInsertionSessionTest.kt"
+    "app/src/test/java/me/rerere/rikkahub/service/QueueInsertionSessionTest.kt",
+    "app/src/test/java/me/rerere/rikkahub/data/model/ChatSearchRoutingTest.kt"
   ],
   "common": [
     "common/src/test/java/me/rerere/common/http/RequestCancellationTest.kt",
@@ -192,7 +193,8 @@
     "ai/src/test/java/me/rerere/ai/agent/InferenceRateLimitRetryTest.kt",
     "ai/src/test/java/me/rerere/ai/provider/providers/openai/InferenceAdmissionDecoderTest.kt",
     "ai/src/test/java/me/rerere/ai/provider/providers/openai/InferenceRejectionTransportTest.kt",
-    "ai/src/test/java/me/rerere/ai/provider/providers/QueuedInputRequestOrderingTest.kt"
+    "ai/src/test/java/me/rerere/ai/provider/providers/QueuedInputRequestOrderingTest.kt",
+    "ai/src/test/java/me/rerere/ai/provider/providers/openai/SubscriptionSearchRequestTest.kt"
   ],
   "search": [
     "search/src/test/java/me/rerere/search/AnySearchServiceTest.kt",

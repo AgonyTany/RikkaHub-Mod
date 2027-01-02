@@ -70,9 +70,35 @@ class JvmReportsTest(unittest.TestCase):
         return subprocess.run([sys.executable,str(GATE),str(root)],capture_output=True,text=True)
 
     def test_exact_original_and_new_regression_counts(self):
-        self.assertEqual({k:len(v) for k,v in REQUIRED.items()}, {'plugin-api': 2, 'plugin-core': 9, 'plugin-runtime': 33, 'host': 125, 'restore-journal': 747, 'common': 15, 'speech': 55, 'ai': 400, 'search': 115, 'oauth': 27, 'mediagen': 55, 'ui': 7, 'terminal': 144, 'document': 12, 'workspace': 82})
-        self.assertEqual(sum(map(len,REQUIRED.values())), 1828)
+        self.assertEqual({k:len(v) for k,v in REQUIRED.items()}, {'plugin-api': 2, 'plugin-core': 9, 'plugin-runtime': 33, 'host': 125, 'restore-journal': 766, 'common': 15, 'speech': 55, 'ai': 403, 'search': 115, 'oauth': 27, 'mediagen': 55, 'ui': 7, 'terminal': 144, 'document': 12, 'workspace': 82})
+        self.assertEqual(sum(map(len,REQUIRED.values())), 1850)
         self.assertEqual(len(TASK2_QUEUE_IDENTITIES), 28)
+        task2_search = {
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.all three subscription routes project exactly one native search without mutating models',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.disabled search does not enable an eligible subscription',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.ordinary and renamed providers are not classified as subscriptions',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.unavailable sign in and unsupported model declarations do not auto route',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.refreshable ordinary stored sign in retains routing metadata',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.api and account overwrite copies never borrow a subscription identity',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.explicit top level tools custom body keeps its original precedence',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.bound model switching restores original configured local search without saving projection',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.official enable stores the existing portable intent and off clears both flags',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.existing manual model search remains native without making portable external intent',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.stale picker target and account session changes reject old selection',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.local provider edit follows stable service identity only for current local route',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.missing configured service uses the original dispatch default without writing settings',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.ambiguous duplicate stored account identity is not automatically selected',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.changed model wire identity or raw search intent invalidates a picker snapshot',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.binding an automatic route stores only original flags and fallback uses current actual model',
+            'me.rerere.ai.provider.providers.openai.SubscriptionSearchRequestTest.official chatgpt native search stays top level beside additional tools',
+            'me.rerere.ai.provider.providers.openai.SubscriptionSearchRequestTest.codex native search stays beside ordinary top level functions',
+            'me.rerere.ai.provider.providers.openai.SubscriptionSearchRequestTest.grok native search stays beside ordinary top level functions',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.automatic subscription requires the final actual wire model to equal its selected declaration',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.effective wire model identity rejects stale native choices and distinct unknown values',
+            'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.explicit manual native search and custom model body keep original precedence',
+        }
+        self.assertEqual(22,len(task2_search))
+        self.assertTrue(task2_search <= set(i for group in REQUIRED.values() for i in group))
         self.assertTrue(TASK2_QUEUE_IDENTITIES <= set(i for group in REQUIRED.values() for i in group))
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);self.fixture(root)
@@ -316,6 +342,7 @@ class JvmReportsTest(unittest.TestCase):
                     'me.rerere.rikkahub.data.export.MemorySerializerTest',
                     'me.rerere.rikkahub.data.files.DocumentReaderTest',
                     'me.rerere.rikkahub.data.model.AssistantWorkspacesTest',
+                    'me.rerere.rikkahub.data.model.ChatSearchRoutingTest',
                     'me.rerere.rikkahub.data.model.ConversationContextTokensTest',
                     'me.rerere.rikkahub.data.model.ConversationForkTest',
                     'me.rerere.rikkahub.data.model.ConversationModelSnapshotTest',
