@@ -40,8 +40,19 @@ def verify(target, version):
     check(app/"ui/hooks/ChatInputState.kt", "inlineRefs.restore(", "inlineRefs.message(")
     check(app/"data/ai/ChatRequestFactory.kt", "TurnDispatch.resolve(", "dispatch.prepare(", "it.attach(request.messages)")
     check(app/"data/model/ConversationConfig.kt", "enabledPlugins = config.enabledPlugins", "skillMode = config.skillMode")
-    updater = check(app/"utils/UpdateChecker.kt", "private val muted", "combine(checkUpdate(), muted)")
-    require(updater.index("private val muted") < updater.index("combine(checkUpdate(), muted)"), "update state initialization order")
+    updater = check(app/"utils/UpdateChecker.kt", "private var muted: Throwable? = null",
+        "private val demand = MutableStateFlow(Demand())", "private var completed: Completed? = null",
+        "private val mutableUpdateState = MutableStateFlow<UiState<UpdateInfo>>(UiState.Loading)",
+        "val updateState: StateFlow<UiState<UpdateInfo>> = mutableUpdateState.asStateFlow()",
+        "demand.collectLatest { current ->", "if (current.active) checkUpdate(current)",
+        "if (--visibleObservers == 0) setDemand(demand.value.copy(active = false))",
+        "if (demand.value == current)")
+    require(all(updater.index(field) < updater.index("appScope.launch {") for field in
+        ("private val lock", "private var visibleObservers", "private var muted", "private val demand",
+         "private var completed", "private val mutableUpdateState", "val updateState: StateFlow")),
+        "update state initialization order")
+    require(updater.count("demand.collectLatest { current ->") == 1 and "SharingStarted.WhileSubscribed" not in updater,
+        "update checks must have one visible-demand owner")
     check(app/"data/sync/BackupManager.kt", "PluginArchive.export(", "PluginArchive.stage(", "withoutChatGPTCredentials()")
     check(app/"ui/pages/backup/tabs/ImportExportTab.kt", "FullBackup.write(", "ArchiveImport.stage(", "onLongClick =", "confirmRestore")
     check(app/"data/sync/PendingRestore.kt", "files/workspaces", "WorkspaceArchive.discard")

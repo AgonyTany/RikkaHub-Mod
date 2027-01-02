@@ -548,6 +548,7 @@
     "me.rerere.rikkahub.utils.UpdateCheckerRecoveryTest.recollectingOneStableEntryFlowRecoversWithoutRecreatingItOrPolling",
     "me.rerere.rikkahub.utils.UpdateCheckerRecoveryTest.reenablingUpdateRemindersAfterFailureRestartsOnlyTheFailedCheck",
     "me.rerere.rikkahub.utils.UpdateCheckerRecoveryTest.reenteringAfterDismissedFourRouteFailureRecoversOnTheSameChecker",
+    "me.rerere.rikkahub.utils.UpdateCheckerRecoveryTest.reenteringBeforeQueuedStopDoesNotCancelRecoveryGeneration",
     "me.rerere.rikkahub.utils.UpdateCheckerRecoveryTest.staleDismissCannotReshowCurrentDismissedFailure",
     "me.rerere.rikkahub.utils.UpdateCheckerRecoveryTest.twoViewsRetryOnceAndOldErrorCannotRestartSuccessfulCheck",
     "me.rerere.rikkahub.utils.VersionTest.basic version comparison",

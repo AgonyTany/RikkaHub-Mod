@@ -70,8 +70,8 @@ class JvmReportsTest(unittest.TestCase):
         return subprocess.run([sys.executable,str(GATE),str(root)],capture_output=True,text=True)
 
     def test_exact_original_and_new_regression_counts(self):
-        self.assertEqual({k:len(v) for k,v in REQUIRED.items()}, {'plugin-api': 2, 'plugin-core': 9, 'plugin-runtime': 33, 'host': 127, 'restore-journal': 767, 'common': 15, 'speech': 55, 'ai': 403, 'search': 115, 'oauth': 27, 'mediagen': 55, 'ui': 7, 'terminal': 144, 'document': 12, 'workspace': 82})
-        self.assertEqual(sum(map(len,REQUIRED.values())), 1853)
+        self.assertEqual({k:len(v) for k,v in REQUIRED.items()}, {'plugin-api': 2, 'plugin-core': 9, 'plugin-runtime': 33, 'host': 127, 'restore-journal': 768, 'common': 15, 'speech': 55, 'ai': 403, 'search': 115, 'oauth': 27, 'mediagen': 55, 'ui': 7, 'terminal': 144, 'document': 12, 'workspace': 82})
+        self.assertEqual(sum(map(len,REQUIRED.values())), 1854)
         self.assertEqual(len(TASK2_QUEUE_IDENTITIES), 28)
         task2_search = {
             'me.rerere.rikkahub.data.model.ChatSearchRoutingTest.all three subscription routes project exactly one native search without mutating models',

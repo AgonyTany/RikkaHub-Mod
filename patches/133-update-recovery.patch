@@ -656,19 +656,22 @@ index e0a61c44051593094dd98fcbf6d219e612c2ead5..4932eec2f1a9a3147630dfea68c16305
    <string name="setting_provider_page_chatgpt_manage_usage">管理用量</string>
 diff --git a/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt b/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..f9d45b3469428b67b2d9a9cc0a517d6db2dae93e
+index 0000000000000000000000000000000000000000..c6ceabdf394f1d012aa7f2c3375e5333d20e5629
 --- /dev/null
 +++ b/app/src/test/java/me/rerere/rikkahub/utils/UpdateCheckerRecoveryTest.kt
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,539 @@
 +package me.rerere.rikkahub.utils
 +
 +import kotlinx.coroutines.CompletableDeferred
 +import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.CoroutineDispatcher
++import kotlinx.coroutines.SupervisorJob
 +import kotlinx.coroutines.Dispatchers
 +import kotlinx.coroutines.ExperimentalCoroutinesApi
 +import kotlinx.coroutines.Job
 +import kotlinx.coroutines.cancel
 +import kotlinx.coroutines.cancelAndJoin
++import kotlinx.coroutines.channels.Channel
 +import kotlinx.coroutines.delay
 +import kotlinx.coroutines.flow.MutableStateFlow
 +import kotlinx.coroutines.flow.collect
@@ -707,6 +710,9 @@ index 0000000000000000000000000000000000000000..f9d45b3469428b67b2d9a9cc0a517d6d
 +import java.util.concurrent.CountDownLatch
 +import java.util.concurrent.TimeUnit
 +import java.util.concurrent.atomic.AtomicReference
++import java.util.concurrent.atomic.AtomicBoolean
++import java.util.concurrent.atomic.AtomicInteger
++import kotlin.coroutines.CoroutineContext
 +
 +/** Only in-process synthetic HTTP: every network URL is intercepted and external DNS is forbidden. */
 +@OptIn(ExperimentalCoroutinesApi::class)
@@ -1047,6 +1053,148 @@ index 0000000000000000000000000000000000000000..f9d45b3469428b67b2d9a9cc0a517d6d
 +            assertEquals(rig.allFive + UpdateSources.api, rig.requests.toList())
 +            cached.close()
 +            println("UPDATE_STABLE_ENTRY fastReopen=true successCached=true calls=6")
++        }
++    }
++
++
++    /** Test-only main dispatcher: hold already queued close work while admitting a reopen.
++     * Real HTTP IO is controlled by a latch and no elapsed-time sleep selects the interleaving. */
++    private class QueuedMain : CoroutineDispatcher() {
++        private data class Task(val id: Int, val block: Runnable)
++        private val pending = mutableListOf<Task>()
++        private var nextId = 0
++        private val wake = Channel<Unit>(Channel.CONFLATED)
++
++        override fun dispatch(context: CoroutineContext, block: Runnable) {
++            synchronized(pending) { pending.add(Task(++nextId, block)) }
++            signal()
++        }
++
++        fun signal() { wake.trySend(Unit) }
++        fun snapshot(): Set<Int> = synchronized(pending) { pending.map { it.id }.toSet() }
++
++        private fun runOne(held: Set<Int> = emptySet()): Boolean {
++            val task = synchronized(pending) {
++                val index = pending.indexOfFirst { it.id !in held }
++                if (index < 0) null else pending.removeAt(index)
++            } ?: return false
++            task.block.run()
++            return true
++        }
++
++        fun drain() {
++            var steps = 0
++            while (runOne()) check(++steps < 1_000) { "Unexpected endless main dispatch" }
++        }
++
++        suspend fun pumpUntil(held: Set<Int> = emptySet(), condition: () -> Boolean) = withTimeout(3_000) {
++            while (!condition()) {
++                if (!runOne(held)) wake.receive()
++            }
++        }
++    }
++
++    @Test fun reenteringBeforeQueuedStopDoesNotCancelRecoveryGeneration() = runBlocking {
++        val main = QueuedMain()
++        Dispatchers.setMain(main)
++        val appScope = AppScope()
++        val readers = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
++        val version = "3.5.1.7"
++        val name = "RikkaHub-Mod-$version-arm64-v8a.apk"
++        val url = "https://github.com/AgonyTany/RikkaHub-Mod/releases/download/v$version/$name"
++        val api = """{"tag_name":"v$version","draft":false,"prerelease":false,"body":"fixture","published_at":"2026-12-31T00:00:00Z","assets":[{"name":"$name","state":"uploaded","size":1048576,"browser_download_url":"$url"}]}"""
++        val allFive = listOf(UpdateSources.api, UpdateChannel.feed, UpdateSources.rawFeed, UpdateSources.mirror, UpdateSources.proxyFeed)
++        val calls = CopyOnWriteArrayList<String>()
++        val offline = AtomicBoolean(true)
++        val recoveryCalls = AtomicInteger(0)
++        val readingRecovery = CountDownLatch(1)
++        val releaseRecovery = CountDownLatch(1)
++        val cancelledRecovery = CountDownLatch(1)
++        val closedRecovery = CountDownLatch(1)
++        val gatedBody = object : ResponseBody() {
++            private val payload = Buffer().writeUtf8(api)
++            private val src = object : Source {
++                override fun read(sink: Buffer, byteCount: Long): Long {
++                    readingRecovery.countDown()
++                    main.signal()
++                    check(releaseRecovery.await(6, TimeUnit.SECONDS)) { "Fixture recovery body not released" }
++                    return payload.read(sink, byteCount)
++                }
++                override fun timeout() = Timeout.NONE
++                override fun close() { closedRecovery.countDown() }
++            }.buffer()
++            override fun contentType(): MediaType? = null
++            override fun contentLength() = -1L
++            override fun source(): BufferedSource = src
++        }
++        val client = OkHttpClient.Builder()
++            .dns(Dns { error("External DNS forbidden in fixture: $it") })
++            .eventListener(object : EventListener() {
++                override fun canceled(call: Call) {
++                    if (!offline.get()) {
++                        cancelledRecovery.countDown()
++                        releaseRecovery.countDown()
++                        main.signal()
++                    }
++                }
++            })
++            .addInterceptor { chain ->
++                calls.add(chain.request().url.toString())
++                val failed = offline.get()
++                val body = when {
++                    failed -> "offline".toResponseBody()
++                    recoveryCalls.incrementAndGet() == 1 -> gatedBody
++                    else -> api.toResponseBody()
++                }
++                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
++                    .code(if (failed) 503 else 200).message("fixture").body(body).build()
++            }.build()
++        try {
++            val checker = UpdateChecker(client, appScope)
++            val settings = MutableStateFlow(Settings())
++            val sameEntry = checker.visibleUpdateState(settings)
++            val first = Visible(readers, sameEntry)
++            main.pumpUntil { first.state.value is UiState.Error }
++            assertEquals(allFive, calls.toList())
++            checker.dismissFailure(first.failure())
++            main.pumpUntil { first.state.value === UiState.Idle }
++            main.drain()
++            first.close()
++            val queuedClose = main.snapshot()
++            offline.set(false)
++            val reopened = Visible(readers, sameEntry)
++            // Separate queued work may race in a multi-threaded dispatcher. If a
++            // single demand owner coalesces both notifications, there is no independent
++            // close callback to hold back: let that shared notification run.
++            val separateReopen = main.snapshot() - queuedClose
++            val held = if (separateReopen.isNotEmpty()) queuedClose else emptySet()
++            main.pumpUntil(held) { readingRecovery.count == 0L }
++            assertEquals(1, recoveryCalls.get())
++            // The reopened generation is actually reading a response now. Resume
++            // the earlier queued close work before allowing the body to return.
++            main.drain()
++            val obsoleteCloseCancelled = cancelledRecovery.count == 0L
++            releaseRecovery.countDown()
++            main.pumpUntil { reopened.state.value is UiState.Success }
++            assertEquals(version, reopened.success().version)
++            println("UPDATE_REENTRY_INTERLEAVING firstRecoveryStarted=true obsoleteCloseCancelled=$obsoleteCloseCancelled recoveryCalls=${recoveryCalls.get()} allCalls=${calls.size}")
++            assertEquals("One recovery generation must not send duplicate HTTP", allFive + UpdateSources.api, calls.toList())
++            assertFalse("An earlier close cancelled the currently visible recovery", obsoleteCloseCancelled)
++            assertEquals(1L, cancelledRecovery.count)
++            assertEquals(0L, closedRecovery.count)
++            reopened.close()
++        } finally {
++            releaseRecovery.countDown()
++            readers.cancel()
++            appScope.cancel()
++            client.dispatcher.cancelAll()
++            try {
++                main.pumpUntil { appScope.coroutineContext[Job]!!.isCompleted && readers.coroutineContext[Job]!!.isCompleted }
++            } finally {
++                client.dispatcher.executorService.shutdownNow()
++                client.connectionPool.evictAll()
++                Dispatchers.setMain(Dispatchers.Default)
++            }
 +        }
 +    }
 +
